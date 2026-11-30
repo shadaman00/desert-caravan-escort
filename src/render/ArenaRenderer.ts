@@ -1,0 +1,834 @@
+import {
+  ARENA_CANVAS_H,
+  ARENA_CANVAS_W,
+  ARENA_WORLD_HEIGHT,
+  ARENA_WORLD_WIDTH,
+  MINIMAP_HEIGHT,
+  MINIMAP_WIDTH,
+  type ArenaMapSpec,
+  type ArenaObstacle,
+} from '@/data/arenaMapData';
+import type { AssetKey, TurretId } from '@/data/masterData';
+import { turretTypeToId, type WagonTurretType } from '@/data/saveStore';
+import type { AssetLoader } from '@/core/AssetLoader';
+import { ObjectPool } from '@/core/ObjectPool';
+import { SUPPORT_UNIT_SPECS } from '@/data/rosterSynergyData';
+import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
+import type { ObjectiveRuntimeState } from '@/systems/ArenaMapSystem';
+import { ENEMY_WAGON_TARGET_ID, type SupportUnitState } from '@/systems/SquadAISystem';
+import type { SynergySystem } from '@/systems/SynergySystem';
+import type { WagonState } from '@/systems/WagonController';
+import {
+  drawFootRing,
+  drawTopDownUnitFallback,
+  drawTopDownWagonFallback,
+  type TeamAffiliation,
+} from './FallbackShapes';
+
+export interface DustParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  radius: number;
+  color: string;
+}
+
+export interface ArenaRenderFrame {
+  mapSpec: ArenaMapSpec;
+  objective: Readonly<ObjectiveRuntimeState>;
+  playerWagon: Readonly<WagonState>;
+  enemyWagon: Readonly<WagonState>;
+  units: readonly SupportUnitState[];
+  combat: ArenaCombatSystem;
+  synergy?: SynergySystem;
+  manualLockTargetId: string | null;
+  camX: number;
+  camY: number;
+  elapsedSec: number;
+  suddenDeathActive: boolean;
+}
+
+function createDustParticle(): DustParticle {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    lifeSec: 0,
+    maxLifeSec: 0.4,
+    radius: 5,
+    color: 'rgba(217, 179, 120, 0.55)',
+  };
+}
+
+function resetDustParticle(p: DustParticle): void {
+  p.active = false;
+  p.lifeSec = 0;
+}
+
+const TURRET_ASSET_BY_ID: Record<TurretId, AssetKey> = {
+  TUR_01: 'TURRET_HARPOON',
+  TUR_02: 'TURRET_LASER',
+  TUR_03: 'TURRET_MORTAR',
+};
+
+/**
+ * Top-Down 2D Fixed-Arena Renderer (960 x 396 viewport over 1280 x 720 world + 128 x 72 minimap).
+ */
+export class ArenaRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly assets: AssetLoader;
+  private readonly dustPool: ObjectPool<DustParticle>;
+  private dpr = 1;
+  private dustAccumSec = 0;
+
+  constructor(canvas: HTMLCanvasElement, assets: AssetLoader) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      throw new Error('Failed to acquire 2D canvas context for ArenaRenderer.');
+    }
+    this.ctx = context;
+    this.assets = assets;
+    this.dustPool = new ObjectPool<DustParticle>(120, createDustParticle, resetDustParticle);
+    this.resizeCanvas();
+  }
+
+  public resizeCanvas(): void {
+    const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    this.dpr = Math.min(2, Math.max(1, rawDpr));
+    this.canvas.width = Math.round(ARENA_CANVAS_W * this.dpr);
+    this.canvas.height = Math.round(ARENA_CANVAS_H * this.dpr);
+  }
+
+  public clearParticles(): void {
+    this.dustPool.releaseAll();
+    this.dustAccumSec = 0;
+  }
+
+  public updateParticles(dtSec: number, wagon: Readonly<WagonState>): void {
+    const speed = Math.hypot(wagon.vx, wagon.vy);
+    if (speed > 25) {
+      const interval = wagon.dashRemainSec > 0 ? 0.025 : 0.07;
+      this.dustAccumSec += dtSec;
+      if (this.dustAccumSec >= interval) {
+        this.dustAccumSec = 0;
+        const p = this.dustPool.acquire();
+        if (p) {
+          const backX = -Math.cos(wagon.headingRad) * 28;
+          const backY = -Math.sin(wagon.headingRad) * 28;
+          p.active = true;
+          p.x = wagon.x + backX;
+          p.y = wagon.y + backY;
+          p.vx = -wagon.vx * 0.2;
+          p.vy = -wagon.vy * 0.2;
+          p.maxLifeSec = wagon.dashRemainSec > 0 ? 0.42 : 0.32;
+          p.lifeSec = p.maxLifeSec;
+          p.radius = wagon.dashRemainSec > 0 ? 10 : 6;
+          p.color =
+            wagon.dashRemainSec > 0
+              ? 'rgba(251, 191, 36, 0.55)'
+              : wagon.terrainKind === 'WATER_STREAM'
+                ? 'rgba(103, 232, 249, 0.55)'
+                : 'rgba(217, 179, 120, 0.5)';
+        }
+      }
+    }
+
+    this.dustPool.forEachActive((p) => {
+      p.lifeSec -= dtSec;
+      if (p.lifeSec <= 0) {
+        this.dustPool.release(p);
+        return;
+      }
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      p.radius += 12 * dtSec;
+    });
+  }
+
+  public render(frame: ArenaRenderFrame): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // 1. World Backdrop
+    ctx.fillStyle = frame.mapSpec.palette.borderTint;
+    ctx.fillRect(0, 0, ARENA_CANVAS_W, ARENA_CANVAS_H);
+
+    ctx.save();
+    ctx.translate(-frame.camX, -frame.camY);
+
+    this.drawArenaGround(ctx, frame.mapSpec);
+    this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
+    this.drawCentralObjective(ctx, frame.mapSpec, frame.objective, frame.elapsedSec);
+    this.drawObstacles(ctx, frame.mapSpec);
+    this.drawAoeEffects(ctx, frame.combat, frame.elapsedSec);
+    this.drawDustParticles(ctx);
+
+    // Draw dead respawn countdown rings first, then alive support units
+    for (let i = 0; i < frame.units.length; i++) {
+      if (!frame.units[i].alive) {
+        this.drawRespawnGhost(ctx, frame.units[i]);
+      }
+    }
+    for (let i = 0; i < frame.units.length; i++) {
+      if (frame.units[i].alive) {
+        this.drawSupportUnit(ctx, frame.units[i]);
+      }
+    }
+
+    // Full-Team 5-Member Solar Survival Aura around Player Wagon
+    if (frame.synergy?.getModifiers().fullSynergyActive) {
+      this.drawFullSynergySolarAura(
+        ctx,
+        frame.playerWagon.x,
+        frame.playerWagon.y,
+        frame.elapsedSec
+      );
+    }
+
+    // Enemy Captain Wagon (East)
+    this.drawWagonEntity(
+      ctx,
+      frame.enemyWagon.x,
+      frame.enemyWagon.y,
+      frame.enemyWagon.headingRad,
+      'ENEMY',
+      frame.enemyWagon.equippedTurret,
+      frame.enemyWagon.hp,
+      frame.enemyWagon.maxHp,
+      frame.enemyWagon.dashRemainSec > 0,
+      frame.enemyWagon.ultActiveSec > 0,
+      frame.enemyWagon.hitFlashSec > 0
+    );
+
+    // Player Captain Wagon (West)
+    this.drawWagonEntity(
+      ctx,
+      frame.playerWagon.x,
+      frame.playerWagon.y,
+      frame.playerWagon.headingRad,
+      'PLAYER',
+      frame.playerWagon.equippedTurret,
+      frame.playerWagon.hp,
+      frame.playerWagon.maxHp,
+      frame.playerWagon.dashRemainSec > 0,
+      frame.playerWagon.ultActiveSec > 0,
+      frame.playerWagon.hitFlashSec > 0
+    );
+
+    this.drawManualLockReticle(ctx, frame);
+    if (frame.synergy) {
+      this.drawSynergyBeams(ctx, frame.synergy);
+    }
+    this.drawProjectiles(ctx, frame.combat);
+    this.drawFloatingTexts(ctx, frame.combat);
+
+    ctx.restore();
+
+    // Sudden Death screen vignette
+    if (frame.suddenDeathActive) {
+      const pulse = 0.12 + 0.08 * Math.sin(frame.elapsedSec * 5);
+      ctx.strokeStyle = `rgba(220, 38, 38, ${pulse.toFixed(2)})`;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, ARENA_CANVAS_W - 10, ARENA_CANVAS_H - 10);
+    }
+
+    // 2. Top-Right 128x72 Real-Time Minimap
+    this.drawMinimap(ctx, frame);
+  }
+
+  private drawArenaGround(ctx: CanvasRenderingContext2D, mapSpec: ArenaMapSpec): void {
+    const grad = ctx.createLinearGradient(0, 0, ARENA_WORLD_WIDTH, 0);
+    grad.addColorStop(0, mapSpec.palette.groundAccent);
+    grad.addColorStop(0.5, mapSpec.palette.groundBase);
+    grad.addColorStop(1, mapSpec.palette.groundAccent);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
+
+    // Subtle tactical grid (80px spacing) for clear motion perception
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = 80; gx < ARENA_WORLD_WIDTH; gx += 80) {
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, ARENA_WORLD_HEIGHT);
+    }
+    for (let gy = 80; gy < ARENA_WORLD_HEIGHT; gy += 80) {
+      ctx.moveTo(0, gy);
+      ctx.lineTo(ARENA_WORLD_WIDTH, gy);
+    }
+    ctx.stroke();
+
+    // Center symmetry line X=640
+    ctx.save();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ARENA_WORLD_WIDTH * 0.5, 16);
+    ctx.lineTo(ARENA_WORLD_WIDTH * 0.5, ARENA_WORLD_HEIGHT - 16);
+    ctx.stroke();
+    ctx.restore();
+
+    // Arena Boundary Wall
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, ARENA_WORLD_WIDTH - 4, ARENA_WORLD_HEIGHT - 4);
+  }
+
+  private drawTerrainZones(
+    ctx: CanvasRenderingContext2D,
+    mapSpec: ArenaMapSpec,
+    elapsedSec: number
+  ): void {
+    for (const z of mapSpec.terrainZones) {
+      ctx.save();
+      if (z.kind === 'WATER_STREAM') {
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.28)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+        ctx.lineWidth = 2;
+        ctx.fillRect(z.x, z.y, z.width, z.height);
+        ctx.strokeRect(z.x, z.y, z.width, z.height);
+
+        // Animated water ripple lines
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+        ctx.beginPath();
+        const phase = (elapsedSec * 36) % 40;
+        for (let wy = z.y + 20 + phase; wy < z.y + z.height - 12; wy += 40) {
+          ctx.moveTo(z.x + 12, wy);
+          ctx.lineTo(z.x + z.width - 12, wy);
+        }
+        ctx.stroke();
+      } else if (z.kind === 'QUICKSAND') {
+        ctx.fillStyle = 'rgba(120, 72, 24, 0.45)';
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.65)';
+        ctx.lineWidth = 2;
+        ctx.fillRect(z.x, z.y, z.width, z.height);
+        ctx.strokeRect(z.x, z.y, z.width, z.height);
+
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.75)';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('유사 -35%', z.x + z.width * 0.5, z.y + z.height * 0.5 + 4);
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawCentralObjective(
+    ctx: CanvasRenderingContext2D,
+    mapSpec: ArenaMapSpec,
+    objective: Readonly<ObjectiveRuntimeState>,
+    elapsedSec: number
+  ): void {
+    const obj = mapSpec.centralObjective;
+    ctx.save();
+    ctx.translate(obj.x, obj.y);
+
+    const pulse = 1 + 0.04 * Math.sin(elapsedSec * 3.5);
+    const fillByKind =
+      obj.kind === 'MIRAGE_SPRING'
+        ? 'rgba(34, 211, 238, 0.22)'
+        : obj.kind === 'SOLAR_CORE'
+          ? 'rgba(249, 115, 22, 0.24)'
+          : 'rgba(168, 85, 247, 0.24)';
+    const strokeByKind =
+      objective.owner === 'PLAYER'
+        ? '#2563EB'
+        : objective.owner === 'ENEMY'
+          ? '#DC2626'
+          : objective.whirlwindActive
+            ? '#f43f5e'
+            : '#facc15';
+
+    ctx.fillStyle = fillByKind;
+    ctx.beginPath();
+    ctx.arc(0, 0, obj.radius * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = strokeByKind;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, obj.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Progress ring
+    const ratio = obj.intervalSec > 0 ? Math.min(1, objective.cycleTimerSec / obj.intervalSec) : 0;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, obj.radius - 7, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * ratio);
+    ctx.stroke();
+
+    if (objective.whirlwindActive) {
+      ctx.rotate(elapsedSec * 4.5);
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 3; i++) {
+        ctx.rotate((Math.PI * 2) / 3);
+        ctx.beginPath();
+        ctx.arc(14, 0, obj.radius * 0.65, 0, Math.PI);
+        ctx.stroke();
+      }
+      ctx.rotate(-elapsedSec * 4.5);
+    }
+
+    ctx.fillStyle = '#fefce8';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(obj.label, 0, 4);
+    ctx.restore();
+  }
+
+  private drawObstacles(ctx: CanvasRenderingContext2D, mapSpec: ArenaMapSpec): void {
+    for (const obs of mapSpec.obstacles) {
+      this.drawSingleObstacle(ctx, obs, mapSpec);
+    }
+  }
+
+  private drawSingleObstacle(
+    ctx: CanvasRenderingContext2D,
+    obs: ArenaObstacle,
+    mapSpec: ArenaMapSpec
+  ): void {
+    ctx.save();
+    // Drop shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.fillRect(obs.x + 4, obs.y + 5, obs.width, obs.height);
+
+    ctx.fillStyle = mapSpec.palette.obstacleFill;
+    ctx.strokeStyle = mapSpec.palette.obstacleStroke;
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+    ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+
+    if (obs.kind === 'PALM_CLUSTER') {
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.arc(
+        obs.x + obs.width * 0.5,
+        obs.y + obs.height * 0.5,
+        Math.min(obs.width, obs.height) * 0.42,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    } else if (obs.kind === 'TEMPLE_PILLAR') {
+      ctx.strokeStyle = '#d4af37';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(obs.x + 7, obs.y + 7, obs.width - 14, obs.height - 14);
+    }
+    ctx.restore();
+  }
+
+  private drawDustParticles(ctx: CanvasRenderingContext2D): void {
+    this.dustPool.forEachActive((p) => {
+      const alpha = Math.max(0, p.lifeSec / p.maxLifeSec);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  private drawWagonEntity(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    headingRad: number,
+    team: TeamAffiliation,
+    equippedTurret: WagonTurretType,
+    hp: number,
+    maxHp: number,
+    dashActive: boolean,
+    ultActive: boolean,
+    hitFlash: boolean
+  ): void {
+    const turretId = turretTypeToId(equippedTurret);
+
+    // 1. Foot team ring + double Gold Captain ring + direction arrow
+    drawFootRing(ctx, x, y, 42, team, true, headingRad);
+
+    // 2. Captain Ultimate aura ring
+    if (ultActive) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, 56, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Wagon Sprite or top-down geometric fallback
+    const bodyAsset = this.assets.getImage('SANDWALKER_BODY');
+    const turretAsset = this.assets.getImage(TURRET_ASSET_BY_ID[turretId]);
+    if (bodyAsset) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(headingRad);
+      if (dashActive) {
+        ctx.shadowColor = '#fbbf24';
+        ctx.shadowBlur = 16;
+      }
+      if (hitFlash) {
+        ctx.globalAlpha = 0.72;
+      }
+      // Mirror horizontally if Enemy wagon uses same sprite
+      if (team === 'ENEMY') {
+        ctx.scale(1, -1);
+      }
+      ctx.drawImage(bodyAsset, -46, -34, 92, 68);
+      if (turretAsset) {
+        ctx.drawImage(turretAsset, -12, -16, 44, 32);
+      }
+      ctx.restore();
+    } else {
+      drawTopDownWagonFallback(ctx, x, y, headingRad, team, turretId, dashActive, hitFlash);
+    }
+
+    // 4. World-space crisp HP Bar above Wagon
+    const barW = 72;
+    const barH = 7;
+    const bx = x - barW * 0.5;
+    const by = y - 48;
+    const hpRatio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+    ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : '#ef4444';
+    ctx.fillRect(bx, by, barW * hpRatio, barH);
+
+    // Captain tag
+    ctx.fillStyle = team === 'PLAYER' ? '#dbeafe' : '#fee2e2';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(team === 'PLAYER' ? '아군 대장 마차' : '적군 대장 마차', x, by - 4);
+  }
+
+  private drawMinimap(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
+    const mmX = ARENA_CANVAS_W - MINIMAP_WIDTH - 10;
+    const mmY = 10;
+    const scaleX = MINIMAP_WIDTH / ARENA_WORLD_WIDTH;
+    const scaleY = MINIMAP_HEIGHT / ARENA_WORLD_HEIGHT;
+
+    ctx.save();
+    ctx.translate(mmX, mmY);
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+
+    // Obstacles on minimap
+    ctx.fillStyle = 'rgba(180, 130, 90, 0.75)';
+    for (const obs of frame.mapSpec.obstacles) {
+      ctx.fillRect(
+        obs.x * scaleX,
+        obs.y * scaleY,
+        Math.max(2, obs.width * scaleX),
+        Math.max(2, obs.height * scaleY)
+      );
+    }
+
+    // Central objective diamond
+    const obj = frame.mapSpec.centralObjective;
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(obj.x * scaleX, obj.y * scaleY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Camera viewport rectangle
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(
+      frame.camX * scaleX,
+      frame.camY * scaleY,
+      ARENA_CANVAS_W * scaleX,
+      ARENA_CANVAS_H * scaleY
+    );
+
+    // Support units on minimap (small team dots)
+    for (let i = 0; i < frame.units.length; i++) {
+      const u = frame.units[i];
+      if (!u.alive) continue;
+      ctx.fillStyle = u.team === 'PLAYER' ? '#60a5fa' : '#f87171';
+      ctx.beginPath();
+      ctx.arc(u.x * scaleX, u.y * scaleY, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Enemy Wagon dot (Red)
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(frame.enemyWagon.x * scaleX, frame.enemyWagon.y * scaleY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Player Wagon dot (Blue with gold rim)
+    ctx.fillStyle = '#3b82f6';
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(frame.playerWagon.x * scaleX, frame.playerWagon.y * scaleY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawAoeEffects(
+    ctx: CanvasRenderingContext2D,
+    combat: ArenaCombatSystem,
+    elapsedSec: number
+  ): void {
+    combat.aoePool.forEachActive((aoe) => {
+      const ratio = aoe.maxDurationSec > 0 ? Math.max(0, aoe.remainSec / aoe.maxDurationSec) : 0;
+      ctx.save();
+      ctx.translate(aoe.x, aoe.y);
+      ctx.globalAlpha = aoe.kind === 'ZARA_SANDSTORM' ? 0.34 : 0.45 * ratio;
+      ctx.fillStyle = aoe.colorHex;
+      ctx.beginPath();
+      ctx.arc(0, 0, aoe.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.85 * Math.min(1, ratio + 0.25);
+      ctx.strokeStyle = aoe.colorHex;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, aoe.radius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (aoe.kind === 'ZARA_SANDSTORM') {
+        ctx.rotate(elapsedSec * 5.0);
+        ctx.strokeStyle = '#e9d5ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, aoe.radius * 0.65, 0, Math.PI * 1.2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+  }
+
+  private drawRespawnGhost(ctx: CanvasRenderingContext2D, u: SupportUnitState): void {
+    ctx.save();
+    ctx.translate(u.deathX, u.deathY);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    const progress = Math.max(0, Math.min(1, 1 - u.respawnTimerSec / 8.0));
+    ctx.strokeStyle = u.team === 'PLAYER' ? '#60a5fa' : '#f87171';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * progress);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${Math.ceil(u.respawnTimerSec)}s`, 0, 4);
+    ctx.restore();
+  }
+
+  private drawSupportUnit(ctx: CanvasRenderingContext2D, u: SupportUnitState): void {
+    const spec = SUPPORT_UNIT_SPECS[u.charId];
+    drawFootRing(ctx, u.x, u.y, 20, u.team, false, u.facingRad);
+
+    if (u.shieldHp > 0 && u.shieldRemainSec > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, 23, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const img = this.assets.getImage(spec.assetKey);
+    if (img) {
+      ctx.save();
+      ctx.translate(u.x, u.y);
+      if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
+      if (u.team === 'ENEMY') {
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(img, -20, -24, 40, 44);
+      ctx.restore();
+    } else {
+      drawTopDownUnitFallback(
+        ctx,
+        u.x,
+        u.y,
+        u.hitFlashSec > 0 ? '#ffffff' : spec.colorHex,
+        u.radius
+      );
+    }
+
+    if (u.weakMarkRemainSec > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(u.x, u.y, 13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Overhead mini HP bar + name
+    const barW = 36;
+    const barH = 4;
+    const bx = u.x - barW * 0.5;
+    const by = u.y - 29;
+    const ratio = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 0;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+    ctx.fillStyle = u.team === 'PLAYER' ? '#3b82f6' : '#ef4444';
+    ctx.fillRect(bx, by, barW * ratio, barH);
+
+    ctx.fillStyle = u.team === 'PLAYER' ? '#e0f2fe' : '#fee2e2';
+    ctx.font = 'bold 9.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(u.name, u.x, by - 3);
+  }
+
+  private drawManualLockReticle(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
+    const targetId = frame.manualLockTargetId;
+    if (!targetId) return;
+
+    let tx = frame.enemyWagon.x;
+    let ty = frame.enemyWagon.y;
+    let radius = 48;
+
+    if (targetId !== ENEMY_WAGON_TARGET_ID) {
+      let found: SupportUnitState | null = null;
+      for (let i = 0; i < frame.units.length; i++) {
+        if (frame.units[i].id === targetId && frame.units[i].alive) {
+          found = frame.units[i];
+          break;
+        }
+      }
+      if (!found) return;
+      tx = found.x;
+      ty = found.y;
+      radius = 27;
+    }
+
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.rotate(frame.elapsedSec * 2.5);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawProjectiles(ctx: CanvasRenderingContext2D, combat: ArenaCombatSystem): void {
+    combat.projectilePool.forEachActive((p) => {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.atan2(p.vy, p.vx));
+      ctx.fillStyle = p.colorHex;
+      if (p.kind === 'LASER') {
+        ctx.fillRect(-10, -2, 20, 4);
+      } else if (p.kind === 'HARPOON' || p.kind === 'SERA_ARROW') {
+        ctx.fillRect(-8, -2, 16, 4);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+  }
+
+  private drawFloatingTexts(ctx: CanvasRenderingContext2D, combat: ArenaCombatSystem): void {
+    combat.floatingTextPool.forEachActive((ft) => {
+      const alpha = ft.maxDurationSec > 0 ? Math.max(0, ft.remainSec / ft.maxDurationSec) : 0;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = ft.colorHex;
+      ctx.font = ft.isCrit ? 'bold 14px sans-serif' : 'bold 11.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.lineWidth = 2.5;
+      ctx.strokeText(ft.text, ft.x, ft.y);
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    });
+  }
+
+  private drawFullSynergySolarAura(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    elapsedSec: number
+  ): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(elapsedSec * 1.1);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 5 cardinal solar diamond nodes
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.65)';
+    for (let i = 0; i < 5; i++) {
+      const a = (i * Math.PI * 2) / 5;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 56, Math.sin(a) * 56, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawSynergyBeams(ctx: CanvasRenderingContext2D, synergy: SynergySystem): void {
+    synergy.beamPool.forEachActive((b) => {
+      const alpha = b.maxDurationSec > 0 ? Math.max(0, b.remainSec / b.maxDurationSec) : 0;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, alpha * 1.15);
+      ctx.strokeStyle = b.colorHex;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(b.fromX, b.fromY);
+      ctx.lineTo(b.toX, b.toY);
+      ctx.stroke();
+
+      // Midpoint Synergy Pill Label
+      const mx = (b.fromX + b.toX) * 0.5;
+      const my = (b.fromY + b.toY) * 0.5 - 8;
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+      ctx.fillRect(mx - 32, my - 11, 64, 15);
+      ctx.strokeStyle = b.colorHex;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(mx - 32, my - 11, 64, 15);
+      ctx.fillStyle = '#fef9c3';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(b.label, mx, my);
+      ctx.restore();
+    });
+  }
+}

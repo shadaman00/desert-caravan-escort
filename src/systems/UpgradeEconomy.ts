@@ -1,0 +1,178 @@
+import type { CharacterId } from '@/data/rosterSynergyData';
+import {
+  CHARACTER_ORDER,
+  CHEST_DROP_WEIGHTS,
+  GEAR_RARITY_META,
+  GEAR_RARITY_ORDER,
+  MAX_STAR_TIER,
+  MAX_UPGRADE_LEVEL,
+  type ChestTier,
+  type GearRarity,
+  type GearSlot,
+} from '@/data/upgradeItemData';
+
+export interface MatchRewardSettlement {
+  readonly won: boolean;
+  readonly stagePlayed: number;
+  readonly winStreakAfter: number;
+  readonly bonusMult: number;
+  readonly gold: number;
+  readonly gears: number;
+  readonly steelPlates: number;
+  readonly trainingTomes: number;
+  readonly chestTier: ChestTier | null;
+}
+
+export interface UpgradeCostBreakdown {
+  readonly gold: number;
+  readonly steelPlates: number;
+  readonly maxed: boolean;
+}
+
+export interface PromoteCostBreakdown {
+  readonly gears: number;
+  readonly tomes: number;
+  readonly maxed: boolean;
+}
+
+export interface ChestRollResult {
+  readonly targetChar: CharacterId;
+  readonly slot: GearSlot;
+  readonly rarity: GearRarity;
+}
+
+/**
+ * Pure PRD v3.0 Match Reward Settlement Formula:
+ * Gold_win = floor((150 + 45*(K - 1)) * (1 + 0.10 * min(W_streak, 5)))
+ * Gears_win = 3 + floor(K / 2)
+ * Defeat: 30% Gold consolation, 1 gear, 0 items/chests.
+ */
+export function computeMatchReward(
+  stageTier: number,
+  winStreak: number,
+  won: boolean,
+  bonusMult = 1.0
+): MatchRewardSettlement {
+  const k = Math.max(1, Math.floor(stageTier));
+  const safeMult = Math.max(0.5, bonusMult);
+
+  if (!won) {
+    const baseLossRef = Math.floor(150 + 45 * (k - 1));
+    return {
+      won: false,
+      stagePlayed: k,
+      winStreakAfter: 0,
+      bonusMult: 1.0,
+      gold: Math.max(1, Math.floor(baseLossRef * 0.3)),
+      gears: 1,
+      steelPlates: 0,
+      trainingTomes: 0,
+      chestTier: null,
+    };
+  }
+
+  const clampedStreak = Math.max(0, Math.min(5, Math.floor(winStreak)));
+  const streakMult = 1 + 0.1 * clampedStreak;
+  const baseWinGold = Math.floor((150 + 45 * (k - 1)) * streakMult);
+  const gold = Math.floor(baseWinGold * safeMult);
+  const baseGears = 3 + Math.floor(k / 2);
+  const gears = Math.max(1, Math.floor(baseGears * (safeMult > 1 ? Math.max(1, safeMult * 0.75) : 1)));
+  const steelPlates = k >= 4 ? 2 : 1;
+  const trainingTomes = k >= 3 ? 2 : 1;
+  const chestTier: ChestTier = k % 3 === 0 ? 'rare' : 'common';
+
+  return {
+    won: true,
+    stagePlayed: k,
+    winStreakAfter: winStreak + 1,
+    bonusMult: safeMult,
+    gold,
+    gears,
+    steelPlates,
+    trainingTomes,
+    chestTier,
+  };
+}
+
+/**
+ * Wagon 3-part upgrade cost: floor(90 * 1.24^(L-1)) Gold + steelPlates every 5 levels.
+ */
+export function computeWagonUpgradeCost(
+  currentLevel: number,
+  discountActive = false
+): UpgradeCostBreakdown {
+  const lv = Math.max(1, Math.floor(currentLevel));
+  if (lv >= MAX_UPGRADE_LEVEL) {
+    return { gold: 0, steelPlates: 0, maxed: true };
+  }
+  const baseGold = Math.floor(90 * Math.pow(1.24, lv - 1));
+  const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
+  const steelPlates = lv % 5 === 0 ? Math.max(1, Math.floor(lv / 5)) : 0;
+  return { gold, steelPlates, maxed: false };
+}
+
+/**
+ * Hero level-up cost: floor(75 * 1.22^(L-1)) Gold.
+ */
+export function computeHeroLevelCost(
+  currentLevel: number,
+  discountActive = false
+): UpgradeCostBreakdown {
+  const lv = Math.max(1, Math.floor(currentLevel));
+  if (lv >= MAX_UPGRADE_LEVEL) {
+    return { gold: 0, steelPlates: 0, maxed: true };
+  }
+  const baseGold = Math.floor(75 * Math.pow(1.22, lv - 1));
+  const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
+  return { gold, steelPlates: 0, maxed: false };
+}
+
+/**
+ * Hero star promotion cost (1★ -> 5★) consuming ancient gears + training tomes.
+ */
+export function computeHeroPromoteCost(currentStar: number): PromoteCostBreakdown {
+  const star = Math.max(1, Math.floor(currentStar));
+  if (star >= MAX_STAR_TIER) {
+    return { gears: 0, tomes: 0, maxed: true };
+  }
+  return {
+    gears: 3 * star,
+    tomes: star,
+    maxed: false,
+  };
+}
+
+export function getGearStatMultiplier(rarity: GearRarity): number {
+  return 1 + GEAR_RARITY_META[rarity].statBonusPct;
+}
+
+export function isRarityHigher(candidate: GearRarity, current: GearRarity): boolean {
+  return GEAR_RARITY_ORDER.indexOf(candidate) > GEAR_RARITY_ORDER.indexOf(current);
+}
+
+export function rollChestGearReward(
+  tier: ChestTier,
+  rarityRoll01: number,
+  charRoll01: number,
+  slotRoll01: number
+): ChestRollResult {
+  const weights = CHEST_DROP_WEIGHTS[tier];
+  const r = Math.max(0, Math.min(0.999999, rarityRoll01));
+
+  let rarity: GearRarity = 'LEGEND';
+  if (r < weights.common) rarity = 'COMMON';
+  else if (r < weights.common + weights.rare) rarity = 'RARE';
+  else if (r < weights.common + weights.rare + weights.epic) rarity = 'EPIC';
+
+  const charIdx = Math.min(
+    CHARACTER_ORDER.length - 1,
+    Math.max(0, Math.floor(Math.max(0, Math.min(0.999999, charRoll01)) * CHARACTER_ORDER.length))
+  );
+  const slot: GearSlot = slotRoll01 < 0.5 ? 'weapon' : 'trinket';
+
+  return {
+    targetChar: CHARACTER_ORDER[charIdx],
+    slot,
+    rarity,
+  };
+}

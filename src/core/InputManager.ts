@@ -1,21 +1,15 @@
-import {
-  INPUT_BUFFER_DODGE_SEC,
-  INPUT_BUFFER_STANDARD_SEC,
-  LAYER2_HEIGHT,
-  LOGICAL_WIDTH,
-} from '@/data/masterData';
+import { ARENA_CANVAS_H, ARENA_CANVAS_W } from '@/data/arenaMapData';
+import { INPUT_BUFFER_DODGE_SEC, INPUT_BUFFER_STANDARD_SEC } from '@/data/masterData';
 
 export type BufferedActionKind =
   | 'TURRET_CYCLE'
   | 'TURRET_0'
   | 'TURRET_1'
   | 'TURRET_2'
-  | 'VENT_OVERDRIVE'
-  | 'DODGE_PARRY'
-  | 'SHIELD_ACTIVE'
-  | 'EXCAVATE_NEAREST';
+  | 'WAGON_DASH'
+  | 'CAPTAIN_ULTIMATE';
 
-export interface LogicalPointerTap {
+export interface BufferedTap {
   x: number;
   y: number;
   remainingSec: number;
@@ -27,19 +21,24 @@ export interface InputCallbacks {
 }
 
 /**
- * Cross-platform Input Manager (PRD Section 2 & 6.2).
- * Unifies pointerdown/pointermove/pointerup in Layer 2 (960x404) coordinates
- * alongside keyboard shortcuts and 120ms/150ms input buffering.
+ * Handles 360-degree WASD/Arrow + virtual joystick steering and buffered action triggers
+ * over the 960 x 396 Zone 2 arena canvas.
  */
 export class InputManager {
   private readonly canvas: HTMLCanvasElement;
   private readonly callbacks: InputCallbacks;
   private readonly actionBuffers = new Map<BufferedActionKind, number>();
+  private readonly pressedKeys = new Set<string>();
   private readonly cleanups: Array<() => void> = [];
+  private readonly moveVecOut = { x: 0, y: 0 };
+  private pendingTap: BufferedTap | null = null;
 
-  private pendingTap: LogicalPointerTap | null = null;
-  public pointerX = 0;
-  public pointerY = 0;
+  private joyVecX = 0;
+  private joyVecY = 0;
+  private activeJoyPointerId: number | null = null;
+
+  public pointerX = ARENA_CANVAS_W * 0.5;
+  public pointerY = ARENA_CANVAS_H * 0.5;
   public isPointerDown = false;
 
   constructor(canvas: HTMLCanvasElement, callbacks: InputCallbacks = {}) {
@@ -53,18 +52,18 @@ export class InputManager {
     if (rect.width <= 0 || rect.height <= 0) {
       return { x: 0, y: 0 };
     }
-    const nx = ((clientX - rect.left) / rect.width) * LOGICAL_WIDTH;
-    const ny = ((clientY - rect.top) / rect.height) * LAYER2_HEIGHT;
+    const nx = ((clientX - rect.left) / rect.width) * ARENA_CANVAS_W;
+    const ny = ((clientY - rect.top) / rect.height) * ARENA_CANVAS_H;
     return {
-      x: Math.max(0, Math.min(LOGICAL_WIDTH, nx)),
-      y: Math.max(0, Math.min(LAYER2_HEIGHT, ny)),
+      x: Math.max(0, Math.min(ARENA_CANVAS_W, nx)),
+      y: Math.max(0, Math.min(ARENA_CANVAS_H, ny)),
     };
   }
 
   private bindEvents(): void {
     const onPointerDown = (e: PointerEvent) => {
       if (e.button === 2) {
-        this.bufferAction('DODGE_PARRY', INPUT_BUFFER_DODGE_SEC);
+        this.bufferAction('WAGON_DASH', INPUT_BUFFER_DODGE_SEC);
         return;
       }
       const pt = this.clientToBattlefield(e.clientX, e.clientY);
@@ -110,6 +109,24 @@ export class InputManager {
         const target = e.target as HTMLElement | null;
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
+        const keyLower = e.key.toLowerCase();
+        if (
+          keyLower === 'w' ||
+          keyLower === 'a' ||
+          keyLower === 's' ||
+          keyLower === 'd' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight'
+        ) {
+          if (e.key.startsWith('Arrow')) {
+            e.preventDefault();
+          }
+          this.pressedKeys.add(e.key.startsWith('Arrow') ? e.key : keyLower);
+          return;
+        }
+
         switch (e.key) {
           case '1':
             this.bufferAction('TURRET_0', INPUT_BUFFER_STANDARD_SEC);
@@ -124,23 +141,15 @@ export class InputManager {
           case 'Q':
             this.bufferAction('TURRET_CYCLE', INPUT_BUFFER_STANDARD_SEC);
             break;
-          case 'w':
-          case 'W':
-            this.bufferAction('VENT_OVERDRIVE', INPUT_BUFFER_STANDARD_SEC);
-            break;
           case ' ':
             e.preventDefault();
-            this.bufferAction('DODGE_PARRY', INPUT_BUFFER_DODGE_SEC);
+            this.bufferAction('WAGON_DASH', INPUT_BUFFER_DODGE_SEC);
             break;
           case 'e':
           case 'E':
-            // Shield activates immediately (0ms delay spec)
-            this.bufferAction('SHIELD_ACTIVE', INPUT_BUFFER_STANDARD_SEC);
-            break;
-          case 'f':
-          case 'F':
-            // If Shift+F or Ctrl, allow browser/fullscreen; plain F runs shortcut handler
-            this.bufferAction('EXCAVATE_NEAREST', INPUT_BUFFER_STANDARD_SEC);
+          case 'r':
+          case 'R':
+            this.bufferAction('CAPTAIN_ULTIMATE', INPUT_BUFFER_STANDARD_SEC);
             break;
           case 'v':
           case 'V':
@@ -153,9 +162,119 @@ export class InputManager {
             break;
         }
       };
+
+      const onKeyUp = (e: KeyboardEvent) => {
+        const keyLower = e.key.toLowerCase();
+        this.pressedKeys.delete(e.key);
+        this.pressedKeys.delete(keyLower);
+      };
+
+      const onBlur = () => {
+        this.pressedKeys.clear();
+        this.joyVecX = 0;
+        this.joyVecY = 0;
+        this.activeJoyPointerId = null;
+      };
+
       window.addEventListener('keydown', onKeyDown);
-      this.cleanups.push(() => window.removeEventListener('keydown', onKeyDown));
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onBlur);
+      this.cleanups.push(() => {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', onBlur);
+      });
     }
+  }
+
+  public bindJoystick(baseEl: HTMLElement, knobEl: HTMLElement, maxRadiusPx = 24): () => void {
+    const resetKnob = () => {
+      this.activeJoyPointerId = null;
+      this.joyVecX = 0;
+      this.joyVecY = 0;
+      knobEl.style.transform = 'translate(0px, 0px)';
+    };
+
+    const updateFromClient = (clientX: number, clientY: number) => {
+      const rect = baseEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadiusPx && dist > 0) {
+        const ratio = maxRadiusPx / dist;
+        dx *= ratio;
+        dy *= ratio;
+      }
+      this.joyVecX = dx / maxRadiusPx;
+      this.joyVecY = dy / maxRadiusPx;
+      knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    };
+
+    const onDown = (e: PointerEvent) => {
+      e.preventDefault();
+      this.activeJoyPointerId = e.pointerId;
+      try {
+        baseEl.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore in headless environments without pointer capture support
+      }
+      updateFromClient(e.clientX, e.clientY);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (this.activeJoyPointerId !== e.pointerId) return;
+      updateFromClient(e.clientX, e.clientY);
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (this.activeJoyPointerId !== e.pointerId) return;
+      resetKnob();
+    };
+
+    baseEl.addEventListener('pointerdown', onDown);
+    baseEl.addEventListener('pointermove', onMove);
+    baseEl.addEventListener('pointerup', onUp);
+    baseEl.addEventListener('pointercancel', onUp);
+
+    const cleanup = () => {
+      baseEl.removeEventListener('pointerdown', onDown);
+      baseEl.removeEventListener('pointermove', onMove);
+      baseEl.removeEventListener('pointerup', onUp);
+      baseEl.removeEventListener('pointercancel', onUp);
+      resetKnob();
+    };
+    this.cleanups.push(cleanup);
+    return cleanup;
+  }
+
+  public getMoveVector(): { readonly x: number; readonly y: number } {
+    let kx = 0;
+    let ky = 0;
+    if (this.pressedKeys.has('d') || this.pressedKeys.has('ArrowRight')) kx += 1;
+    if (this.pressedKeys.has('a') || this.pressedKeys.has('ArrowLeft')) kx -= 1;
+    if (this.pressedKeys.has('s') || this.pressedKeys.has('ArrowDown')) ky += 1;
+    if (this.pressedKeys.has('w') || this.pressedKeys.has('ArrowUp')) ky -= 1;
+
+    let x = kx + this.joyVecX;
+    let y = ky + this.joyVecY;
+    const mag = Math.hypot(x, y);
+    if (mag > 1) {
+      x /= mag;
+      y /= mag;
+    }
+    this.moveVecOut.x = x;
+    this.moveVecOut.y = y;
+    return this.moveVecOut;
+  }
+
+  public clearMovement(): void {
+    this.pressedKeys.clear();
+    this.joyVecX = 0;
+    this.joyVecY = 0;
+    this.activeJoyPointerId = null;
   }
 
   public bufferAction(action: BufferedActionKind, durationSec = INPUT_BUFFER_STANDARD_SEC): void {
@@ -205,6 +324,7 @@ export class InputManager {
       fn?.();
     }
     this.actionBuffers.clear();
+    this.pressedKeys.clear();
     this.pendingTap = null;
   }
 }

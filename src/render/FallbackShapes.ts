@@ -295,3 +295,120 @@ export function drawFallbackBoss(
   }
   ctx.restore();
 }
+
+export type TeamAffiliation = 'PLAYER' | 'ENEMY';
+
+/**
+ * Draws team affiliation foot ring (Cobalt Blue #2563EB vs Crimson Red #DC2626)
+ * with optional double Gold Captain ring (#F59E0B) and directional heading triangle.
+ */
+export function drawFootRing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  team: TeamAffiliation,
+  isCaptain: boolean,
+  headingRad: number
+): void {
+  const teamColor = team === 'PLAYER' ? '#2563EB' : '#DC2626';
+  ctx.save();
+  ctx.translate(x, y);
+
+  ctx.fillStyle = team === 'PLAYER' ? 'rgba(37, 99, 235, 0.16)' : 'rgba(220, 38, 38, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius, radius * 0.72, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = teamColor;
+  ctx.lineWidth = isCaptain ? 3.5 : 2.5;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius, radius * 0.72, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (isCaptain) {
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, radius + 5, (radius + 5) * 0.72, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Directional heading arrow on ring perimeter
+    ctx.rotate(headingRad);
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.moveTo(radius + 13, 0);
+    ctx.lineTo(radius + 4, -5);
+    ctx.lineTo(radius + 4, 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+export function drawTopDownWagonFallback(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  headingRad: number,
+  team: TeamAffiliation,
+  turretId: TurretId,
+  dashActive: boolean,
+  hitFlash: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(headingRad);
+
+  if (dashActive) {
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(-26, 0, 26, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Chassis base (76x52 aesthetic inside 76x56 hitbox)
+  ctx.fillStyle = hitFlash ? '#ffffff' : team === 'PLAYER' ? '#5c4128' : '#532525';
+  ctx.strokeStyle = team === 'PLAYER' ? '#93c5fd' : '#fca5a5';
+  ctx.lineWidth = 2;
+  ctx.fillRect(-34, -22, 68, 44);
+  ctx.strokeRect(-34, -22, 68, 44);
+
+  // Wheels
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(-28, -26, 16, 6);
+  ctx.fillRect(12, -26, 16, 6);
+  ctx.fillRect(-28, 20, 16, 6);
+  ctx.fillRect(12, 20, 16, 6);
+
+  // Turret mount
+  const turretColor =
+    turretId === 'TUR_02' ? '#38bdf8' : turretId === 'TUR_03' ? '#f97316' : '#eab308';
+  ctx.fillStyle = hitFlash ? '#ffffff' : turretColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(6, -4, 24, 8);
+
+  ctx.restore();
+}
+
+export function drawTopDownUnitFallback(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  colorHex: string,
+  radius = 18
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = colorHex;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}

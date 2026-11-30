@@ -1,1130 +1,990 @@
 import {
-  CAMERA_SHAKE_DURATION_SEC,
-  EVENT_INTERVAL_M,
-  EXPEDITION_TOTAL_DISTANCE_M,
-  GROUND_Y,
-  HITSTOP_DURATION_SEC,
-  INPUT_BUFFER_DODGE_SEC,
-  INPUT_BUFFER_STANDARD_SEC,
-  LAYER2_HEIGHT,
-  LOGICAL_WIDTH,
-  MAX_DT_SEC,
-  OASIS_INTERVAL_M,
-  POOL_SIZES,
-  TURRET_ORDER,
-  VISUAL_SCROLL_SCALE,
-  WALKER_ANCHOR_X,
-  type EnemyKind,
-  type MercenaryId,
-  type TurretId,
-} from '@/data/masterData';
-import { getEventForDistance, type DesertEventSpec } from '@/data/eventData';
+  ARENA_MAP_SPECS,
+  ENEMY_SPAWN,
+  MATCH_DURATION_SEC,
+  PLAYER_SPAWN,
+  SUDDEN_DEATH_START_SEC,
+  getArenaMapById,
+  getArenaMapByStage,
+  type ArenaMapId,
+  type ArenaMapSpec,
+} from '@/data/arenaMapData';
+import type { AmbienceId, AudioSettingsState, BgmId } from '@/data/audioManifest';
+import { CAMERA_LERP_LAMBDA, MAX_DT_SEC } from '@/data/masterData';
+import type { MiniGameType } from '@/data/miniGameData';
+import { SUPPORT_ORDER, SUPPORT_UNIT_SPECS } from '@/data/rosterSynergyData';
 import {
-  gameStore,
-  loadSaveStateV2,
-  persistSaveStateV2,
+  WAGON_TURRET_ORDER,
+  createArenaSaveStore,
+  type WagonTurretType,
 } from '@/data/saveStore';
-import { AssetLoader, type AssetLoadSummary } from './AssetLoader';
-import { AudioManager, type AudioDebugSnapshot } from './AudioManager';
+import { AssetLoader } from './AssetLoader';
+import { AudioManager } from './AudioManager';
 import { InputManager } from './InputManager';
-import { ObjectPool } from './ObjectPool';
-import type { SfxKey } from './SoundSynth';
-import type { AudioSettingsState, BgmId } from '@/data/audioManifest';
-import { toggleFullscreen } from './fullscreen';
-import { BiomeSystem, type BiomeRenderState } from '@/systems/BiomeSystem';
-import { MechControlSystem, computeMarchSpeed, type MechFsmState } from '@/systems/MechControlSystem';
-import { CombatSystem, type SandwormState } from '@/systems/CombatSystem';
 import {
-  computeOfflineGoldReward,
-  resolveEventChoice,
-  selectCheapestAutoUpgrade,
-} from '@/systems/CaravanEconomy';
+  isFullscreenActive,
+  subscribeFullscreenChange,
+  toggleFullscreen,
+} from './fullscreen';
+import { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
+import { ArenaMapSystem } from '@/systems/ArenaMapSystem';
 import {
-  shouldShowInterstitialOnDefeat,
-  type AdMonetizationState,
-  type AdTier,
-  type InterstitialDecision,
-} from '@/systems/AdTierManager';
-import { CanvasRenderer, type AmbientParticle } from '@/render/CanvasRenderer';
-import { CleanHudOverlay } from '@/ui/CleanHudOverlay';
-import { OpeningStoryboard } from '@/ui/OpeningStoryboard';
-import { EventChoiceModal } from '@/ui/EventChoiceModal';
-import { OasisCampModal } from '@/ui/OasisCampModal';
+  MiniGameManager,
+  computeAmplifiedMultiplier,
+  evaluateMiniGameTrigger,
+} from '@/systems/MiniGameManager';
+import { SquadAISystem } from '@/systems/SquadAISystem';
+import { SynergySystem } from '@/systems/SynergySystem';
+import {
+  getGearStatMultiplier,
+  type MatchRewardSettlement,
+} from '@/systems/UpgradeEconomy';
+import { WagonController } from '@/systems/WagonController';
+import { ArenaRenderer, type ArenaRenderFrame } from '@/render/ArenaRenderer';
+import {
+  ArenaHudOverlay,
+  getTerrainDisplayLabel,
+  type AllyHudCardState,
+  type EngineScene,
+  type HudSnapshot,
+} from '@/ui/ArenaHudOverlay';
 
-export type GameSceneId =
-  | 'BOOT'
-  | 'TITLE'
-  | 'OPENING_STORYBOARD'
-  | 'EXPEDITION'
-  | 'EVENT_CHOICE'
-  | 'OASIS_CAMP'
-  | 'PAUSED';
+const MAP_BGM_ID: Record<ArenaMapId, BgmId> = {
+  ARENA_OASIS: 'bgm_zone1_dunes',
+  ARENA_CANYON: 'bgm_zone2_canyon',
+  ARENA_TEMPLE: 'bgm_zone3_storm',
+};
 
-export interface ActiveSpeechBubble {
-  text: string;
-  speakerName: string;
-  colorHex: string;
-  remainingSec: number;
-}
+const MAP_AMBIENCE_ID: Record<ArenaMapId, AmbienceId> = {
+  ARENA_OASIS: 'amb_desert_wind',
+  ARENA_CANYON: 'amb_desert_wind',
+  ARENA_TEMPLE: 'amb_sandstorm_howl',
+};
 
-export interface SandwalkerV2DebugHandle {
-  getSnapshot: () => {
-    scene: GameSceneId;
-    distanceMeters: number;
-    biome: BiomeRenderState;
-    equippedTurret: string;
+export interface ArenaDebugApi {
+  readonly getSnapshot: () => {
+    scene: EngineScene;
+    mapId: ArenaMapId;
+    playerX: number;
+    playerY: number;
+    playerVx: number;
+    playerVy: number;
+    headingRad: number;
+    camX: number;
+    camY: number;
+    terrainKind: string;
+    terrainMult: number;
+    dashCooldownSec: number;
+    dashActive: boolean;
+    ultCooldownSec: number;
+    ultActive: boolean;
+    ultGauge: number;
+    equippedTurret: WagonTurretType;
+    loadedAssetsCount: number;
+    playerWagonHp: number;
+    enemyWagonHp: number;
+    allyAliveCount: number;
+    enemyAliveCount: number;
+    activeProjectiles: number;
+    manualLockTargetId: string | null;
+    suddenDeathActive: boolean;
+    fullSynergyActive: boolean;
+    activeSynergyCount: number;
+    synergyTriggersTotal: number;
+    activeSynergyBeams: number;
     gold: number;
-    ancientGears: number;
-    poolParticlesActive: number;
-    poolParticlesCapacity: number;
-    fps: number;
-    assets: AssetLoadSummary;
+    gears: number;
+    armorLv: number;
+    engineLv: number;
+    stageTier: number;
+    pendingMiniGameType: MiniGameType | null;
+    miniGamePityCount: number;
+    rewardedAdWatchedCount: number;
   };
-  getCombatState: () => {
-    mechFsmState: MechFsmState;
-    heat: number;
-    inSweetSpot: boolean;
-    isOverdrive: boolean;
-    forcedCoolRemainingSec: number;
-    isShieldActive: boolean;
-    dodgeCooldownSec: number;
-    enemyCount: number;
-    relicCount: number;
-    lockedEnemyId: number | null;
-    lockedWeakPoint: boolean;
-    sandwormState: SandwormState | null;
-    bossTelegraphActive: boolean;
-  };
-  getEconomyState: () => {
-    hasSeenOpeningStoryboard: boolean;
-    autoUpgradeEnabled: boolean;
-    cargoValue: number;
-    wagonCount: number;
-    mapPieces: number;
-    templeKeys: number;
-    turretLevels: Record<TurretId, number>;
-    unlockedTurrets: readonly TurretId[];
-    legLevel: number;
-    shieldLevel: number;
-    nextEventDistance: number;
-    nextOasisDistance: number;
-    activeSpeechBubble: string | null;
-    activeEventId: string | null;
-    campOpen: boolean;
-    tradeSettledThisStop: boolean;
-  };
-  setDistance: (meters: number) => void;
-  setScene: (scene: GameSceneId) => void;
-  setHeat: (value: number) => void;
-  spawnRaider: (x?: number) => void;
-  spawnBoss: (kind: Exclude<EnemyKind, 'RAIDER'>, x?: number) => void;
-  spawnRelic: (x?: number, gold?: number, gears?: number) => void;
-  triggerEventAt: (distanceMeters?: number) => void;
-  openCampAt: (distanceMeters?: number) => void;
-  advanceStoryboard: (dtSec: number) => void;
-  getMonetizationState: () => AdMonetizationState;
-  setAdTier: (tier: AdTier) => void;
-  addPlayTimeForAd: (sec: number) => void;
-  evaluateDefeatAd: () => InterstitialDecision;
-  getAudioState: () => {
-    muted: boolean;
-    playCounts: Readonly<Record<SfxKey, number>>;
-  } & AudioDebugSnapshot;
-  triggerVisibilityForAudio: (hidden: boolean) => void;
-  getFps: () => number;
 }
 
 declare global {
   interface Window {
-    __SANDWALKER_V2__?: SandwalkerV2DebugHandle;
+    __SANDWALKER_V3__?: ArenaDebugApi;
   }
 }
 
 /**
- * Core Fixed-Clamped Loop, Scene State Machine & Pooled Simulation Orchestrator (PRD Section 2-3).
+ * Main v3.0 Fixed-Arena 5v5 Wagon Battle Game Engine (Phase 2: 5v5 Squad AI & Combat).
  */
 export class GameEngine {
+  private readonly saveStore = createArenaSaveStore();
   private readonly assetLoader = new AssetLoader();
-  private readonly biomeSystem = new BiomeSystem();
-  private readonly mechControl = new MechControlSystem();
-  private readonly combatSystem = new CombatSystem();
   private readonly audioManager = new AudioManager();
-  private readonly renderer: CanvasRenderer;
-  private readonly overlay: CleanHudOverlay;
-  private readonly inputManager: InputManager;
-  private readonly openingStoryboard: OpeningStoryboard;
-  private readonly eventChoiceModal: EventChoiceModal;
-  private readonly oasisCampModal: OasisCampModal;
+  private readonly mapSystem = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
+  private readonly playerWagon = new WagonController();
+  private readonly enemyWagon = new WagonController({
+    spawnX: ENEMY_SPAWN.x,
+    spawnY: ENEMY_SPAWN.y,
+    headingRad: Math.PI,
+    engineLv: 1,
+    armorLv: 1,
+    equippedTurret: 'HARPOON',
+  });
+  private readonly squadAI = new SquadAISystem();
+  private readonly combatSystem = new ArenaCombatSystem();
+  private readonly synergySystem = new SynergySystem();
+  private readonly miniGameManager = new MiniGameManager();
 
-  private readonly particlePool: ObjectPool<AmbientParticle>;
-  private readonly unlockedMercIdsBuf: string[] = [];
-  private scene: GameSceneId = 'BOOT';
+  private readonly hud: ArenaHudOverlay;
+  private readonly renderer: ArenaRenderer;
+  private readonly input: InputManager;
+
+  private scene: EngineScene = 'BOOT';
   private rafId: number | null = null;
   private lastTimestampMs = 0;
-  private hitstopTimer = 0;
-  private shakePx = 0;
-  private shakeTimerSec = 0;
-  private scrollPx = 0;
-  private walkPhase = 0;
-  private currentBiome: BiomeRenderState;
-  private assetSummary: AssetLoadSummary = { total: 23, loaded: 0, missing: 23 };
-
-  private lastAimAngleRad = 0;
-  private bossTelegraphActive = false;
-  private telegraphX = 640;
-  private sandwormState: SandwormState | null = null;
-  private lockedEnemyId: number | null = null;
-  private lockedWeakPoint = false;
-
-  private activeSpeechBubble: ActiveSpeechBubble | null = null;
-  private activeOasisStopMeters = OASIS_INTERVAL_M;
-  private tradeSettledThisStop = false;
-  private lastSettledProfit = 0;
-
-  private fpsCounterFrames = 0;
-  private fpsAccumSec = 0;
-  private currentFps = 60;
-  private saveTimerSec = 0;
+  private matchElapsedSec = 0;
+  private lastPlayedStage = 1;
+  private lastMatchReward: MatchRewardSettlement | null = null;
+  private totalGoldEarned = 0;
+  private totalGearsEarned = 0;
+  private pendingMiniGameType: MiniGameType | null = null;
+  private miniGameCompleted = false;
+  private miniGameSummary: string | null = null;
+  private miniGameGoldMult = 1.0;
+  private adAmplified = false;
   private adTimerAccumSec = 0;
-  private hasActiveBossInCombat = false;
+  private suddenDeathBgmTriggered = false;
+  private fullscreenActive = isFullscreenActive();
+
+  private camX = 0;
+  private camY = 0;
+  private readonly targetCamBuf = { x: 0, y: 0 };
+  private readonly enemyInputBuf = { x: 0, y: 0 };
+
+  private readonly allyCardsBuf: AllyHudCardState[] = SUPPORT_ORDER.map((id) => ({
+    id,
+    name: SUPPORT_UNIT_SPECS[id].name,
+    hp: SUPPORT_UNIT_SPECS[id].baseHp,
+    maxHp: SUPPORT_UNIT_SPECS[id].baseHp,
+    alive: true,
+    respawnRemainSec: 0,
+  }));
+
+  private readonly renderFrame: ArenaRenderFrame;
+  private readonly hudSnapshot: HudSnapshot;
   private readonly cleanups: Array<() => void> = [];
+  private currentAmbience: AmbienceId | null = null;
 
-  constructor(root: HTMLElement) {
-    this.renderer = new CanvasRenderer(this.assetLoader);
-    this.currentBiome = this.biomeSystem.evaluate(0);
+  constructor(rootEl: HTMLElement) {
+    const initialSave = this.saveStore.getState();
 
-    this.particlePool = new ObjectPool<AmbientParticle>(
-      POOL_SIZES.particles,
-      () => ({
-        active: false,
-        x: 0,
-        y: 0,
-        vx: 0,
-        vy: 0,
-        size: 2,
-        alpha: 0.7,
-        color: '#FDEBD0',
-      }),
-      (p) => {
-        p.x = 0;
-        p.y = 0;
-        p.vx = 0;
-        p.vy = 0;
-        p.size = 2;
-        p.alpha = 0.7;
-      }
+    this.hud = new ArenaHudOverlay(
+      rootEl,
+      {
+        onStartMatch: () => this.startNewMatch(),
+        onRematch: () => this.startNewMatch(this.lastPlayedStage),
+        onOpenCamp: () => this.openCamp(),
+        onLaunchMiniGame: () => this.launchMiniGame(),
+        onAmplifyViaAd: () => this.amplifyRewardViaAd(),
+        onSelectMap: (mapId) => {
+          this.saveStore.getState().setSelectedMapId(mapId);
+          this.syncActiveMapFromSelection();
+          this.audioManager.playSfx('sfx_manual_lockon');
+        },
+        onCycleTurret: () => this.input.bufferAction('TURRET_CYCLE'),
+        onWagonDash: () => this.input.bufferAction('WAGON_DASH'),
+        onCaptainUltimate: () => this.input.bufferAction('CAPTAIN_ULTIMATE'),
+        onPauseToggle: () => this.togglePause(),
+        onQuitToTitle: () => this.quitToTitle(),
+        onFullscreenToggle: () => {
+          void toggleFullscreen();
+        },
+        onAudioChange: (next) => this.handleAudioSettingsChange(next),
+        camp: {
+          onDepartMatch: () => this.startNewMatch(),
+          onCloseCamp: () => this.quitToTitle(),
+          onUpgradeArmor: () => this.handleUpgradeAction(() => this.saveStore.getState().upgradeWagonArmor()),
+          onUpgradeEngine: () => this.handleUpgradeAction(() => this.saveStore.getState().upgradeWagonEngine()),
+          onUpgradeTurret: (type) =>
+            this.handleUpgradeAction(() => this.saveStore.getState().upgradeWagonTurret(type)),
+          onUpgradeHeroLevel: (id) =>
+            this.handleUpgradeAction(() => this.saveStore.getState().upgradeCharacterLevel(id)),
+          onPromoteHeroStar: (id) =>
+            this.handleUpgradeAction(() => this.saveStore.getState().promoteCharacterStar(id)),
+          onOpenChest: (tier) => {
+            const res = this.saveStore.getState().openRelicChest(tier);
+            if (res.opened) this.audioManager.playSfx('sfx_relic_collect');
+            this.syncHudSnapshot();
+            return res;
+          },
+          onClaimFreeChest: () =>
+            this.handleUpgradeAction(() => this.saveStore.getState().claimFreeSupplyChest()),
+          onActivateDiscount: () =>
+            this.handleUpgradeAction(() => this.saveStore.getState().activateUpgradeDiscount()),
+          onPromoteChestViaAd: (fromTier) => {
+            const ok = this.saveStore.getState().promoteChestViaAd(fromTier);
+            if (ok) this.audioManager.playSfx('sfx_jafar_mirage');
+            this.syncHudSnapshot();
+            return ok;
+          },
+        },
+        miniGame: {
+          onClockworkStop: () => {
+            this.miniGameManager.stopClockworkNeedle();
+            this.audioManager.playSynthCue('clockworkClick');
+            this.syncHudSnapshot();
+          },
+          onClockworkRetryAd: () => {
+            if (this.miniGameManager.retryClockworkMissed()) {
+              this.saveStore.getState().applyRewardedAdBonus(0, 0);
+              this.audioManager.playSfx('sfx_jafar_mirage');
+              this.syncHudSnapshot();
+            }
+          },
+          onSupplyMoveDelta: (delta01) => {
+            this.miniGameManager.nudgeSupplyWagon(delta01);
+            this.syncHudSnapshot();
+          },
+          onSupplySetX: (x01) => {
+            this.miniGameManager.setSupplyWagonX(x01);
+            this.syncHudSnapshot();
+          },
+          onMiragePick: (boxIdx) => {
+            const ok = this.miniGameManager.pickMirageBox(boxIdx);
+            this.audioManager.playSfx(ok ? 'sfx_relic_collect' : 'sfx_boss_telegraph');
+            this.syncHudSnapshot();
+          },
+          onMirageStop: () => {
+            this.miniGameManager.cashOutMirage();
+            this.audioManager.playSfx('sfx_trade_coins');
+            this.syncHudSnapshot();
+          },
+          onMirageRescueAd: () => {
+            if (this.miniGameManager.rescueMirageWithAd()) {
+              this.saveStore.getState().applyRewardedAdBonus(0, 0);
+              this.audioManager.playSfx('sfx_jafar_mirage');
+              this.syncHudSnapshot();
+            }
+          },
+          onClaimAndExit: () => this.completeMiniGameAndReturn(),
+        },
+      },
+      initialSave.audioSettings
     );
 
-    this.overlay = new CleanHudOverlay(root, {
-      onStartExpedition: () => this.startExpedition(),
-      onTogglePause: () => this.togglePause(),
-      onResetToTitle: () => this.transitionScene('TITLE'),
-      onCycleTurret: () => {
-        void this.audioManager.unlockOnUserGesture();
-        if (this.scene === 'EXPEDITION') {
-          gameStore.getState().cycleTurret();
-          this.audioManager.playSfx('sfx_turret_switch');
-          this.syncHud();
-        } else {
-          this.inputManager.bufferAction('TURRET_CYCLE', INPUT_BUFFER_STANDARD_SEC);
-        }
-      },
-      onDodgeOrParry: () => {
-        void this.audioManager.unlockOnUserGesture();
-        this.inputManager.bufferAction('DODGE_PARRY', INPUT_BUFFER_DODGE_SEC);
-      },
-      onActivateShield: () => {
-        void this.audioManager.unlockOnUserGesture();
-        this.inputManager.bufferAction('SHIELD_ACTIVE', INPUT_BUFFER_STANDARD_SEC);
-      },
-      onVentOverdrive: () => {
-        void this.audioManager.unlockOnUserGesture();
-        this.inputManager.bufferAction('VENT_OVERDRIVE', INPUT_BUFFER_STANDARD_SEC);
-      },
-      onAudioSettingsChange: (next: AudioSettingsState) => {
-        const applied = gameStore.getState().setAudioSettings(next);
-        this.audioManager.applySettings(applied);
-        persistSaveStateV2(gameStore.getState());
-      },
-    });
-
-    this.openingStoryboard = new OpeningStoryboard(
-      this.overlay.shellEl,
-      this.assetLoader,
-      () => this.completeOpeningStoryboard()
-    );
-
-    this.eventChoiceModal = new EventChoiceModal(
-      this.overlay.layer2El,
-      (event, choiceIdx) => this.handleEventChoice(event, choiceIdx)
-    );
-
-    this.oasisCampModal = new OasisCampModal(this.overlay.shellEl, {
-      onSettleTrade: (useJafar) => this.handleCampSettleTrade(useJafar),
-      onUpgradeTurret: (id) => this.handleCampUpgrade(() => gameStore.getState().upgradeTurret(id)),
-      onUpgradeLeg: () => this.handleCampUpgrade(() => gameStore.getState().upgradeLeg()),
-      onUpgradeShield: () => this.handleCampUpgrade(() => gameStore.getState().upgradeShield()),
-      onBuyWagon: () => this.handleCampUpgrade(() => gameStore.getState().buyWagon()),
-      onUpgradeMercenary: (id: MercenaryId) =>
-        this.handleCampUpgrade(() => gameStore.getState().upgradeOrUnlockMercenary(id)),
-      onToggleAutoUpgrade: (enabled) => this.handleToggleAutoUpgrade(enabled),
-      onDepart: () => this.handleCampDepart(),
-    });
-
-    this.inputManager = new InputManager(this.overlay.canvas, {
+    this.audioManager.applySettings(initialSave.audioSettings);
+    this.renderer = new ArenaRenderer(this.hud.canvas, this.assetLoader);
+    this.input = new InputManager(this.hud.canvas, {
       onPauseToggle: () => this.togglePause(),
       onFullscreenToggle: () => {
         void toggleFullscreen();
       },
     });
+    this.input.bindJoystick(this.hud.joystickBase, this.hud.joystickKnob);
 
-    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const mapSpec = this.resolveSelectedMapSpec();
+    this.mapSystem.reset(mapSpec);
+    this.squadAI.reset({
+      playerWagonX: mapSpec.playerSpawn.x,
+      playerWagonY: mapSpec.playerSpawn.y,
+      enemyWagonX: mapSpec.enemySpawn.x,
+      enemyWagonY: mapSpec.enemySpawn.y,
+      playerLevels: initialSave.mercenaries,
+      playerGear: initialSave.squadGear,
+      stage: initialSave.matchStats.currentStage,
+    });
+    this.synergySystem.reset(initialSave.starTiers);
+    this.synergySystem.update(
+      0,
+      this.playerWagon.getState(),
+      this.squadAI.getUnits(),
+      1.0
+    );
+    ArenaMapSystem.clampCamera(PLAYER_SPAWN.x, PLAYER_SPAWN.y, this.targetCamBuf);
+    this.camX = this.targetCamBuf.x;
+    this.camY = this.targetCamBuf.y;
+
+    this.renderFrame = {
+      mapSpec,
+      objective: this.mapSystem.getObjectiveState(),
+      playerWagon: this.playerWagon.getState(),
+      enemyWagon: this.enemyWagon.getState(),
+      units: this.squadAI.getUnits(),
+      combat: this.combatSystem,
+      synergy: this.synergySystem,
+      manualLockTargetId: null,
+      camX: this.camX,
+      camY: this.camY,
+      elapsedSec: 0,
+      suddenDeathActive: false,
+    };
+
+    this.hudSnapshot = {
+      scene: 'BOOT',
+      mapId: mapSpec.id,
+      mapName: mapSpec.name,
+      selectedMapId: initialSave.selectedMapId,
+      currentStage: initialSave.matchStats.currentStage,
+      remainingMatchSec: MATCH_DURATION_SEC,
+      elapsedMatchSec: 0,
+      suddenDeathActive: false,
+      playerHp: this.playerWagon.getState().hp,
+      playerMaxHp: this.playerWagon.getState().maxHp,
+      enemyHp: this.enemyWagon.getState().hp,
+      enemyMaxHp: this.enemyWagon.getState().maxHp,
+      equippedTurret: initialSave.wagon.equippedTurret,
+      terrainLabel: getTerrainDisplayLabel('SAND_FLAT'),
+      terrainMult: 1.0,
+      currentSpeedPx: 0,
+      dashCooldownSec: 0,
+      dashActive: false,
+      ultGauge: 100,
+      ultCooldownSec: 0,
+      ultActive: false,
+      objectiveLabel: mapSpec.centralObjective.label,
+      fullscreenActive: this.fullscreenActive,
+      allies: this.allyCardsBuf,
+      fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
+      activeSynergyLinks: this.synergySystem.getLinkActiveMap(),
+      victoryReward: {
+        visible: false,
+        won: false,
+        elapsedMatchSec: 0,
+        playerHp: this.playerWagon.getState().hp,
+        playerMaxHp: this.playerWagon.getState().maxHp,
+        enemyHp: this.enemyWagon.getState().hp,
+        enemyMaxHp: this.enemyWagon.getState().maxHp,
+        baseReward: null,
+        totalGoldEarned: 0,
+        totalGearsEarned: 0,
+        pendingMiniGameType: null,
+        miniGameCompleted: false,
+        miniGameSummary: null,
+        adAmplified: false,
+      },
+      miniGameState: this.miniGameManager.getState(),
+      saveState: initialSave,
+    };
+
+    this.bindGlobalEvents();
+    this.installDebugHook();
+  }
+
+  private resolveSelectedMapSpec(): ArenaMapSpec {
+    const save = this.saveStore.getState();
+    if (save.selectedMapId !== 'AUTO') {
+      return getArenaMapById(save.selectedMapId);
+    }
+    return getArenaMapByStage(save.matchStats.currentStage);
+  }
+
+  private syncActiveMapFromSelection(): void {
+    const mapSpec = this.resolveSelectedMapSpec();
+    this.mapSystem.reset(mapSpec);
+    this.renderFrame.mapSpec = mapSpec;
+    this.syncHudSnapshot();
+  }
+
+  private bindGlobalEvents(): void {
+    const unsubFs = subscribeFullscreenChange((active) => {
+      this.fullscreenActive = active;
+      this.renderer.resizeCanvas();
+      this.hud.updateViewportScale();
+    });
+    this.cleanups.push(unsubFs);
+
+    if (typeof document !== 'undefined') {
       const unlockOnce = () => {
         void this.audioManager.unlockOnUserGesture();
       };
-      const onVisibility = () => {
-        this.audioManager.handleVisibilityChange(document.hidden);
+      document.addEventListener('pointerdown', unlockOnce, { passive: true });
+      document.addEventListener('keydown', unlockOnce, { passive: true });
+
+      const onVis = () => {
+        const hidden = document.hidden;
+        this.audioManager.handleVisibilityChange(hidden);
+        if (hidden && this.scene === 'MATCH') {
+          this.togglePause(true);
+        }
       };
-      window.addEventListener('pointerdown', unlockOnce, { passive: true });
-      window.addEventListener('keydown', unlockOnce, { passive: true });
-      document.addEventListener('visibilitychange', onVisibility);
+      document.addEventListener('visibilitychange', onVis);
+
       this.cleanups.push(() => {
-        window.removeEventListener('pointerdown', unlockOnce);
-        window.removeEventListener('keydown', unlockOnce);
-        document.removeEventListener('visibilitychange', onVisibility);
+        document.removeEventListener('pointerdown', unlockOnce);
+        document.removeEventListener('keydown', unlockOnce);
+        document.removeEventListener('visibilitychange', onVis);
       });
     }
+  }
 
-    this.exposeDebugHandle();
+  private installDebugHook(): void {
+    if (typeof window === 'undefined') return;
+    window.__SANDWALKER_V3__ = {
+      getSnapshot: () => {
+        const w = this.playerWagon.getState();
+        const ew = this.enemyWagon.getState();
+        const save = this.saveStore.getState();
+        return {
+          scene: this.scene,
+          mapId: this.mapSystem.getMapSpec().id,
+          playerX: Number(w.x.toFixed(2)),
+          playerY: Number(w.y.toFixed(2)),
+          playerVx: Number(w.vx.toFixed(2)),
+          playerVy: Number(w.vy.toFixed(2)),
+          headingRad: Number(w.headingRad.toFixed(3)),
+          camX: Number(this.camX.toFixed(2)),
+          camY: Number(this.camY.toFixed(2)),
+          terrainKind: w.terrainKind,
+          terrainMult: w.terrainMult,
+          dashCooldownSec: Number(w.dashCooldownSec.toFixed(2)),
+          dashActive: w.dashRemainSec > 0,
+          ultCooldownSec: Number(w.ultCooldownSec.toFixed(2)),
+          ultActive: w.ultActiveSec > 0,
+          ultGauge: Number(w.ultGauge.toFixed(1)),
+          equippedTurret: w.equippedTurret,
+          loadedAssetsCount: this.assetLoader.getSummary().loaded,
+          playerWagonHp: Math.ceil(w.hp),
+          enemyWagonHp: Math.ceil(ew.hp),
+          allyAliveCount: this.squadAI.getAliveCount('PLAYER'),
+          enemyAliveCount: this.squadAI.getAliveCount('ENEMY'),
+          activeProjectiles: this.combatSystem.projectilePool.getActiveCount(),
+          manualLockTargetId: this.combatSystem.getManualLockTargetId(),
+          suddenDeathActive: this.matchElapsedSec >= SUDDEN_DEATH_START_SEC,
+          fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
+          activeSynergyCount: this.synergySystem.getModifiers().activeLinkCount,
+          synergyTriggersTotal: this.synergySystem.getModifiers().totalTriggersCount,
+          activeSynergyBeams: this.synergySystem.beamPool.getActiveCount(),
+          gold: save.currencies.gold,
+          gears: save.currencies.gears,
+          armorLv: save.wagon.armorLv,
+          engineLv: save.wagon.engineLv,
+          stageTier: save.matchStats.currentStage,
+          pendingMiniGameType: this.pendingMiniGameType,
+          miniGamePityCount: save.matchStats.consecutiveWinsWithoutMiniGame,
+          rewardedAdWatchedCount: save.monetization.totalRewardedWatched,
+        };
+      },
+    };
   }
 
   public async boot(): Promise<void> {
-    const loaded = loadSaveStateV2();
-    const nowMs = Date.now();
-    gameStore.setState(loaded.state);
-
-    // Offline trade reward when returning after >= 60s
-    if (loaded.state.meta.hasSeenOpeningStoryboard) {
-      const elapsedSec = Math.max(0, (nowMs - loaded.state.meta.lastOfflineTimestamp) / 1000);
-      const harun = loaded.state.mercenaries.find((m) => m.id === 'harun');
-      const offlineGold = computeOfflineGoldReward(
-        elapsedSec,
-        loaded.state.progression.maxDistanceMeters,
-        harun?.unlocked ? harun.level : 1
-      );
-      if (offlineGold > 0) {
-        gameStore.getState().addPlayerResources({ gold: offlineGold });
-      }
-    }
-    gameStore.getState().touchOfflineTimestamp(nowMs);
-    persistSaveStateV2(gameStore.getState());
-
-    this.currentBiome = this.biomeSystem.evaluate(
-      gameStore.getState().progression.currentDistanceMeters
-    );
-    const savedAudio = gameStore.getState().audioSettings;
-    this.audioManager.applySettings(savedAudio);
-    this.overlay.syncAudioSettings(savedAudio);
-
     this.transitionScene('TITLE');
     this.startLoop();
-    void this.audioManager.preloadCategory('BGM');
-    void this.audioManager.preloadCategory('AMBIENCE');
-    void this.audioManager.preloadCategory('SFX');
-    this.assetSummary = await this.assetLoader.preloadAll({ probeAssets: true });
-    this.openingStoryboard.refreshVisual();
+
+    // Non-blocking asset preload so title & gameplay remain immediately responsive.
+    void this.assetLoader.preloadAll().catch(() => undefined);
+    void this.audioManager.preloadCategory('SFX').catch(() => undefined);
   }
 
-  public transitionScene(nextScene: GameSceneId): void {
-    if (nextScene === this.scene) return;
-    if (nextScene === 'TITLE' || nextScene === 'BOOT') {
-      this.particlePool.releaseAll();
-      this.combatSystem.releaseAll();
-      this.mechControl.reset();
-      this.renderer.resetCamera();
-      this.openingStoryboard.close();
-      this.eventChoiceModal.close();
-      this.oasisCampModal.close();
-      this.activeSpeechBubble = null;
-      this.hasActiveBossInCombat = false;
-      this.audioManager.setDucking(false);
+  private transitionScene(next: EngineScene): void {
+    this.scene = next;
+    if (next === 'TITLE') {
+      this.audioManager.setDucking(false, 0.25);
+      this.audioManager.playBgm('bgm_title_opening', 0.4);
+      this.audioManager.setAmbience('amb_desert_wind', 0.35);
+      this.currentAmbience = 'amb_desert_wind';
+    } else if (next === 'MATCH') {
+      const mapSpec = this.mapSystem.getMapSpec();
+      this.audioManager.setDucking(false, 0.2);
+      const bgm = this.suddenDeathBgmTriggered ? 'bgm_boss_sandworm' : MAP_BGM_ID[mapSpec.id];
+      this.audioManager.playBgm(bgm, 0.4);
+      const amb = MAP_AMBIENCE_ID[mapSpec.id];
+      this.audioManager.setAmbience(amb, 0.65);
+      this.currentAmbience = amb;
+    } else if (next === 'PAUSED') {
+      this.audioManager.setDucking(true, 0.2);
+    } else if (next === 'CAMP') {
+      this.input.clearMovement();
+      this.audioManager.setDucking(false, 0.2);
+      this.audioManager.playBgm('bgm_oasis_camp', 0.45);
+    } else if (next === 'MATCH_VICTORY' || next === 'MATCH_DEFEAT') {
+      this.input.clearMovement();
+      this.audioManager.setDucking(false, 0.2);
+      this.audioManager.playBgm('bgm_oasis_camp', 0.6);
     }
-    this.scene = nextScene;
-    this.syncAudioEnvironment();
-    this.syncHud();
+    this.syncHudSnapshot();
   }
 
-  private syncAudioEnvironment(): void {
-    if (this.scene === 'TITLE' || this.scene === 'OPENING_STORYBOARD') {
-      this.audioManager.playBgm('bgm_title_opening');
-      this.audioManager.setAmbience('amb_desert_wind', 0);
-      this.audioManager.setAmbience('amb_quicksand_rumble', 0);
-      this.audioManager.setAmbience('amb_sandstorm_howl', 0);
-      return;
-    }
-
-    if (this.scene === 'OASIS_CAMP') {
-      this.audioManager.playBgm('bgm_oasis_camp');
-      this.audioManager.setAmbience('amb_desert_wind', 0.25);
-      this.audioManager.setAmbience('amb_quicksand_rumble', 0);
-      this.audioManager.setAmbience('amb_sandstorm_howl', 0);
-      return;
-    }
-
-    if (this.scene === 'EXPEDITION' || this.scene === 'EVENT_CHOICE') {
-      let targetBgm: BgmId = 'bgm_zone1_dunes';
-      if (this.hasActiveBossInCombat) {
-        targetBgm = 'bgm_boss_sandworm';
-      } else if (this.currentBiome.biomeIndex === 1) {
-        targetBgm = 'bgm_zone2_canyon';
-      } else if (this.currentBiome.biomeIndex === 2) {
-        targetBgm = 'bgm_zone3_storm';
-      }
-      this.audioManager.playBgm(targetBgm);
-
-      const stormIntensity = Math.min(1, Math.max(0, this.currentBiome.vignetteAlpha / 0.42));
-      const quicksandIntensity = this.currentBiome.quicksandPenalty > 0 ? 0.85 : 0;
-      const windIntensity = stormIntensity > 0.3 ? 0.35 : 0.65;
-      this.audioManager.setAmbience('amb_desert_wind', windIntensity);
-      this.audioManager.setAmbience('amb_quicksand_rumble', quicksandIntensity);
-      this.audioManager.setAmbience('amb_sandstorm_howl', stormIntensity);
-    }
-  }
-
-  public startExpedition(): void {
+  public openCamp(): void {
     void this.audioManager.unlockOnUserGesture();
-    const s = gameStore.getState();
-    if (!s.meta.hasSeenOpeningStoryboard) {
-      this.mechControl.setEventPause(true);
-      this.transitionScene('OPENING_STORYBOARD');
-      this.openingStoryboard.open();
-      return;
+    this.transitionScene('CAMP');
+  }
+
+  private handleUpgradeAction(fn: () => boolean): boolean {
+    const ok = fn();
+    if (ok) {
+      this.audioManager.playSfx('sfx_upgrade_mech');
     }
-    this.mechControl.setEventPause(false);
-    this.transitionScene('EXPEDITION');
+    this.syncHudSnapshot();
+    return ok;
   }
 
-  private completeOpeningStoryboard(): void {
-    gameStore.getState().markOpeningSeen();
-    persistSaveStateV2(gameStore.getState());
-    this.mechControl.setEventPause(false);
-    this.transitionScene('EXPEDITION');
+  public startNewMatch(stageOverride?: number): void {
+    void this.audioManager.unlockOnUserGesture();
+    const save = this.saveStore.getState();
+    const stage = Math.max(1, stageOverride ?? save.matchStats.currentStage);
+    const mapSpec =
+      save.selectedMapId !== 'AUTO' ? getArenaMapById(save.selectedMapId) : getArenaMapByStage(stage);
+    this.lastPlayedStage = stage;
+    this.lastMatchReward = null;
+    this.totalGoldEarned = 0;
+    this.totalGearsEarned = 0;
+    this.pendingMiniGameType = null;
+    this.miniGameCompleted = false;
+    this.miniGameSummary = null;
+    this.miniGameGoldMult = 1.0;
+    this.adAmplified = false;
+
+    this.mapSystem.reset(mapSpec);
+    this.renderer.clearParticles();
+    this.combatSystem.reset();
+    this.input.clearMovement();
+
+    this.playerWagon.reset({
+      spawnX: mapSpec.playerSpawn.x,
+      spawnY: mapSpec.playerSpawn.y,
+      headingRad: 0,
+      engineLv: save.wagon.engineLv,
+      armorLv: save.wagon.armorLv,
+      equippedTurret: save.wagon.equippedTurret,
+    });
+
+    const enemyTurret: WagonTurretType =
+      stage >= 6 ? 'MORTAR' : stage >= 3 ? 'LASER' : 'HARPOON';
+    this.enemyWagon.reset({
+      spawnX: mapSpec.enemySpawn.x,
+      spawnY: mapSpec.enemySpawn.y,
+      headingRad: Math.PI,
+      engineLv: stage,
+      armorLv: stage,
+      equippedTurret: enemyTurret,
+    });
+
+    this.squadAI.reset({
+      playerWagonX: mapSpec.playerSpawn.x,
+      playerWagonY: mapSpec.playerSpawn.y,
+      enemyWagonX: mapSpec.enemySpawn.x,
+      enemyWagonY: mapSpec.enemySpawn.y,
+      playerLevels: save.mercenaries,
+      playerGear: save.squadGear,
+      stage,
+    });
+    this.synergySystem.reset(save.starTiers);
+    this.synergySystem.update(0, this.playerWagon.getState(), this.squadAI.getUnits(), 1.0);
+
+    this.matchElapsedSec = 0;
+    this.suddenDeathBgmTriggered = false;
+    ArenaMapSystem.clampCamera(mapSpec.playerSpawn.x, mapSpec.playerSpawn.y, this.targetCamBuf);
+    this.camX = this.targetCamBuf.x;
+    this.camY = this.targetCamBuf.y;
+
+    this.audioManager.playSfx('sfx_event_popup');
+    this.transitionScene('MATCH');
   }
 
-  public togglePause(): void {
-    if (this.scene === 'EXPEDITION') {
+  public togglePause(forcePause?: boolean): void {
+    if (this.scene === 'MATCH') {
+      this.input.clearMovement();
       this.transitionScene('PAUSED');
-    } else if (this.scene === 'PAUSED') {
-      this.transitionScene('EXPEDITION');
+    } else if (this.scene === 'PAUSED' && forcePause !== true) {
+      this.transitionScene('MATCH');
     }
   }
 
-  public triggerHitstop(durationSec = HITSTOP_DURATION_SEC): void {
-    this.hitstopTimer = Math.max(this.hitstopTimer, durationSec);
+  public quitToTitle(): void {
+    this.input.clearMovement();
+    this.transitionScene('TITLE');
   }
 
-  private triggerShake(px: number): void {
-    if (px <= 0) return;
-    this.shakePx = Math.max(this.shakePx, px);
-    this.shakeTimerSec = CAMERA_SHAKE_DURATION_SEC;
-  }
-
-  private openChoiceEventAt(distanceMeters: number): void {
-    const s = gameStore.getState();
-    const ev = getEventForDistance(distanceMeters, s.meta.seenEventIds);
-    this.mechControl.setEventPause(true);
-    this.audioManager.setDucking(true);
-    this.audioManager.playSfx(ev.speaker === 'jafar' ? 'sfx_jafar_mirage' : 'sfx_event_popup');
-    this.eventChoiceModal.open(ev, s.player.gold);
-    this.transitionScene('EVENT_CHOICE');
-  }
-
-  private handleEventChoice(event: DesertEventSpec, choiceIdx: 0 | 1): void {
-    const s = gameStore.getState();
-    const choice = event.choices[choiceIdx];
-    const resolution = resolveEventChoice(choice, s.player.gold);
-    if (!resolution.affordable) return;
-
-    s.addPlayerResources({
-      gold: resolution.goldDelta,
-      ancientGears: resolution.gearsDelta,
-      mapPieces: resolution.mapPiecesDelta,
-      templeKeys: resolution.templeKeysDelta,
-    });
-
-    if (resolution.triggerShieldCooldown) {
-      this.mechControl.triggerShieldCooldownFromEvent();
-    }
-    if (resolution.triggerShieldFullCharge) {
-      this.mechControl.fullChargeShield();
-      this.audioManager.playSfx('sfx_solar_shield');
-    }
-    if (resolution.triggerOverdrive) {
-      this.mechControl.triggerEventOverdrive();
-      this.audioManager.playSfx('sfx_overheat_vent');
-    }
-    if (resolution.moraleBonusSec > 0) {
-      this.mechControl.applyMoraleBonus(resolution.moraleBonusSec);
-    }
-    if (resolution.nextTradeMultiplier !== null) {
-      s.setPendingTradeMultiplier(resolution.nextTradeMultiplier);
-    }
-    if (choice.isRewardedAd) {
-      const rw = s.recordRewardedAd('JAFAR_EVENT_DEAL');
-      this.audioManager.playSfx('sfx_jafar_mirage');
-      this.overlay.showAdToast(
-        rw.instantPass
-          ? '🐪 자파르 보상형 패스 적용 — 다음 교역 2배'
-          : '🐪 자파르 보상형 시청 완료 — 다음 교역 2배'
-      );
-    }
-
-    this.activeSpeechBubble = {
-      text: resolution.speechBubble,
-      speakerName: event.speakerName,
-      colorHex: event.speakerColorHex,
-      remainingSec: 4.5,
-    };
-
-    s.advanceNextEventDistance(event.id);
-    this.runAutoUpgradeIfEnabled();
-    persistSaveStateV2(gameStore.getState());
-
-    this.eventChoiceModal.close();
-    this.audioManager.setDucking(false);
-    this.mechControl.setEventPause(false);
-    this.transitionScene('EXPEDITION');
-  }
-
-  private openOasisCampAt(oasisMeters: number): void {
-    const s = gameStore.getState();
-    if (oasisMeters >= 500) s.unlockTurret('TUR_02');
-    if (oasisMeters >= 1000) s.unlockTurret('TUR_03');
-
-    this.activeOasisStopMeters = oasisMeters;
-    this.tradeSettledThisStop = false;
-    this.lastSettledProfit = 0;
-
-    this.mechControl.setEventPause(true);
-    this.transitionScene('OASIS_CAMP');
-    this.refreshCampModal();
-  }
-
-  private refreshCampModal(): void {
-    const s = gameStore.getState();
-    this.oasisCampModal.open({
-      save: s,
-      oasisDistanceMeters: this.activeOasisStopMeters,
-      biomeIndex: this.currentBiome.biomeIndex,
-      tradeSettledThisStop: this.tradeSettledThisStop,
-      lastSettledProfit: this.lastSettledProfit,
-    });
-  }
-
-  private handleCampSettleTrade(useJafarDouble: boolean): void {
-    if (this.tradeSettledThisStop) return;
-    const s = gameStore.getState();
-    if (useJafarDouble) {
-      const rw = s.recordRewardedAd('JAFAR_DOUBLE_TRADE');
-      this.overlay.showAdToast(
-        rw.instantPass
-          ? '🐪 자파르 2배 정산 즉시 패스 적용!'
-          : '🐪 자파르 보상형 광고 완료 — 2배 정산!'
-      );
-    }
-    const res = s.settleOasisTrade(this.currentBiome.biomeIndex, useJafarDouble);
-    this.tradeSettledThisStop = true;
-    this.lastSettledProfit = res.totalProfit;
-    this.audioManager.playSfx(useJafarDouble ? 'sfx_jafar_mirage' : 'sfx_trade_coins');
-
-    const interDecision = s.recordOasisSettlementForAd({
-      isChapterBossCleared: this.activeOasisStopMeters >= 2000,
-    });
-    if (interDecision.allowed) {
-      this.overlay.showAdToast(`📺 [Tier ${s.monetization.adTier}] 오아시스 전면 광고 (${interDecision.reason})`);
-    }
-
-    this.runAutoUpgradeIfEnabled();
-    persistSaveStateV2(gameStore.getState());
-    this.refreshCampModal();
-    this.syncHud();
-  }
-
-  private handleCampUpgrade(action: () => boolean): void {
-    if (!action()) return;
-    this.audioManager.playSfx('sfx_upgrade_mech');
-    persistSaveStateV2(gameStore.getState());
-    this.refreshCampModal();
-    this.syncHud();
-  }
-
-  private handleToggleAutoUpgrade(enabled: boolean): void {
-    gameStore.getState().setAutoUpgradeEnabled(enabled);
-    if (enabled) {
-      this.runAutoUpgradeIfEnabled();
-    }
-    persistSaveStateV2(gameStore.getState());
-    this.refreshCampModal();
-    this.syncHud();
-  }
-
-  private handleCampDepart(): void {
-    const s = gameStore.getState();
-    if (!this.tradeSettledThisStop) {
-      const res = s.settleOasisTrade(this.currentBiome.biomeIndex, false);
-      this.tradeSettledThisStop = true;
-      this.lastSettledProfit = res.totalProfit;
-      const interDecision = s.recordOasisSettlementForAd({
-        isChapterBossCleared: this.activeOasisStopMeters >= 2000,
-      });
-      if (interDecision.allowed) {
-        this.overlay.showAdToast(`📺 [Tier ${s.monetization.adTier}] 오아시스 전면 광고 (${interDecision.reason})`);
-      }
-    }
-
-    if (s.progression.currentDistanceMeters >= EXPEDITION_TOTAL_DISTANCE_M) {
-      // Loop expedition route after clearing Zone 4 temple while preserving all progression & upgrades
-      s.setDistanceMeters(0, 0);
-      s.syncMilestonesAfterJump(0);
-      this.currentBiome = this.biomeSystem.evaluate(0);
-    } else {
-      s.advanceNextOasisDistance();
-    }
-
-    this.runAutoUpgradeIfEnabled();
-    persistSaveStateV2(gameStore.getState());
-    this.oasisCampModal.close();
-    this.mechControl.setEventPause(false);
-    this.transitionScene('EXPEDITION');
-  }
-
-  private runAutoUpgradeIfEnabled(): void {
-    const s = gameStore.getState();
-    if (!s.meta.autoUpgradeEnabled) return;
-    for (let step = 0; step < 5; step++) {
-      const pick = selectCheapestAutoUpgrade(gameStore.getState());
-      if (!pick) break;
-      const cur = gameStore.getState();
-      let applied = false;
-      if (pick.target === 'LEG_01') {
-        applied = cur.upgradeLeg();
-      } else if (pick.target === 'SHD_01') {
-        applied = cur.upgradeShield();
-      } else {
-        applied = cur.upgradeTurret(pick.target);
-      }
-      if (!applied) break;
-    }
-  }
-
-  private exposeDebugHandle(): void {
-    if (typeof window === 'undefined') return;
-    window.__SANDWALKER_V2__ = {
-      getSnapshot: () => {
-        const s = gameStore.getState();
-        return {
-          scene: this.scene,
-          distanceMeters: s.progression.currentDistanceMeters,
-          biome: this.currentBiome,
-          equippedTurret: s.sandwalker.equippedTurret,
-          gold: s.player.gold,
-          ancientGears: s.player.ancientGears,
-          poolParticlesActive: this.particlePool.getActiveCount(),
-          poolParticlesCapacity: this.particlePool.getCapacity(),
-          fps: this.currentFps,
-          assets: this.assetSummary,
-        };
-      },
-      getCombatState: () => {
-        const mech = this.mechControl.getSnapshot();
-        return {
-          mechFsmState: mech.fsmState,
-          heat: mech.heat,
-          inSweetSpot: mech.inSweetSpot,
-          isOverdrive: mech.isOverdrive,
-          forcedCoolRemainingSec: mech.forcedCoolRemainingSec,
-          isShieldActive: mech.isShieldActive,
-          dodgeCooldownSec: mech.dodgeCooldownSec,
-          enemyCount: this.combatSystem.enemyPool.getActiveCount(),
-          relicCount: this.combatSystem.relicPool.getActiveCount(),
-          lockedEnemyId: this.lockedEnemyId,
-          lockedWeakPoint: this.lockedWeakPoint,
-          sandwormState: this.sandwormState,
-          bossTelegraphActive: this.bossTelegraphActive,
-        };
-      },
-      getEconomyState: () => {
-        const s = gameStore.getState();
-        return {
-          hasSeenOpeningStoryboard: s.meta.hasSeenOpeningStoryboard,
-          autoUpgradeEnabled: s.meta.autoUpgradeEnabled,
-          cargoValue: s.player.cargoValue,
-          wagonCount: s.player.wagonCount,
-          mapPieces: s.player.mapPieces,
-          templeKeys: s.player.templeKeys,
-          turretLevels: { ...s.sandwalker.turretLevels },
-          unlockedTurrets: [...s.sandwalker.unlockedTurrets],
-          legLevel: s.sandwalker.legLevel,
-          shieldLevel: s.sandwalker.shieldLevel,
-          nextEventDistance: s.progression.nextEventDistance,
-          nextOasisDistance: s.progression.nextOasisDistance,
-          activeSpeechBubble: this.activeSpeechBubble?.text ?? null,
-          activeEventId: this.eventChoiceModal.getActiveEventId(),
-          campOpen: this.oasisCampModal.isOpen(),
-          tradeSettledThisStop: this.tradeSettledThisStop,
-        };
-      },
-      setDistance: (meters: number) => {
-        gameStore.getState().setDistanceMeters(meters);
-        gameStore.getState().syncMilestonesAfterJump(meters);
-        this.currentBiome = this.biomeSystem.evaluate(
-          gameStore.getState().progression.currentDistanceMeters
-        );
-        this.syncAudioEnvironment();
-        this.syncHud();
-      },
-      setScene: (nextScene: GameSceneId) => {
-        this.transitionScene(nextScene);
-      },
-      setHeat: (value: number) => {
-        this.mechControl.setHeatForDebug(value);
-        this.syncHud();
-      },
-      spawnRaider: (x = LOGICAL_WIDTH - 60) => {
-        this.combatSystem.spawnEnemy('RAIDER', x);
-      },
-      spawnBoss: (kind: Exclude<EnemyKind, 'RAIDER'>, x = 660) => {
-        const e = this.combatSystem.spawnEnemy(kind, x);
-        this.hasActiveBossInCombat = true;
-        if (e && kind === 'BOSS_SANDWORM') {
-          this.sandwormState = e.sandwormState;
-        }
-        this.syncAudioEnvironment();
-      },
-      spawnRelic: (x = 460, gold = 85, gears = 1) => {
-        this.combatSystem.spawnRelic(x, gold, gears);
-      },
-      triggerEventAt: (distanceMeters = EVENT_INTERVAL_M) => {
-        this.openChoiceEventAt(distanceMeters);
-      },
-      openCampAt: (distanceMeters = OASIS_INTERVAL_M) => {
-        gameStore.getState().setDistanceMeters(distanceMeters);
-        gameStore.getState().syncMilestonesAfterJump(distanceMeters);
-        this.currentBiome = this.biomeSystem.evaluate(distanceMeters);
-        this.openOasisCampAt(distanceMeters);
-      },
-      advanceStoryboard: (dtSec: number) => {
-        this.openingStoryboard.tick(dtSec);
-      },
-      getMonetizationState: () => ({ ...gameStore.getState().monetization }),
-      setAdTier: (tier: AdTier) => {
-        gameStore.getState().setAdTier(tier);
-      },
-      addPlayTimeForAd: (sec: number) => {
-        gameStore.getState().addPlayTimeForAd(sec);
-      },
-      evaluateDefeatAd: () => shouldShowInterstitialOnDefeat(),
-      getAudioState: () => {
-        const snap = this.audioManager.getDebugSnapshot();
-        return {
-          ...snap,
-          muted: gameStore.getState().audioSettings.sfxMuted,
-          playCounts: snap.legacyPlayCounts,
-        };
-      },
-      triggerVisibilityForAudio: (hidden: boolean) => {
-        this.audioManager.handleVisibilityChange(hidden);
-      },
-      getFps: () => this.currentFps,
-    };
+  private handleAudioSettingsChange(next: AudioSettingsState): void {
+    this.saveStore.getState().setAudioSettings(next);
+    this.audioManager.applySettings(next);
+    this.hud.syncAudioSettings(next);
   }
 
   private startLoop(): void {
-    if (typeof requestAnimationFrame === 'undefined') return;
-    this.lastTimestampMs = performance.now();
-
+    if (this.rafId !== null) return;
+    this.lastTimestampMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const tick = (nowMs: number) => {
-      const dt = Math.min((nowMs - this.lastTimestampMs) / 1000, MAX_DT_SEC);
+      const rawDt = Math.max(0, (nowMs - this.lastTimestampMs) / 1000);
       this.lastTimestampMs = nowMs;
+      const dt = Math.min(MAX_DT_SEC, rawDt);
 
-      if (dt > 0) {
-        this.fpsCounterFrames += 1;
-        this.fpsAccumSec += dt;
-        if (this.fpsAccumSec >= 0.5) {
-          this.currentFps = Math.round(this.fpsCounterFrames / this.fpsAccumSec);
-          this.fpsCounterFrames = 0;
-          this.fpsAccumSec = 0;
-        }
-        this.update(dt);
-      }
-
-      this.renderFrame(dt > 0 ? dt : 0);
-      this.rafId = requestAnimationFrame(tick);
+      this.update(dt);
+      this.render();
+      this.rafId = window.requestAnimationFrame(tick);
     };
-
-    this.rafId = requestAnimationFrame(tick);
+    this.rafId = window.requestAnimationFrame(tick);
   }
 
-  private processInputs(): void {
-    const s = gameStore.getState();
-
-    if (this.inputManager.consumeAction('TURRET_0')) {
-      void this.audioManager.unlockOnUserGesture();
-      s.cycleTurret(TURRET_ORDER[0]);
-      this.audioManager.playSfx('sfx_turret_switch');
-    } else if (this.inputManager.consumeAction('TURRET_1')) {
-      void this.audioManager.unlockOnUserGesture();
-      s.cycleTurret(TURRET_ORDER[1]);
-      this.audioManager.playSfx('sfx_turret_switch');
-    } else if (this.inputManager.consumeAction('TURRET_2')) {
-      void this.audioManager.unlockOnUserGesture();
-      s.cycleTurret(TURRET_ORDER[2]);
-      this.audioManager.playSfx('sfx_turret_switch');
-    } else if (this.inputManager.consumeAction('TURRET_CYCLE')) {
-      void this.audioManager.unlockOnUserGesture();
-      s.cycleTurret();
-      this.audioManager.playSfx('sfx_turret_switch');
+  private update(dt: number): void {
+    if (this.scene === 'MINIGAME') {
+      this.miniGameManager.update(dt);
+      this.syncHudSnapshot();
+      return;
     }
 
-    if (this.inputManager.consumeAction('VENT_OVERDRIVE')) {
-      void this.audioManager.unlockOnUserGesture();
-      if (this.mechControl.tryVentOverdrive()) {
-        this.audioManager.playSfx('sfx_overheat_vent');
-        this.combatSystem.spawnFloatingText(
-          WALKER_ANCHOR_X,
-          GROUND_Y - 142,
-          'OVERDRIVE!',
-          '#00E5FF',
-          true,
-          false
-        );
+    if (this.scene !== 'MATCH') {
+      this.syncHudSnapshot();
+      return;
+    }
+
+    this.input.tick(dt);
+    this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
+
+    if (!this.suddenDeathBgmTriggered && this.matchElapsedSec >= SUDDEN_DEATH_START_SEC) {
+      this.suddenDeathBgmTriggered = true;
+      this.audioManager.playBgm('bgm_boss_sandworm', 1.5);
+    }
+
+    // Periodic monetization play-time tick (once per 5 seconds to minimize localStorage writes)
+    this.adTimerAccumSec += dt;
+    if (this.adTimerAccumSec >= 5) {
+      this.saveStore.getState().addPlayTimeForAd(this.adTimerAccumSec);
+      this.adTimerAccumSec = 0;
+    }
+
+    const mv = this.input.getMoveVector();
+
+    // Handle manual target lock-on canvas tap
+    const tap = this.input.consumeTap();
+    if (tap) {
+      const worldX = tap.x + this.camX;
+      const worldY = tap.y + this.camY;
+      const locked = this.combatSystem.selectManualTargetAtWorld(
+        worldX,
+        worldY,
+        this.enemyWagon.getState(),
+        this.squadAI.getUnits()
+      );
+      if (locked) {
+        this.audioManager.playSfx('sfx_manual_lockon');
       }
     }
 
-    if (this.inputManager.consumeAction('SHIELD_ACTIVE')) {
-      void this.audioManager.unlockOnUserGesture();
-      if (this.mechControl.tryActivateShield(s.sandwalker.shieldLevel)) {
+    // Process buffered actions
+    if (this.input.consumeAction('TURRET_CYCLE')) {
+      const nextTurret = this.saveStore.getState().cycleWagonTurret();
+      this.playerWagon.setEquippedTurret(nextTurret);
+      this.audioManager.playSfx('sfx_turret_switch');
+    }
+    if (this.input.consumeAction('TURRET_0')) {
+      this.equipTurretIndex(0);
+    }
+    if (this.input.consumeAction('TURRET_1')) {
+      this.equipTurretIndex(1);
+    }
+    if (this.input.consumeAction('TURRET_2')) {
+      this.equipTurretIndex(2);
+    }
+    if (this.input.consumeAction('WAGON_DASH')) {
+      if (this.playerWagon.tryDash(mv.x, mv.y)) {
+        this.audioManager.playSfx('sfx_overheat_vent');
+      }
+    }
+    if (this.input.consumeAction('CAPTAIN_ULTIMATE')) {
+      if (this.playerWagon.tryCaptainUltimate()) {
         this.audioManager.playSfx('sfx_solar_shield');
       }
     }
 
-    if (this.inputManager.consumeAction('EXCAVATE_NEAREST')) {
-      void this.audioManager.unlockOnUserGesture();
-      const exc = this.combatSystem.excavateNearestRelic();
-      if (exc) {
-        this.audioManager.playSfx('sfx_relic_collect');
-        s.addPlayerResources({ gold: exc.gold, ancientGears: exc.gears });
-        if (s.progression.currentDistanceMeters >= 500) {
-          s.unlockTurret('TUR_03');
-        }
-        this.runAutoUpgradeIfEnabled();
-      }
+    // 0. Update 5-Way Cyclic Synergy & Full Survival Buff
+    const mapSpecNow = this.mapSystem.getMapSpec();
+    const objStateNow = this.mapSystem.getObjectiveState();
+    const templeEff =
+      mapSpecNow.centralObjective.kind === 'ANCIENT_ALTAR' && objStateNow.owner === 'PLAYER'
+        ? 1.5
+        : 1.0;
+    this.synergySystem.update(dt, this.playerWagon.getState(), this.squadAI.getUnits(), templeEff);
+    const synMods = this.synergySystem.getModifiers();
+    if (synMods.triggeredThisFrame) {
+      this.audioManager.playSfx('sfx_relic_collect', { gain: 0.32 });
+      this.audioManager.playSynthCue('synergyChime');
     }
 
-    if (this.inputManager.consumeAction('DODGE_PARRY')) {
-      void this.audioManager.unlockOnUserGesture();
-      const tele = this.combatSystem.getBossTelegraphState();
-      const parryRes = this.mechControl.tryDodgeOrParry(tele.active || this.bossTelegraphActive);
-      if (parryRes.triggered) {
-        this.audioManager.playSfx('sfx_golden_counter');
-        if (parryRes.isGoldenCounter) {
-          this.audioManager.setDucking(false);
-          const activeTurret = gameStore.getState().sandwalker.equippedTurret;
-          const lv = gameStore.getState().sandwalker.turretLevels[activeTurret] ?? 1;
-          const counter = this.combatSystem.triggerGoldenCounterBarrage(activeTurret, lv);
-          if (counter.hitstop) {
-            this.triggerHitstop(HITSTOP_DURATION_SEC);
-          }
-          this.triggerShake(counter.shakePx);
-        }
-      }
-    }
-
-    const tap = this.inputManager.consumeTap();
-    if (tap) {
-      void this.audioManager.unlockOnUserGesture();
-      // 1. Touch Relic Excavation (28px hit tolerance)
-      const relicHit = this.combatSystem.tryExcavateRelicAt(tap.x, tap.y);
-      if (relicHit) {
-        this.audioManager.playSfx('sfx_relic_collect');
-        s.addPlayerResources({ gold: relicHit.gold, ancientGears: relicHit.gears });
-        if (s.progression.currentDistanceMeters >= 500) {
-          s.unlockTurret('TUR_03');
-        }
-        this.runAutoUpgradeIfEnabled();
-        return;
-      }
-
-      // 2. Touch Sandwalker Hull -> Overheat Vent Overdrive (75 <= H <= 95)
-      if (
-        Math.abs(tap.x - WALKER_ANCHOR_X) <= 92 &&
-        tap.y >= GROUND_Y - 128 &&
-        tap.y <= GROUND_Y + 10
-      ) {
-        if (this.mechControl.tryVentOverdrive()) {
-          this.audioManager.playSfx('sfx_overheat_vent');
-          this.combatSystem.spawnFloatingText(
-            WALKER_ANCHOR_X,
-            GROUND_Y - 142,
-            'STEAM VENT!',
-            '#00E5FF',
-            true,
-            false
-          );
-          return;
-        }
-      }
-
-      // 3. Touch Enemy / Exposed Boss Weakpoint -> Manual Lock-On (1.5x Damage)
-      const lock = this.combatSystem.tryLockOnAt(tap.x, tap.y);
-      this.lockedEnemyId = lock.lockedEnemyId;
-      this.lockedWeakPoint = lock.weakPoint;
-      if (lock.lockedEnemyId !== null) {
-        this.audioManager.playSfx('sfx_manual_lockon');
-      }
-    }
-  }
-
-  private update(dt: number): void {
-    this.inputManager.tick(dt);
-    const state = gameStore.getState();
-    this.currentBiome = this.biomeSystem.evaluate(state.progression.currentDistanceMeters);
-
-    if (this.activeSpeechBubble) {
-      this.activeSpeechBubble.remainingSec -= dt;
-      if (this.activeSpeechBubble.remainingSec <= 0) {
-        this.activeSpeechBubble = null;
-      }
-    }
-
-    if (this.shakeTimerSec > 0) {
-      this.shakeTimerSec = Math.max(0, this.shakeTimerSec - dt);
-      if (this.shakeTimerSec <= 0) this.shakePx = 0;
-    }
-
-    if (this.scene === 'OPENING_STORYBOARD') {
-      this.openingStoryboard.tick(dt);
-      return;
-    }
-
-    if (this.scene !== 'EXPEDITION') {
-      return;
-    }
-
-    // Allow buffered inputs even during brief hitstop frames
-    this.processInputs();
-
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-      this.syncHud();
-      return;
-    }
-
-    const latest = gameStore.getState();
-    const mechSnap = this.mechControl.update(dt, this.combatSystem.enemyPool.getActiveCount() > 0);
-    const speedMetersPerSec = computeMarchSpeed(
-      latest.sandwalker.legLevel,
-      this.currentBiome.quicksandPenalty,
-      mechSnap.speedMultiplier
+    // 1. Update Player & Enemy Wagons
+    this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, synMods.teamSpeedMult);
+    this.squadAI.computeEnemyWagonInput(
+      this.enemyWagon.getState(),
+      this.playerWagon.getState(),
+      this.enemyInputBuf
     );
+    this.enemyWagon.update(dt, this.enemyInputBuf.x, this.enemyInputBuf.y, this.mapSystem);
 
-    const distanceDelta = speedMetersPerSec * dt * 0.22;
-    const nextDist = Math.min(
-      EXPEDITION_TOTAL_DISTANCE_M,
-      latest.progression.currentDistanceMeters + distanceDelta
-    );
-    latest.setDistanceMeters(nextDist, this.currentBiome.biomeIndex);
+    const wState = this.playerWagon.getState();
+    const ewState = this.enemyWagon.getState();
 
-    const scrollDeltaPx = speedMetersPerSec * dt * VISUAL_SCROLL_SCALE;
-    this.scrollPx += scrollDeltaPx;
-    this.walkPhase += dt * (7.5 * mechSnap.speedMultiplier);
-
-    const activeTurret = latest.sandwalker.equippedTurret;
-    const turretLv = latest.sandwalker.turretLevels[activeTurret] ?? 1;
-    const combatOut = this.combatSystem.update(dt, {
-      equippedTurret: activeTurret,
-      turretLevel: turretLv,
-      fireRateMultiplier: mechSnap.fireRateMultiplier,
-      autoSpawnEnabled: true,
-      scrollDeltaPx,
-    });
-
-    if (combatOut.goldEarned > 0 || combatOut.gearsEarned > 0) {
-      latest.addPlayerResources({
-        gold: combatOut.goldEarned,
-        ancientGears: combatOut.gearsEarned,
-      });
-      this.runAutoUpgradeIfEnabled();
-    }
-    if (combatOut.hitstopTriggered) {
-      this.triggerHitstop(HITSTOP_DURATION_SEC);
-    }
-    if (combatOut.shakePx > 0) {
-      this.triggerShake(combatOut.shakePx);
-    }
-
-    if (combatOut.firedTurretId === 'TUR_01') {
-      this.audioManager.playSfx('sfx_turret_harpoon');
-    } else if (combatOut.firedTurretId === 'TUR_02') {
-      this.audioManager.playSfx('sfx_turret_laser');
-    } else if (combatOut.mortarExploded) {
-      this.audioManager.playSfx('sfx_turret_mortar');
-    }
-
-    if (combatOut.enemyHitCrit) {
-      this.audioManager.playSfx('sfx_enemy_hit_crit');
-    }
-    if (combatOut.sandwormEnteredWarn) {
-      this.audioManager.setDucking(true);
-      this.audioManager.playSfx('sfx_boss_telegraph');
-    }
-    if (combatOut.sandwormEnteredEmerge) {
-      this.audioManager.setDucking(false);
-      this.audioManager.playSfx('sfx_sandworm_emerge');
-    }
-    if (!combatOut.bossTelegraphActive && this.bossTelegraphActive) {
-      this.audioManager.setDucking(false);
-    }
-
-    this.hasActiveBossInCombat = combatOut.hasActiveBoss;
-    this.bossTelegraphActive = combatOut.bossTelegraphActive;
-    this.telegraphX = combatOut.telegraphX;
-    this.sandwormState = combatOut.sandwormState;
-    this.lockedEnemyId = combatOut.lockedEnemyId;
-    this.lockedWeakPoint = combatOut.lockedWeakPoint;
-    this.lastAimAngleRad = combatOut.aimAngleRad;
-    this.syncAudioEnvironment();
-
-    // Pooled weather particles (zero heap allocation)
-    const targetCount = this.currentBiome.stormParticleTarget;
-    while (this.particlePool.getActiveCount() < targetCount) {
-      const p = this.particlePool.acquire();
-      if (!p) break;
-      p.x = LOGICAL_WIDTH + Math.random() * 60;
-      p.y = 14 + Math.random() * (GROUND_Y - 10);
-      p.vx = this.currentBiome.isSandstorm ? -(210 + Math.random() * 140) : -(85 + Math.random() * 55);
-      p.vy = 10 + Math.random() * 24;
-      p.size = this.currentBiome.isSandstorm ? 4 : 2.5;
-      p.alpha = this.currentBiome.isSandstorm ? 0.72 : 0.45;
-      p.color = this.currentBiome.biomeIndex === 3 ? '#FDE68A' : '#FDEBD0';
-    }
-
-    this.particlePool.forEachActive((p) => {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.x < -20 || p.y > LAYER2_HEIGHT) {
-        this.particlePool.release(p);
-      }
-    });
-
-    // Check 300m Choice Event or 500m Oasis Camp milestone triggers
-    const postProg = gameStore.getState().progression;
-    if (
-      postProg.currentDistanceMeters >= postProg.nextEventDistance &&
-      postProg.nextEventDistance < EXPEDITION_TOTAL_DISTANCE_M
-    ) {
-      this.openChoiceEventAt(postProg.nextEventDistance);
-      return;
-    }
-
-    if (
-      postProg.currentDistanceMeters >= postProg.nextOasisDistance &&
-      postProg.nextOasisDistance <= EXPEDITION_TOTAL_DISTANCE_M
-    ) {
-      this.openOasisCampAt(postProg.nextOasisDistance);
-      return;
-    }
-
-    this.adTimerAccumSec += dt;
-    if (this.adTimerAccumSec >= 1.0) {
-      gameStore.getState().addPlayTimeForAd(this.adTimerAccumSec);
-      this.adTimerAccumSec = 0;
-    }
-
-    this.saveTimerSec += dt;
-    if (this.saveTimerSec >= 2.0) {
-      this.saveTimerSec = 0;
-      gameStore.getState().touchOfflineTimestamp();
-      persistSaveStateV2(gameStore.getState());
-    }
-
-    this.syncHud();
-  }
-
-  private renderFrame(dt: number): void {
-    const s = gameStore.getState();
-    const mech = this.mechControl.getSnapshot();
-    this.unlockedMercIdsBuf.length = 0;
-    for (let i = 0; i < s.mercenaries.length; i++) {
-      if (s.mercenaries[i].unlocked) {
-        this.unlockedMercIdsBuf.push(s.mercenaries[i].id);
-      }
-    }
-
-    this.renderer.render(this.overlay.ctx, {
+    // 2. Update 5v5 Squad Tactical AI FSM & Respawns
+    this.squadAI.update(
       dt,
-      scrollPx: this.scrollPx,
-      walkPhase: this.walkPhase,
-      biome: this.currentBiome,
-      equippedTurret: s.sandwalker.equippedTurret,
-      wagonCount: s.player.wagonCount,
-      unlockedMercIds: this.unlockedMercIdsBuf,
-      heatValue: mech.heat,
-      isOverdrive: mech.isOverdrive,
-      isShieldActive: mech.isShieldActive,
-      aimAngleRad: this.lastAimAngleRad,
-      cameraTargetOffsetX: this.sandwormState !== null ? 36 : 0,
-      shakePx: this.shakePx,
-      particlePool: this.particlePool,
-      enemyPool: this.combatSystem.enemyPool,
-      projectilePool: this.combatSystem.projectilePool,
-      floatingTextPool: this.combatSystem.floatingTextPool,
-      relicPool: this.combatSystem.relicPool,
-      lockedEnemyId: this.lockedEnemyId,
-      lockedWeakPoint: this.lockedWeakPoint,
-      bossTelegraphActive: this.bossTelegraphActive,
-      telegraphX: this.telegraphX,
-      speechBubble: this.activeSpeechBubble,
+      wState,
+      ewState,
+      this.mapSystem,
+      synMods.teamSpeedMult,
+      synMods.liliCooldownReduction
+    );
+
+    // 3. Update 5v5 Combat, Projectiles & AoE Skills
+    const save = this.saveStore.getState();
+    const kasimGear = save.squadGear.kasim;
+    const kasimAtkMult =
+      (1 + 0.04 * (kasimGear.level - 1)) * getGearStatMultiplier(kasimGear.weaponRarity);
+    this.combatSystem.update(dt, {
+      playerWagon: this.playerWagon,
+      enemyWagon: this.enemyWagon,
+      squadAI: this.squadAI,
+      mapSystem: this.mapSystem,
+      playerTurretLevels: save.wagon.turretLevels,
+      stage: this.lastPlayedStage,
+      matchElapsedSec: this.matchElapsedSec,
+      synergySystem: this.synergySystem,
+      kasimAtkMult,
     });
+    this.dispatchCombatSfx();
+
+    // 4. Update Central Objective
+    const playerInObj = this.mapSystem.isPointInCentralObjective(wState.x, wState.y);
+    const enemyInObj = this.mapSystem.isPointInCentralObjective(ewState.x, ewState.y);
+    this.mapSystem.updateObjective(dt, playerInObj, enemyInObj);
+
+    const objRuntime = this.mapSystem.getObjectiveState();
+    const mapSpec = this.mapSystem.getMapSpec();
+    if (objRuntime.pulseReady && mapSpec.centralObjective.kind === 'MIRAGE_SPRING') {
+      if (playerInObj) {
+        this.playerWagon.heal(
+          mapSpec.centralObjective.healPerSec * mapSpec.centralObjective.durationSec
+        );
+      }
+      if (enemyInObj) {
+        this.enemyWagon.heal(
+          mapSpec.centralObjective.healPerSec * mapSpec.centralObjective.durationSec
+        );
+      }
+    }
+    if (objRuntime.whirlwindActive && mapSpec.centralObjective.kind === 'ANCIENT_ALTAR') {
+      if (playerInObj) {
+        this.playerWagon.takeDamage(mapSpec.centralObjective.hazardDps * dt);
+      }
+      if (enemyInObj) {
+        this.enemyWagon.takeDamage(mapSpec.centralObjective.hazardDps * dt);
+      }
+    }
+
+    // Dynamic terrain ambience adjustment
+    const desiredAmb: AmbienceId =
+      wState.terrainKind === 'QUICKSAND' ? 'amb_quicksand_rumble' : MAP_AMBIENCE_ID[mapSpec.id];
+    if (desiredAmb !== this.currentAmbience) {
+      this.currentAmbience = desiredAmb;
+      this.audioManager.setAmbience(desiredAmb, wState.terrainKind === 'QUICKSAND' ? 0.85 : 0.6);
+    }
+
+    // 5. Smooth clamped camera toward player wagon
+    ArenaMapSystem.clampCamera(wState.x, wState.y, this.targetCamBuf);
+    const camAlpha = 1 - Math.exp(-CAMERA_LERP_LAMBDA * dt);
+    this.camX = Math.max(
+      0,
+      Math.min(ArenaMapSystem.getMaxCameraX(), this.camX + (this.targetCamBuf.x - this.camX) * camAlpha)
+    );
+    this.camY = Math.max(
+      0,
+      Math.min(ArenaMapSystem.getMaxCameraY(), this.camY + (this.targetCamBuf.y - this.camY) * camAlpha)
+    );
+
+    this.renderer.updateParticles(dt, wState);
+
+    // 6. Check Victory / Defeat Resolution
+    const outcome = this.combatSystem.evaluateOutcome(
+      this.playerWagon.getState(),
+      this.enemyWagon.getState(),
+      this.matchElapsedSec
+    );
+    if (outcome !== 'ONGOING') {
+      const won = outcome === 'MATCH_VICTORY';
+      const reward = this.saveStore
+        .getState()
+        .settleMatchReward(won, 1.0, this.lastPlayedStage);
+      this.lastMatchReward = reward;
+      this.totalGoldEarned = reward.gold;
+      this.totalGearsEarned = reward.gears;
+
+      if (won) {
+        const postSave = this.saveStore.getState();
+        const trigger = evaluateMiniGameTrigger(
+          postSave.matchStats.consecutiveWinsWithoutMiniGame,
+          postSave.matchStats.lastMiniGameType,
+          Math.random(),
+          Math.random()
+        );
+        postSave.updateMiniGamePity(
+          trigger.nextPityCount,
+          trigger.type ?? postSave.matchStats.lastMiniGameType
+        );
+        this.pendingMiniGameType = trigger.type;
+      }
+
+      this.audioManager.playSfx(won ? 'sfx_relic_collect' : 'sfx_boss_telegraph');
+      this.transitionScene(outcome);
+      return;
+    }
+
+    this.syncHudSnapshot();
   }
 
-  private syncHud(): void {
-    const s = gameStore.getState();
-    const mech = this.mechControl.getSnapshot();
-    this.overlay.syncState({
-      scene: this.scene,
-      distanceMeters: s.progression.currentDistanceMeters,
-      gold: s.player.gold,
-      ancientGears: s.player.ancientGears,
-      biome: this.currentBiome,
-      equippedTurret: s.sandwalker.equippedTurret,
-      heatValue: mech.heat,
-      inSweetSpot: mech.inSweetSpot,
-      isOverdrive: mech.isOverdrive,
-      forcedCoolRemainingSec: mech.forcedCoolRemainingSec,
-      dodgeCooldownSec: mech.dodgeCooldownSec,
-      shieldCooldownSec: mech.shieldCooldownSec,
-      isShieldActive: mech.isShieldActive,
-      bossTelegraphActive: this.bossTelegraphActive,
-    });
+  private dispatchCombatSfx(): void {
+    const ev = this.combatSystem.getFrameEvents();
+    if (ev.harpoonFired) this.audioManager.playSfx('sfx_turret_harpoon');
+    if (ev.laserFired) this.audioManager.playSfx('sfx_turret_laser');
+    if (ev.mortarFired) this.audioManager.playSfx('sfx_turret_mortar');
+    if (ev.dashKnockback) this.audioManager.playSfx('sfx_golden_counter');
+    if (ev.critHit) this.audioManager.playSfx('sfx_enemy_hit_crit');
+    if (ev.healCast) this.audioManager.playSfx('sfx_solar_shield', { gain: 0.35 });
+  }
+
+  private equipTurretIndex(idx: number): void {
+    const target = WAGON_TURRET_ORDER[idx];
+    if (!target) return;
+    if (this.saveStore.getState().equipWagonTurret(target)) {
+      this.playerWagon.setEquippedTurret(target);
+      this.audioManager.playSfx('sfx_turret_switch');
+    }
+  }
+
+  private syncHudSnapshot(): void {
+    const save = this.saveStore.getState();
+    const mapSpec = this.mapSystem.getMapSpec();
+    const w = this.playerWagon.getState();
+    const ew = this.enemyWagon.getState();
+    const suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
+
+    const units = this.squadAI.getUnits();
+    let cardIdx = 0;
+    for (let i = 0; i < units.length && cardIdx < this.allyCardsBuf.length; i++) {
+      const u = units[i];
+      if (u.team !== 'PLAYER') continue;
+      const card = this.allyCardsBuf[cardIdx];
+      card.hp = u.hp;
+      card.maxHp = u.maxHp;
+      card.alive = u.alive;
+      card.respawnRemainSec = u.respawnTimerSec;
+      cardIdx += 1;
+    }
+
+    this.hudSnapshot.scene = this.scene;
+    this.hudSnapshot.mapId = mapSpec.id;
+    this.hudSnapshot.mapName = mapSpec.name;
+    this.hudSnapshot.selectedMapId = save.selectedMapId;
+    this.hudSnapshot.currentStage = save.matchStats.currentStage;
+    this.hudSnapshot.remainingMatchSec = Math.max(0, MATCH_DURATION_SEC - this.matchElapsedSec);
+    this.hudSnapshot.elapsedMatchSec = this.matchElapsedSec;
+    this.hudSnapshot.suddenDeathActive = suddenDeathActive;
+    this.hudSnapshot.playerHp = w.hp;
+    this.hudSnapshot.playerMaxHp = w.maxHp;
+    this.hudSnapshot.enemyHp = ew.hp;
+    this.hudSnapshot.enemyMaxHp = ew.maxHp;
+    this.hudSnapshot.equippedTurret = w.equippedTurret;
+    this.hudSnapshot.terrainLabel = getTerrainDisplayLabel(w.terrainKind);
+    this.hudSnapshot.terrainMult = w.terrainMult;
+    this.hudSnapshot.currentSpeedPx = Math.hypot(w.vx, w.vy);
+    this.hudSnapshot.dashCooldownSec = w.dashCooldownSec;
+    this.hudSnapshot.dashActive = w.dashRemainSec > 0;
+    this.hudSnapshot.ultGauge = w.ultGauge;
+    this.hudSnapshot.ultCooldownSec = w.ultCooldownSec;
+    this.hudSnapshot.ultActive = w.ultActiveSec > 0;
+    this.hudSnapshot.objectiveLabel = mapSpec.centralObjective.label;
+    this.hudSnapshot.fullscreenActive = this.fullscreenActive;
+    this.hudSnapshot.fullSynergyActive = this.synergySystem.getModifiers().fullSynergyActive;
+    this.hudSnapshot.activeSynergyLinks = this.synergySystem.getLinkActiveMap();
+    this.hudSnapshot.victoryReward = {
+      visible: this.scene === 'MATCH_VICTORY' || this.scene === 'MATCH_DEFEAT',
+      won: this.scene === 'MATCH_VICTORY',
+      elapsedMatchSec: this.matchElapsedSec,
+      playerHp: w.hp,
+      playerMaxHp: w.maxHp,
+      enemyHp: ew.hp,
+      enemyMaxHp: ew.maxHp,
+      baseReward: this.lastMatchReward,
+      totalGoldEarned: this.totalGoldEarned,
+      totalGearsEarned: this.totalGearsEarned,
+      pendingMiniGameType: this.pendingMiniGameType,
+      miniGameCompleted: this.miniGameCompleted,
+      miniGameSummary: this.miniGameSummary,
+      adAmplified: this.adAmplified,
+    };
+    this.hudSnapshot.miniGameState = this.miniGameManager.getState();
+    this.hudSnapshot.saveState = save;
+
+    this.hud.update(this.hudSnapshot);
+  }
+
+  public launchMiniGame(): void {
+    if (!this.pendingMiniGameType || this.miniGameCompleted) return;
+    this.miniGameManager.startSession(this.pendingMiniGameType);
+    this.audioManager.playSfx('sfx_event_popup');
+    this.transitionScene('MINIGAME');
+  }
+
+  public completeMiniGameAndReturn(): void {
+    const res = this.miniGameManager.getState().result;
+    if (res && this.lastMatchReward && !this.miniGameCompleted) {
+      const bonus = this.saveStore.getState().applyMiniGameBonus(this.lastMatchReward, res);
+      this.totalGoldEarned += bonus.addedGold;
+      this.totalGearsEarned += bonus.addedGears;
+      this.miniGameGoldMult = res.goldMult;
+      this.miniGameCompleted = true;
+      this.miniGameSummary = res.summary;
+    }
+    this.audioManager.playSfx('sfx_relic_collect');
+    this.transitionScene('MATCH_VICTORY');
+  }
+
+  public amplifyRewardViaAd(): void {
+    if (this.adAmplified || !this.lastMatchReward) return;
+    const targetMult = computeAmplifiedMultiplier(
+      this.miniGameGoldMult,
+      this.miniGameCompleted,
+      true
+    );
+    const catchBonusGold = this.miniGameCompleted
+      ? (this.miniGameManager.getState().result?.bonusGold ?? 0)
+      : 0;
+    const targetTotalGold =
+      Math.floor(this.lastMatchReward.gold * targetMult) + catchBonusGold;
+    const extraGold = Math.max(0, targetTotalGold - this.totalGoldEarned);
+    const extraGears = Math.max(
+      1,
+      Math.floor(this.lastMatchReward.gears * (this.miniGameCompleted ? 0.5 : 1.0))
+    );
+
+    this.saveStore.getState().applyRewardedAdBonus(extraGold, extraGears);
+    this.totalGoldEarned += extraGold;
+    this.totalGearsEarned += extraGears;
+    this.adAmplified = true;
+    this.audioManager.playSfx('sfx_jafar_mirage');
+    this.syncHudSnapshot();
+  }
+
+  private render(): void {
+    this.renderFrame.mapSpec = this.mapSystem.getMapSpec();
+    this.renderFrame.objective = this.mapSystem.getObjectiveState();
+    this.renderFrame.playerWagon = this.playerWagon.getState();
+    this.renderFrame.enemyWagon = this.enemyWagon.getState();
+    this.renderFrame.units = this.squadAI.getUnits();
+    this.renderFrame.manualLockTargetId = this.combatSystem.getManualLockTargetId();
+    this.renderFrame.camX = this.camX;
+    this.renderFrame.camY = this.camY;
+    this.renderFrame.elapsedSec = this.matchElapsedSec;
+    this.renderFrame.suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
+
+    this.renderer.render(this.renderFrame);
   }
 
   public destroy(): void {
-    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
+    if (this.rafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    this.inputManager.destroy();
-    this.audioManager.destroy();
-    this.particlePool.releaseAll();
-    this.combatSystem.releaseAll();
     while (this.cleanups.length > 0) {
       const fn = this.cleanups.pop();
       fn?.();
     }
-    if (typeof window !== 'undefined' && window.__SANDWALKER_V2__) {
-      delete window.__SANDWALKER_V2__;
-    }
-    this.overlay.destroy();
+    this.input.destroy();
+    this.hud.destroy();
+    this.audioManager.destroy();
   }
 }

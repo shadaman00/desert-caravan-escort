@@ -134,6 +134,8 @@ export class AudioManager implements IAudioManager {
     goldenParry: 0,
     shieldActivate: 0,
     relicExcavate: 0,
+    synergyChime: 0,
+    clockworkClick: 0,
   };
 
   private throttledCount = 0;
@@ -515,6 +517,14 @@ export class AudioManager implements IAudioManager {
       expiresAtMs: nowMs + durationMs,
       stop: stopFn,
     });
+  }
+
+  public playSynthCue(key: 'synergyChime' | 'clockworkClick'): void {
+    this.legacyPlayCounts[key] += 1;
+    if (this.settings.sfxMuted || this.suspendedByVisibility) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxBusGain) return;
+    this.synth.playCustomCue(key, ctx, this.sfxBusGain);
   }
 
   public setDucking(active: boolean, durationSec?: number): void {

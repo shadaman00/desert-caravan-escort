@@ -1,0 +1,1226 @@
+import {
+  MATCH_DURATION_SEC,
+  SUDDEN_DEATH_START_SEC,
+  WAGON_HITBOX_H,
+  WAGON_HITBOX_W,
+} from '@/data/arenaMapData';
+import {
+  MANUAL_LOCKON_DAMAGE_MULT,
+  SUDDEN_DEATH_DAMAGE_MULT,
+  WAGON_TURRET_COMBAT_SPECS,
+  WEAK_MARK_DURATION_SEC,
+  WEAK_MARK_SERA_CRIT_MULT,
+  WEAK_MARK_SERA_PEN,
+  getEnemyTurretAtkScale,
+  type TeamSide,
+} from '@/data/rosterSynergyData';
+import type { WagonTurretType } from '@/data/saveStore';
+import { ObjectPool, type Poolable } from '@/core/ObjectPool';
+import { ArenaMapSystem } from './ArenaMapSystem';
+import {
+  ENEMY_WAGON_TARGET_ID,
+  PLAYER_WAGON_TARGET_ID,
+  SquadAISystem,
+  type SupportUnitState,
+} from './SquadAISystem';
+import type { SynergySystem } from './SynergySystem';
+import type { WagonController, WagonState } from './WagonController';
+
+export type ProjectileKind =
+  | 'HARPOON'
+  | 'LASER'
+  | 'MORTAR'
+  | 'SERA_ARROW'
+  | 'ZARA_ORB';
+
+export interface ArenaProjectile extends Poolable {
+  team: TeamSide;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  atk: number;
+  turretMult: number;
+  synergyMult: number;
+  armorPen: number;
+  critMult: number;
+  lockOnMult: number;
+  splashRadius: number;
+  blocksOnObstacle: boolean;
+  appliesWeakMark: boolean;
+  lifeSec: number;
+  colorHex: string;
+}
+
+export type AoeKind =
+  | 'TAREK_SHOCKWAVE'
+  | 'ZARA_SANDSTORM'
+  | 'LILI_HEAL_WAVE'
+  | 'MORTAR_BLAST';
+
+export interface ArenaAoeEffect extends Poolable {
+  kind: AoeKind;
+  team: TeamSide;
+  x: number;
+  y: number;
+  radius: number;
+  remainSec: number;
+  maxDurationSec: number;
+  tickAccumSec: number;
+  tickIntervalSec: number;
+  tickDamage: number;
+  colorHex: string;
+}
+
+export interface FloatingDamageText extends Poolable {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  colorHex: string;
+  remainSec: number;
+  maxDurationSec: number;
+  isCrit: boolean;
+}
+
+export interface CombatFrameEvents {
+  harpoonFired: boolean;
+  laserFired: boolean;
+  mortarFired: boolean;
+  critHit: boolean;
+  healCast: boolean;
+  dashKnockback: boolean;
+  unitDied: boolean;
+  wagonHit: boolean;
+}
+
+export interface DamageFormulaInput {
+  atk: number;
+  turretMult?: number;
+  synergyMult?: number;
+  targetDef: number;
+  armorPen?: number;
+  critMult?: number;
+  suddenDeathMult?: number;
+  lockOnMult?: number;
+}
+
+/**
+ * Pure PRD v3.0 Combat Damage Formula:
+ * D_final = max(1, floor((ATK * M_turret * M_synergy - DEF * (1 - P_pen)) * C_crit * M_sudden * M_lock))
+ */
+export function computeArenaDamage(input: DamageFormulaInput): number {
+  const turretMult = input.turretMult ?? 1.0;
+  const synergyMult = input.synergyMult ?? 1.0;
+  const armorPen = Math.max(0, Math.min(1, input.armorPen ?? 0));
+  const critMult = input.critMult ?? 1.0;
+  const suddenMult = input.suddenDeathMult ?? 1.0;
+  const lockOnMult = input.lockOnMult ?? 1.0;
+
+  const raw = input.atk * turretMult * synergyMult - input.targetDef * (1 - armorPen);
+  return Math.max(1, Math.floor(raw * critMult * suddenMult * lockOnMult));
+}
+
+export type MatchOutcome = 'ONGOING' | 'MATCH_VICTORY' | 'MATCH_DEFEAT';
+
+function createProjectile(): ArenaProjectile {
+  return {
+    active: false,
+    team: 'PLAYER',
+    kind: 'HARPOON',
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    radius: 5,
+    atk: 10,
+    turretMult: 1,
+    synergyMult: 1,
+    armorPen: 0,
+    critMult: 1,
+    lockOnMult: 1,
+    splashRadius: 0,
+    blocksOnObstacle: true,
+    appliesWeakMark: false,
+    lifeSec: 0,
+    colorHex: '#facc15',
+  };
+}
+
+function resetProjectile(p: ArenaProjectile): void {
+  p.active = false;
+  p.lifeSec = 0;
+  p.splashRadius = 0;
+  p.appliesWeakMark = false;
+}
+
+function createAoeEffect(): ArenaAoeEffect {
+  return {
+    active: false,
+    kind: 'ZARA_SANDSTORM',
+    team: 'PLAYER',
+    x: 0,
+    y: 0,
+    radius: 60,
+    remainSec: 0,
+    maxDurationSec: 1,
+    tickAccumSec: 0,
+    tickIntervalSec: 0.75,
+    tickDamage: 0,
+    colorHex: '#a855f7',
+  };
+}
+
+function resetAoeEffect(a: ArenaAoeEffect): void {
+  a.active = false;
+  a.remainSec = 0;
+  a.tickAccumSec = 0;
+  a.tickDamage = 0;
+}
+
+function createFloatingText(): FloatingDamageText {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    vy: -28,
+    text: '',
+    colorHex: '#ffffff',
+    remainSec: 0,
+    maxDurationSec: 0.65,
+    isCrit: false,
+  };
+}
+
+function resetFloatingText(ft: FloatingDamageText): void {
+  ft.active = false;
+  ft.remainSec = 0;
+  ft.text = '';
+  ft.isCrit = false;
+}
+
+export interface CombatStepContext {
+  playerWagon: WagonController;
+  enemyWagon: WagonController;
+  squadAI: SquadAISystem;
+  mapSystem: ArenaMapSystem;
+  playerTurretLevels: Record<WagonTurretType, number>;
+  stage: number;
+  matchElapsedSec: number;
+  synergySystem?: SynergySystem;
+  kasimAtkMult?: number;
+  playerSynergyMult?: number;
+  playerFireRateMult?: number;
+}
+
+/**
+ * Pure 5v5 Arena Combat System using fixed ObjectPools (zero DOM/Canvas/Audio refs).
+ */
+export class ArenaCombatSystem {
+  public readonly projectilePool = new ObjectPool<ArenaProjectile>(
+    160,
+    createProjectile,
+    resetProjectile
+  );
+  public readonly aoePool = new ObjectPool<ArenaAoeEffect>(24, createAoeEffect, resetAoeEffect);
+  public readonly floatingTextPool = new ObjectPool<FloatingDamageText>(
+    40,
+    createFloatingText,
+    resetFloatingText
+  );
+
+  private readonly events: CombatFrameEvents = {
+    harpoonFired: false,
+    laserFired: false,
+    mortarFired: false,
+    critHit: false,
+    healCast: false,
+    dashKnockback: false,
+    unitDied: false,
+    wagonHit: false,
+  };
+
+  private playerTurretCdSec = 0.2;
+  private enemyTurretCdSec = 0.35;
+  private manualLockTargetId: string | null = null;
+  private readonly dashHitImmunity = new Map<string, number>();
+
+  public reset(): void {
+    this.projectilePool.releaseAll();
+    this.aoePool.releaseAll();
+    this.floatingTextPool.releaseAll();
+    this.playerTurretCdSec = 0.15;
+    this.enemyTurretCdSec = 0.4;
+    this.manualLockTargetId = null;
+    this.dashHitImmunity.clear();
+    this.clearEvents();
+  }
+
+  public getManualLockTargetId(): string | null {
+    return this.manualLockTargetId;
+  }
+
+  public clearManualLockTarget(): void {
+    this.manualLockTargetId = null;
+  }
+
+  public getFrameEvents(): Readonly<CombatFrameEvents> {
+    return this.events;
+  }
+
+  private clearEvents(): void {
+    this.events.harpoonFired = false;
+    this.events.laserFired = false;
+    this.events.mortarFired = false;
+    this.events.critHit = false;
+    this.events.healCast = false;
+    this.events.dashKnockback = false;
+    this.events.unitDied = false;
+    this.events.wagonHit = false;
+  }
+
+  public selectManualTargetAtWorld(
+    worldX: number,
+    worldY: number,
+    enemyWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[]
+  ): string | null {
+    const hitRadius = 64;
+    let bestId: string | null = null;
+    let bestDistSq = hitRadius * hitRadius;
+
+    const ewDx = enemyWagon.x - worldX;
+    const ewDy = enemyWagon.y - worldY;
+    const ewDistSq = ewDx * ewDx + ewDy * ewDy;
+    if (ewDistSq <= bestDistSq) {
+      bestDistSq = ewDistSq;
+      bestId = ENEMY_WAGON_TARGET_ID;
+    }
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== 'ENEMY') continue;
+      const dx = u.x - worldX;
+      const dy = u.y - worldY;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestId = u.id;
+      }
+    }
+
+    this.manualLockTargetId = bestId;
+    return bestId;
+  }
+
+  public update(dtSec: number, ctx: CombatStepContext): void {
+    this.clearEvents();
+    if (dtSec <= 0) return;
+
+    const suddenDeathActive = ctx.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
+    const playerWState = ctx.playerWagon.getState();
+    const enemyWState = ctx.enemyWagon.getState();
+    const units = ctx.squadAI.getMutableUnits();
+
+    // Clear manual lock-on if target died
+    if (this.manualLockTargetId && this.manualLockTargetId !== ENEMY_WAGON_TARGET_ID) {
+      const lockedUnit = ctx.squadAI.getUnitById(this.manualLockTargetId);
+      if (!lockedUnit || !lockedUnit.alive) {
+        this.manualLockTargetId = null;
+      }
+    }
+
+    // Decay dash collision immunity map
+    this.dashHitImmunity.forEach((rem, key) => {
+      const next = rem - dtSec;
+      if (next <= 0) this.dashHitImmunity.delete(key);
+      else this.dashHitImmunity.set(key, next);
+    });
+
+    // 1. Player & Enemy Wagon Turret Auto-Fire
+    const synMods = ctx.synergySystem?.getModifiers();
+    const pFireRate =
+      (playerWState.ultActiveSec > 0 ? 1.35 : 1.0) *
+      (synMods?.kasimFireRateMult ?? 1.0) *
+      (ctx.playerFireRateMult ?? 1.0);
+    this.playerTurretCdSec = Math.max(0, this.playerTurretCdSec - dtSec * pFireRate);
+    if (this.playerTurretCdSec <= 0) {
+      this.tryFireWagonTurret('PLAYER', ctx);
+    }
+
+    const eFireRate = enemyWState.ultActiveSec > 0 ? 1.35 : 1.0;
+    this.enemyTurretCdSec = Math.max(0, this.enemyTurretCdSec - dtSec * eFireRate);
+    if (this.enemyTurretCdSec <= 0) {
+      this.tryFireWagonTurret('ENEMY', ctx);
+    }
+
+    // 2. Player Wagon Dash Knockback
+    if (playerWState.dashRemainSec > 0) {
+      this.processDashKnockback(ctx, units, suddenDeathActive);
+    }
+
+    // 3. Support Units Basic Attacks & Auto Skills
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive) continue;
+      this.processUnitActions(u, ctx, suddenDeathActive);
+    }
+
+    // 4. Advance & Collide Pooled Projectiles
+    this.updateProjectiles(dtSec, ctx, suddenDeathActive);
+
+    // 5. Advance & Tick Pooled AoE Zones
+    this.updateAoeEffects(dtSec, ctx, suddenDeathActive);
+
+    // 6. Advance Floating Damage Texts
+    this.floatingTextPool.forEachActive((ft) => {
+      ft.remainSec -= dtSec;
+      if (ft.remainSec <= 0) {
+        this.floatingTextPool.release(ft);
+        return;
+      }
+      ft.y += ft.vy * dtSec;
+    });
+  }
+
+  private tryFireWagonTurret(team: TeamSide, ctx: CombatStepContext): void {
+    const isPlayer = team === 'PLAYER';
+    const shooterWagon = isPlayer ? ctx.playerWagon.getState() : ctx.enemyWagon.getState();
+    const foeWagon = isPlayer ? ctx.enemyWagon.getState() : ctx.playerWagon.getState();
+    const spec = WAGON_TURRET_COMBAT_SPECS[shooterWagon.equippedTurret];
+    const units = ctx.squadAI.getUnits();
+
+    let targetX = foeWagon.x;
+    let targetY = foeWagon.y;
+    let found = false;
+    let isLocked = false;
+
+    if (isPlayer && this.manualLockTargetId) {
+      if (this.manualLockTargetId === ENEMY_WAGON_TARGET_ID) {
+        const d = Math.hypot(foeWagon.x - shooterWagon.x, foeWagon.y - shooterWagon.y);
+        if (d <= spec.rangePx + 45) {
+          targetX = foeWagon.x;
+          targetY = foeWagon.y;
+          found = true;
+          isLocked = true;
+        }
+      } else {
+        const locked = ctx.squadAI.getUnitById(this.manualLockTargetId);
+        if (locked && locked.alive) {
+          const d = Math.hypot(locked.x - shooterWagon.x, locked.y - shooterWagon.y);
+          if (d <= spec.rangePx + 45) {
+            targetX = locked.x;
+            targetY = locked.y;
+            found = true;
+            isLocked = true;
+          }
+        }
+      }
+    }
+
+    if (!found) {
+      const ewDistSq =
+        (foeWagon.x - shooterWagon.x) ** 2 + (foeWagon.y - shooterWagon.y) ** 2;
+
+      // Captain Ultimate prioritizes opposing wagon up to +80px extended range
+      if (
+        shooterWagon.ultActiveSec > 0 &&
+        ewDistSq <= (spec.rangePx + 80) * (spec.rangePx + 80)
+      ) {
+        targetX = foeWagon.x;
+        targetY = foeWagon.y;
+        found = true;
+      } else {
+        let bestDistSq = spec.rangePx * spec.rangePx;
+        if (ewDistSq <= bestDistSq) {
+          targetX = foeWagon.x;
+          targetY = foeWagon.y;
+          bestDistSq = ewDistSq;
+          found = true;
+        }
+
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (!u.alive || u.team === team) continue;
+          const dSq = (u.x - shooterWagon.x) ** 2 + (u.y - shooterWagon.y) ** 2;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            targetX = u.x;
+            targetY = u.y;
+            found = true;
+          }
+        }
+      }
+    }
+
+    if (!found) return;
+
+    const dx = targetX - shooterWagon.x;
+    const dy = targetY - shooterWagon.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const turretLv = isPlayer ? ctx.playerTurretLevels[shooterWagon.equippedTurret] ?? 1 : ctx.stage;
+    const atkRaw = spec.atk + (Math.max(1, turretLv) - 1) * spec.atkPerLv;
+    const kasimMult = isPlayer ? Math.max(1.0, ctx.kasimAtkMult ?? 1.0) : 1.0;
+    const atkScaled = isPlayer ? atkRaw * kasimMult : atkRaw * getEnemyTurretAtkScale(ctx.stage);
+
+    const proj = this.projectilePool.acquire();
+    if (!proj) return;
+
+    proj.team = team;
+    proj.kind = shooterWagon.equippedTurret;
+    proj.x = shooterWagon.x + (dx / dist) * 28;
+    proj.y = shooterWagon.y + (dy / dist) * 28;
+    proj.vx = (dx / dist) * spec.projSpeed;
+    proj.vy = (dy / dist) * spec.projSpeed;
+    proj.radius = spec.type === 'MORTAR' ? 8 : spec.type === 'LASER' ? 4 : 6;
+    proj.atk = atkScaled;
+    proj.turretMult = 1.0;
+    const teamAtkMult = ctx.synergySystem?.getModifiers().teamAtkMult ?? 1.0;
+    proj.synergyMult = isPlayer ? teamAtkMult * (ctx.playerSynergyMult ?? 1.0) : 1.0;
+    proj.armorPen = spec.armorPen;
+    proj.critMult = 1.0;
+    proj.lockOnMult = isLocked ? MANUAL_LOCKON_DAMAGE_MULT : 1.0;
+    proj.splashRadius = spec.splashRadius;
+    proj.blocksOnObstacle = spec.blocksOnObstacle;
+    proj.appliesWeakMark = false;
+    proj.lifeSec = (spec.rangePx + 60) / spec.projSpeed;
+    proj.colorHex = spec.colorHex;
+
+    if (isPlayer) {
+      this.playerTurretCdSec = spec.cooldownSec;
+      ctx.playerWagon.addUltGauge(3);
+    } else {
+      this.enemyTurretCdSec = spec.cooldownSec;
+    }
+
+    if (spec.type === 'HARPOON') this.events.harpoonFired = true;
+    else if (spec.type === 'LASER') this.events.laserFired = true;
+    else this.events.mortarFired = true;
+  }
+
+  private processDashKnockback(
+    ctx: CombatStepContext,
+    units: SupportUnitState[],
+    suddenDeathActive: boolean
+  ): void {
+    const playerWagon = ctx.playerWagon;
+    const enemyWagon = ctx.enemyWagon;
+    const pw = playerWagon.getState();
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== 'ENEMY') continue;
+      if ((this.dashHitImmunity.get(u.id) ?? 0) > 0) continue;
+
+      const dx = u.x - pw.x;
+      const dy = u.y - pw.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= 52) {
+        this.dashHitImmunity.set(u.id, 0.45);
+        const pushDist = 72;
+        const nx = dist > 1 ? dx / dist : Math.cos(pw.headingRad);
+        const ny = dist > 1 ? dy / dist : Math.sin(pw.headingRad);
+        u.x += nx * pushDist;
+        u.y += ny * pushDist;
+        this.damageUnit(u, 38, false, ctx);
+        this.events.dashKnockback = true;
+      }
+    }
+
+    const ew = enemyWagon.getState();
+    if ((this.dashHitImmunity.get(ENEMY_WAGON_TARGET_ID) ?? 0) <= 0) {
+      const dx = ew.x - pw.x;
+      const dy = ew.y - pw.y;
+      if (Math.hypot(dx, dy) <= 68) {
+        this.dashHitImmunity.set(ENEMY_WAGON_TARGET_ID, 0.45);
+        const dmg = 45 * (suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0);
+        this.damageWagon(enemyWagon, dmg, false, 'ENEMY', ctx);
+        this.events.dashKnockback = true;
+      }
+    }
+  }
+
+  private processUnitActions(
+    u: SupportUnitState,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const isPlayer = u.team === 'PLAYER';
+    const ownWagonCtrl = isPlayer ? ctx.playerWagon : ctx.enemyWagon;
+    const foeWagonCtrl = isPlayer ? ctx.enemyWagon : ctx.playerWagon;
+    const ownWagon = ownWagonCtrl.getState();
+    const foeWagon = foeWagonCtrl.getState();
+    const units = ctx.squadAI.getMutableUnits();
+    const synMods = ctx.synergySystem?.getModifiers();
+    const teamAtkMult = isPlayer ? synMods?.teamAtkMult ?? 1.0 : 1.0;
+    const synergyMult = teamAtkMult * (isPlayer ? ctx.playerSynergyMult ?? 1.0 : 1.0);
+
+    // Healer AI (Lili) handles heal basic & skill wave
+    if (u.archetype === 'HEALER') {
+      const shieldAmp = isPlayer ? synMods?.liliShieldAmpMult ?? 1.0 : 1.0;
+      if (u.skillTimerSec <= 0) {
+        u.skillTimerSec = u.skillCooldownSec;
+        this.castLiliHealWave(u, ownWagonCtrl, units, 65, Math.round(55 * shieldAmp), ctx);
+        return;
+      }
+      if (u.attackTimerSec <= 0) {
+        u.attackTimerSec = u.attackCooldownSec;
+        this.castLiliHealWave(u, ownWagonCtrl, units, Math.round(u.atk * 1.4), 0, ctx);
+      }
+      return;
+    }
+
+    // Resolve target coordinates (enemy unit or opposing wagon)
+    let targetUnit: SupportUnitState | null = null;
+    if (
+      u.targetId &&
+      u.targetId !== ENEMY_WAGON_TARGET_ID &&
+      u.targetId !== PLAYER_WAGON_TARGET_ID
+    ) {
+      const cand = ctx.squadAI.getUnitById(u.targetId);
+      if (cand && cand.alive && cand.team !== u.team) {
+        targetUnit = cand;
+      }
+    }
+
+    const tx = targetUnit ? targetUnit.x : foeWagon.x;
+    const ty = targetUnit ? targetUnit.y : foeWagon.y;
+    const dx = tx - u.x;
+    const dy = ty - u.y;
+    const dist = Math.hypot(dx, dy);
+    const effectiveRange = u.attackRangePx + (targetUnit ? targetUnit.radius : 32);
+
+    if (u.archetype === 'TANK') {
+      // Tarek Shield Shockwave Skill
+      if (u.skillTimerSec <= 0 && (dist <= 95 || this.hasNearbyEnemy(u, units, 95))) {
+        u.skillTimerSec = u.skillCooldownSec;
+        this.spawnAoeEffect('TAREK_SHOCKWAVE', u.team, u.x, u.y, 85, 0.35, 0, '#d97706');
+        let tauntedAny = false;
+        for (let j = 0; j < units.length; j++) {
+          const foe = units[j];
+          if (!foe.alive || foe.team === u.team) continue;
+          if ((foe.x - u.x) ** 2 + (foe.y - u.y) ** 2 <= 90 * 90) {
+            foe.tauntRemainSec = 1.5;
+            foe.tauntSourceId = u.id;
+            foe.slowRemainSec = 2.5;
+            tauntedAny = true;
+            const dmg = computeArenaDamage({
+              atk: u.atk * 1.35,
+              synergyMult,
+              targetDef: foe.def,
+            });
+            this.damageUnit(foe, dmg, false, ctx);
+          }
+        }
+        if ((foeWagon.x - u.x) ** 2 + (foeWagon.y - u.y) ** 2 <= 105 * 105) {
+          const wDmg = computeArenaDamage({
+            atk: u.atk * 1.35,
+            synergyMult,
+            targetDef: foeWagon.def,
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+          });
+          this.damageWagon(foeWagonCtrl, wDmg, false, isPlayer ? 'ENEMY' : 'PLAYER', ctx);
+        }
+        if (isPlayer && tauntedAny && ctx.synergySystem) {
+          ctx.synergySystem.onTarekAbsorbOrTaunt(u, ctx.squadAI.getUnitById('player_lili'));
+        }
+      }
+
+      if (u.attackTimerSec <= 0 && dist <= effectiveRange) {
+        u.attackTimerSec = u.attackCooldownSec;
+        u.facingRad = Math.atan2(dy, dx);
+        if (targetUnit) {
+          const dmg = computeArenaDamage({
+            atk: u.atk,
+            synergyMult,
+            targetDef: targetUnit.def,
+          });
+          this.damageUnit(targetUnit, dmg, false, ctx);
+        } else {
+          const dmg = computeArenaDamage({
+            atk: u.atk,
+            synergyMult,
+            targetDef: foeWagon.def,
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+          });
+          this.damageWagon(foeWagonCtrl, dmg, false, isPlayer ? 'ENEMY' : 'PLAYER', ctx);
+        }
+      }
+      return;
+    }
+
+    if (u.archetype === 'SNIPER') {
+      const targetMarked = targetUnit
+        ? targetUnit.weakMarkRemainSec > 0
+        : foeWagon.weakMarkRemainSec > 0;
+      const baseAngle = Math.atan2(dy, dx);
+
+      if (u.skillTimerSec <= 0 && dist <= effectiveRange + 30) {
+        u.skillTimerSec = u.skillCooldownSec;
+        u.facingRad = baseAngle;
+        const offsets = [-0.08, 0, 0.08];
+        for (const off of offsets) {
+          this.spawnSeraArrow(u, baseAngle + off, synergyMult, targetMarked, 1.2);
+        }
+        return;
+      }
+
+      if (u.attackTimerSec <= 0 && dist <= effectiveRange + 20) {
+        u.attackTimerSec = u.attackCooldownSec;
+        u.facingRad = baseAngle;
+        this.spawnSeraArrow(u, baseAngle, synergyMult, targetMarked, targetUnit ? 1.0 : 1.2);
+      }
+      return;
+    }
+
+    if (u.archetype === 'MAGE') {
+      const radiusMult = isPlayer ? synMods?.zaraAoeRadiusMult ?? 1.0 : 1.0;
+      const skillDmgMult = isPlayer ? synMods?.zaraSkillDmgMult ?? 1.0 : 1.0;
+      if (u.skillTimerSec <= 0 && dist <= effectiveRange + 35) {
+        u.skillTimerSec = u.skillCooldownSec;
+        u.facingRad = Math.atan2(dy, dx);
+        this.spawnAoeEffect(
+          'ZARA_SANDSTORM',
+          u.team,
+          tx,
+          ty,
+          Math.round(75 * radiusMult),
+          3.0,
+          Math.max(8, Math.round(u.atk * 0.65 * synergyMult * skillDmgMult)),
+          '#9333ea'
+        );
+        return;
+      }
+
+      if (u.attackTimerSec <= 0 && dist <= effectiveRange + 20) {
+        u.attackTimerSec = u.attackCooldownSec;
+        u.facingRad = Math.atan2(dy, dx);
+        const proj = this.projectilePool.acquire();
+        if (proj) {
+          const d = Math.max(1, dist);
+          proj.team = u.team;
+          proj.kind = 'ZARA_ORB';
+          proj.x = u.x;
+          proj.y = u.y;
+          proj.vx = (dx / d) * 390;
+          proj.vy = (dy / d) * 390;
+          proj.radius = 6;
+          proj.atk = u.atk;
+          proj.turretMult = 1.0;
+          proj.synergyMult = synergyMult;
+          proj.armorPen = 0.1;
+          proj.critMult = 1.0;
+          proj.lockOnMult = 1.0;
+          proj.splashRadius = 48;
+          proj.blocksOnObstacle = false;
+          proj.appliesWeakMark = true;
+          proj.lifeSec = (effectiveRange + 50) / 390;
+          proj.colorHex = '#a855f7';
+        }
+      }
+      return;
+    }
+
+    void ownWagon;
+  }
+
+  private spawnSeraArrow(
+    u: SupportUnitState,
+    angleRad: number,
+    synergyMult: number,
+    isWeakMarked: boolean,
+    wagonBonusMult: number
+  ): void {
+    const proj = this.projectilePool.acquire();
+    if (!proj) return;
+    proj.team = u.team;
+    proj.kind = 'SERA_ARROW';
+    proj.x = u.x;
+    proj.y = u.y;
+    proj.vx = Math.cos(angleRad) * 560;
+    proj.vy = Math.sin(angleRad) * 560;
+    proj.radius = 4;
+    proj.atk = u.atk;
+    proj.turretMult = wagonBonusMult;
+    proj.synergyMult = synergyMult;
+    proj.armorPen = isWeakMarked ? WEAK_MARK_SERA_PEN : 0.05;
+    proj.critMult = isWeakMarked ? WEAK_MARK_SERA_CRIT_MULT : 1.0;
+    proj.lockOnMult = 1.0;
+    proj.splashRadius = 0;
+    proj.blocksOnObstacle = true;
+    proj.appliesWeakMark = false;
+    proj.lifeSec = (u.attackRangePx + 65) / 560;
+    proj.colorHex = isWeakMarked ? '#22c55e' : '#86efac';
+  }
+
+  private castLiliHealWave(
+    u: SupportUnitState,
+    ownWagonCtrl: WagonController,
+    units: SupportUnitState[],
+    healAmt: number,
+    shieldAmt: number,
+    ctx: CombatStepContext
+  ): void {
+    this.events.healCast = true;
+    const ownWagon = ownWagonCtrl.getState();
+    const wDist = Math.hypot(ownWagon.x - u.x, ownWagon.y - u.y);
+    if (wDist <= 220) {
+      ownWagonCtrl.heal(healAmt);
+      if (shieldAmt > 0) ownWagonCtrl.applyShield(shieldAmt, 4.0);
+      this.spawnFloatingText(ownWagon.x, ownWagon.y - 36, `+${healAmt}`, '#4ade80', false);
+    }
+
+    // Heal up to 2 lowest HP% alive allies within 210px without sorting allocations
+    let firstAlly: SupportUnitState | null = null;
+    let firstRatio = 1.01;
+    let secondAlly: SupportUnitState | null = null;
+    let secondRatio = 1.01;
+
+    for (let i = 0; i < units.length; i++) {
+      const ally = units[i];
+      if (!ally.alive || ally.team !== u.team) continue;
+      if ((ally.x - u.x) ** 2 + (ally.y - u.y) ** 2 > 210 * 210) continue;
+      const ratio = ally.maxHp > 0 ? ally.hp / ally.maxHp : 1;
+      if (ratio < firstRatio) {
+        secondAlly = firstAlly;
+        secondRatio = firstRatio;
+        firstAlly = ally;
+        firstRatio = ratio;
+      } else if (ratio < secondRatio) {
+        secondAlly = ally;
+        secondRatio = ratio;
+      }
+    }
+
+    if (firstAlly) {
+      firstAlly.hp = Math.min(firstAlly.maxHp, firstAlly.hp + healAmt);
+      if (shieldAmt > 0) {
+        firstAlly.shieldHp = Math.max(firstAlly.shieldHp, shieldAmt);
+        firstAlly.shieldRemainSec = 4.0;
+      }
+      this.spawnFloatingText(firstAlly.x, firstAlly.y - 24, `+${healAmt}`, '#4ade80', false);
+    }
+    if (secondAlly) {
+      secondAlly.hp = Math.min(secondAlly.maxHp, secondAlly.hp + healAmt);
+      if (shieldAmt > 0) {
+        secondAlly.shieldHp = Math.max(secondAlly.shieldHp, shieldAmt);
+        secondAlly.shieldRemainSec = 4.0;
+      }
+    }
+
+    // Check Solar Resonance (Lili -> Zara) whenever Lili heals or shields Zara
+    if (u.team === 'PLAYER' && ctx.synergySystem) {
+      const zara = ctx.squadAI.getUnitById('player_zara');
+      if (firstAlly === zara || secondAlly === zara) {
+        ctx.synergySystem.onLiliBuffedZara(u, zara);
+      }
+    }
+
+    if (shieldAmt > 0) {
+      this.spawnAoeEffect('LILI_HEAL_WAVE', u.team, u.x, u.y, 90, 0.55, 0, '#4ade80');
+    }
+  }
+
+  private hasNearbyEnemy(u: SupportUnitState, units: readonly SupportUnitState[], radius: number): boolean {
+    const rSq = radius * radius;
+    for (let i = 0; i < units.length; i++) {
+      const foe = units[i];
+      if (!foe.alive || foe.team === u.team) continue;
+      if ((foe.x - u.x) ** 2 + (foe.y - u.y) ** 2 <= rSq) return true;
+    }
+    return false;
+  }
+
+  private updateProjectiles(
+    dtSec: number,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const units = ctx.squadAI.getMutableUnits();
+
+    this.projectilePool.forEachActive((p) => {
+      p.lifeSec -= dtSec;
+      if (p.lifeSec <= 0) {
+        if (p.splashRadius > 0) {
+          this.triggerSplash(p, ctx, suddenDeathActive);
+        }
+        this.projectilePool.release(p);
+        return;
+      }
+
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+
+      if (p.blocksOnObstacle && ctx.mapSystem.isPointInsideObstacle(p.x, p.y)) {
+        this.projectilePool.release(p);
+        return;
+      }
+
+      const targetTeam: TeamSide = p.team === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+      const targetWagonCtrl = targetTeam === 'PLAYER' ? ctx.playerWagon : ctx.enemyWagon;
+      const targetWagon = targetWagonCtrl.getState();
+      const synMods = ctx.synergySystem?.getModifiers();
+      const seraCritVal =
+        p.team === 'PLAYER' && synMods ? synMods.seraMarkedCritMult : WEAK_MARK_SERA_CRIT_MULT;
+      const seraPenVal =
+        p.team === 'PLAYER' && synMods ? synMods.seraMarkedArmorPen : WEAK_MARK_SERA_PEN;
+
+      // Check opposing wagon AABB hit
+      const halfW = WAGON_HITBOX_W * 0.5 + p.radius;
+      const halfH = WAGON_HITBOX_H * 0.5 + p.radius;
+      if (
+        Math.abs(p.x - targetWagon.x) <= halfW &&
+        Math.abs(p.y - targetWagon.y) <= halfH
+      ) {
+        if (p.splashRadius > 0) {
+          this.triggerSplash(p, ctx, suddenDeathActive);
+        } else {
+          const isSeraWeakCrit = p.kind === 'SERA_ARROW' && targetWagon.weakMarkRemainSec > 0;
+          const seraBonusCrit = isSeraWeakCrit ? seraCritVal : p.critMult;
+          const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
+          const dmg = computeArenaDamage({
+            atk: p.atk,
+            turretMult: p.turretMult,
+            synergyMult: p.synergyMult,
+            targetDef: targetWagon.def,
+            armorPen: seraPen,
+            critMult: seraBonusCrit,
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+            lockOnMult: p.lockOnMult,
+          });
+          this.damageWagon(targetWagonCtrl, dmg, seraBonusCrit > 1.0 || p.lockOnMult > 1.0, targetTeam, ctx);
+          if (p.appliesWeakMark) {
+            targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
+            if (p.team === 'PLAYER' && ctx.synergySystem) {
+              ctx.synergySystem.onZaraMarkedTarget(
+                ctx.squadAI.getUnitById('player_zara'),
+                ctx.squadAI.getUnitById('player_sera')
+              );
+            }
+          }
+          if (p.kind === 'SERA_ARROW' && p.team === 'PLAYER' && seraBonusCrit > 1.0 && ctx.synergySystem) {
+            ctx.synergySystem.onSeraCrit(ctx.squadAI.getUnitById('player_sera'), ctx.playerWagon);
+          }
+        }
+        this.projectilePool.release(p);
+        return;
+      }
+
+      // Check opposing alive support units
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u.alive || u.team !== targetTeam) continue;
+        const hitR = u.radius + p.radius;
+        if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 <= hitR * hitR) {
+          if (p.splashRadius > 0) {
+            this.triggerSplash(p, ctx, suddenDeathActive);
+          } else {
+            const isSeraWeakCrit = p.kind === 'SERA_ARROW' && u.weakMarkRemainSec > 0;
+            const seraCrit = isSeraWeakCrit ? seraCritVal : p.critMult;
+            const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
+            const targetDefEff =
+              u.id === 'player_tarek' && synMods ? u.def * synMods.tarekDefBonusMult : u.def;
+            const dmg = computeArenaDamage({
+              atk: p.atk,
+              synergyMult: p.synergyMult,
+              targetDef: targetDefEff,
+              armorPen: seraPen,
+              critMult: seraCrit,
+              lockOnMult: p.lockOnMult,
+            });
+            this.damageUnit(u, dmg, seraCrit > 1.0 || p.lockOnMult > 1.0, ctx);
+            if (p.appliesWeakMark) {
+              u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
+              if (p.team === 'PLAYER' && ctx.synergySystem) {
+                ctx.synergySystem.onZaraMarkedTarget(
+                  ctx.squadAI.getUnitById('player_zara'),
+                  ctx.squadAI.getUnitById('player_sera')
+                );
+              }
+            }
+            if (p.kind === 'SERA_ARROW' && p.team === 'PLAYER' && seraCrit > 1.0 && ctx.synergySystem) {
+              ctx.synergySystem.onSeraCrit(ctx.squadAI.getUnitById('player_sera'), ctx.playerWagon);
+            }
+          }
+          this.projectilePool.release(p);
+          return;
+        }
+      }
+    });
+  }
+
+  private triggerSplash(
+    p: ArenaProjectile,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const targetTeam: TeamSide = p.team === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+    const targetWagonCtrl = targetTeam === 'PLAYER' ? ctx.playerWagon : ctx.enemyWagon;
+    const targetWagon = targetWagonCtrl.getState();
+    const units = ctx.squadAI.getMutableUnits();
+
+    this.spawnAoeEffect(
+      'MORTAR_BLAST',
+      p.team,
+      p.x,
+      p.y,
+      p.splashRadius,
+      0.32,
+      0,
+      p.kind === 'ZARA_ORB' ? '#9333ea' : '#f97316'
+    );
+
+    const rSq = p.splashRadius * p.splashRadius;
+    const synMods = ctx.synergySystem?.getModifiers();
+    let markedAny = false;
+    if ((p.x - targetWagon.x) ** 2 + (p.y - targetWagon.y) ** 2 <= (p.splashRadius + 30) ** 2) {
+      const dmg = computeArenaDamage({
+        atk: p.atk,
+        synergyMult: p.synergyMult,
+        targetDef: targetWagon.def,
+        armorPen: p.armorPen,
+        suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+        lockOnMult: p.lockOnMult,
+      });
+      this.damageWagon(targetWagonCtrl, dmg, false, targetTeam, ctx);
+      if (p.appliesWeakMark) {
+        targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
+        markedAny = true;
+      }
+    }
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== targetTeam) continue;
+      if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 <= rSq) {
+        const targetDefEff =
+          u.id === 'player_tarek' && synMods ? u.def * synMods.tarekDefBonusMult : u.def;
+        const dmg = computeArenaDamage({
+          atk: p.atk,
+          synergyMult: p.synergyMult,
+          targetDef: targetDefEff,
+          armorPen: p.armorPen,
+          lockOnMult: p.lockOnMult,
+        });
+        this.damageUnit(u, dmg, false, ctx);
+        if (p.appliesWeakMark) {
+          u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
+          markedAny = true;
+        }
+      }
+    }
+
+    if (markedAny && p.team === 'PLAYER' && ctx.synergySystem) {
+      ctx.synergySystem.onZaraMarkedTarget(
+        ctx.squadAI.getUnitById('player_zara'),
+        ctx.squadAI.getUnitById('player_sera')
+      );
+    }
+  }
+
+  private updateAoeEffects(
+    dtSec: number,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const units = ctx.squadAI.getMutableUnits();
+
+    this.aoePool.forEachActive((a) => {
+      a.remainSec -= dtSec;
+      if (a.remainSec <= 0) {
+        this.aoePool.release(a);
+        return;
+      }
+
+      if (a.kind !== 'ZARA_SANDSTORM' || a.tickDamage <= 0) return;
+
+      a.tickAccumSec += dtSec;
+      if (a.tickAccumSec >= a.tickIntervalSec) {
+        a.tickAccumSec -= a.tickIntervalSec;
+        const targetTeam: TeamSide = a.team === 'PLAYER' ? 'ENEMY' : 'PLAYER';
+        const targetWagonCtrl = targetTeam === 'PLAYER' ? ctx.playerWagon : ctx.enemyWagon;
+        const targetWagon = targetWagonCtrl.getState();
+        const rSq = a.radius * a.radius;
+
+        let markedAny = false;
+        if ((targetWagon.x - a.x) ** 2 + (targetWagon.y - a.y) ** 2 <= (a.radius + 30) ** 2) {
+          const dmg = computeArenaDamage({
+            atk: a.tickDamage,
+            targetDef: targetWagon.def * 0.5,
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+          });
+          this.damageWagon(targetWagonCtrl, dmg, false, targetTeam, ctx);
+          targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
+          markedAny = true;
+        }
+
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (!u.alive || u.team !== targetTeam) continue;
+          if ((u.x - a.x) ** 2 + (u.y - a.y) ** 2 <= rSq) {
+            const dmg = computeArenaDamage({
+              atk: a.tickDamage,
+              targetDef: u.def * 0.5,
+            });
+            this.damageUnit(u, dmg, false, ctx);
+            u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
+            markedAny = true;
+          }
+        }
+
+        if (markedAny && a.team === 'PLAYER' && ctx.synergySystem) {
+          ctx.synergySystem.onZaraMarkedTarget(
+            ctx.squadAI.getUnitById('player_zara'),
+            ctx.squadAI.getUnitById('player_sera')
+          );
+        }
+      }
+    });
+  }
+
+  private damageUnit(
+    u: SupportUnitState,
+    amount: number,
+    isCrit: boolean,
+    ctx: CombatStepContext
+  ): void {
+    if (!u.alive || amount <= 0) return;
+    let remaining = amount;
+    if (u.shieldHp > 0 && u.shieldRemainSec > 0) {
+      const absorbed = Math.min(u.shieldHp, remaining);
+      u.shieldHp -= absorbed;
+      remaining -= absorbed;
+      if (u.shieldHp <= 0) u.shieldRemainSec = 0;
+    }
+
+    if (remaining > 0) {
+      u.hp = Math.max(0, u.hp - remaining);
+      u.hitFlashSec = 0.12;
+      this.spawnFloatingText(
+        u.x,
+        u.y - 22,
+        isCrit ? `${remaining}!` : `${remaining}`,
+        isCrit ? '#facc15' : '#ffffff',
+        isCrit
+      );
+      if (isCrit) this.events.critHit = true;
+
+      if (u.id === 'player_tarek' && u.hp > 0 && ctx.synergySystem) {
+        ctx.synergySystem.onTarekAbsorbOrTaunt(u, ctx.squadAI.getUnitById('player_lili'));
+      }
+
+      if (u.hp <= 0) {
+        u.alive = false;
+        u.vx = 0;
+        u.vy = 0;
+        u.deathX = u.x;
+        u.deathY = u.y;
+        u.respawnTimerSec = 8.0;
+        u.targetId = null;
+        this.events.unitDied = true;
+      }
+    }
+  }
+
+  private damageWagon(
+    wagon: WagonController,
+    amount: number,
+    isCrit: boolean,
+    targetTeam: TeamSide,
+    ctx: CombatStepContext
+  ): void {
+    if (amount <= 0 || wagon.isInvulnerable()) return;
+
+    let effectiveDamage = amount;
+    if (targetTeam === 'PLAYER' && ctx.synergySystem) {
+      const mods = ctx.synergySystem.getModifiers();
+      const tarek = ctx.squadAI.getUnitById('player_tarek');
+      if (mods.ironEscortActive && tarek && tarek.alive && mods.wagonDamageShareToTarek > 0) {
+        const diverted = Math.max(1, Math.floor(amount * mods.wagonDamageShareToTarek));
+        effectiveDamage = Math.max(1, amount - diverted);
+        const tarekDmg = Math.max(
+          1,
+          Math.floor(diverted / Math.max(1, mods.tarekDefBonusMult * 0.9))
+        );
+        this.damageUnit(tarek, tarekDmg, false, ctx);
+        ctx.synergySystem.onTarekAbsorbOrTaunt(tarek, ctx.squadAI.getUnitById('player_lili'));
+      }
+    }
+
+    const beforeHp = wagon.getState().hp;
+    wagon.takeDamage(effectiveDamage);
+    const afterHp = wagon.getState().hp;
+    const dealt = Math.max(1, Math.round(beforeHp - afterHp));
+    this.events.wagonHit = true;
+    if (isCrit) this.events.critHit = true;
+    const ws = wagon.getState();
+    this.spawnFloatingText(
+      ws.x,
+      ws.y - 42,
+      isCrit ? `${dealt}!` : `${dealt}`,
+      isCrit ? '#fde047' : '#fca5a5',
+      isCrit
+    );
+  }
+
+  private spawnAoeEffect(
+    kind: AoeKind,
+    team: TeamSide,
+    x: number,
+    y: number,
+    radius: number,
+    durationSec: number,
+    tickDamage: number,
+    colorHex: string
+  ): void {
+    const aoe = this.aoePool.acquire();
+    if (!aoe) return;
+    aoe.kind = kind;
+    aoe.team = team;
+    aoe.x = x;
+    aoe.y = y;
+    aoe.radius = radius;
+    aoe.remainSec = durationSec;
+    aoe.maxDurationSec = durationSec;
+    aoe.tickAccumSec = 0.55;
+    aoe.tickIntervalSec = 0.75;
+    aoe.tickDamage = tickDamage;
+    aoe.colorHex = colorHex;
+  }
+
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    colorHex: string,
+    isCrit: boolean
+  ): void {
+    const ft = this.floatingTextPool.acquire();
+    if (!ft) return;
+    ft.x = x;
+    ft.y = y;
+    ft.vy = isCrit ? -38 : -26;
+    ft.text = text;
+    ft.colorHex = colorHex;
+    ft.remainSec = isCrit ? 0.85 : 0.65;
+    ft.maxDurationSec = ft.remainSec;
+    ft.isCrit = isCrit;
+  }
+
+  public evaluateOutcome(
+    playerWagon: Readonly<WagonState>,
+    enemyWagon: Readonly<WagonState>,
+    elapsedSec: number
+  ): MatchOutcome {
+    if (enemyWagon.hp <= 0) return 'MATCH_VICTORY';
+    if (playerWagon.hp <= 0) return 'MATCH_DEFEAT';
+    if (elapsedSec >= MATCH_DURATION_SEC) {
+      const pPct = playerWagon.maxHp > 0 ? playerWagon.hp / playerWagon.maxHp : 0;
+      const ePct = enemyWagon.maxHp > 0 ? enemyWagon.hp / enemyWagon.maxHp : 0;
+      return pPct >= ePct ? 'MATCH_VICTORY' : 'MATCH_DEFEAT';
+    }
+    return 'ONGOING';
+  }
+}

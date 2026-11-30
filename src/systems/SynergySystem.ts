@@ -1,0 +1,420 @@
+import { ObjectPool, type Poolable } from '@/core/ObjectPool';
+import {
+  SYNERGY_BEAM_DURATION_SEC,
+  SYNERGY_BEAM_POOL_CAPACITY,
+  SYNERGY_BUFF_DURATION_SEC,
+  SYNERGY_ESCORT_RADIUS_PX,
+  SYNERGY_FULL_SURVIVAL_ATK_BONUS,
+  SYNERGY_FULL_SURVIVAL_SPEED_BONUS,
+  SYNERGY_LINK_SPECS,
+  SYNERGY_SERA_CRITS_REQUIRED,
+  WEAK_MARK_DURATION_SEC,
+  computeSynergyLinkTier,
+  computeSynergyScale,
+  type CharacterId,
+  type SynergyLinkId,
+} from '@/data/rosterSynergyData';
+import type { SupportUnitState } from './SquadAISystem';
+import type { WagonController, WagonState } from './WagonController';
+
+export interface SynergyBeamVfx extends Poolable {
+  linkId: SynergyLinkId;
+  label: string;
+  colorHex: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  remainSec: number;
+  maxDurationSec: number;
+}
+
+export interface SynergyModifiers {
+  fullSynergyActive: boolean;
+  teamSpeedMult: number;
+  teamAtkMult: number;
+  ironEscortActive: boolean;
+  tarekDefBonusMult: number;
+  wagonDamageShareToTarek: number;
+  guardianBlessingRemainSec: number;
+  liliCooldownReduction: number;
+  liliShieldAmpMult: number;
+  solarResonanceRemainSec: number;
+  zaraAoeRadiusMult: number;
+  zaraSkillDmgMult: number;
+  heatMarkRemainSec: number;
+  seraMarkedCritMult: number;
+  seraMarkedArmorPen: number;
+  targetBarrageRemainSec: number;
+  kasimFireRateMult: number;
+  seraCritStack: number;
+  activeLinkCount: number;
+  totalTriggersCount: number;
+  triggeredThisFrame: boolean;
+}
+
+function createSynergyBeam(): SynergyBeamVfx {
+  return {
+    active: false,
+    linkId: 'IRON_ESCORT',
+    label: '',
+    colorHex: '#D97706',
+    fromX: 0,
+    fromY: 0,
+    toX: 0,
+    toY: 0,
+    remainSec: 0,
+    maxDurationSec: SYNERGY_BEAM_DURATION_SEC,
+  };
+}
+
+function resetSynergyBeam(b: SynergyBeamVfx): void {
+  b.active = false;
+  b.remainSec = 0;
+}
+
+const DEFAULT_STARS: Record<CharacterId, number> = {
+  kasim: 1,
+  tarek: 1,
+  sera: 1,
+  zara: 1,
+  lili: 1,
+};
+
+/**
+ * Pure 5-Way Cyclic Synergy & Full-Team Survival Buff System (zero DOM/Canvas/Audio refs).
+ * Uses pre-allocated ObjectPool<SynergyBeamVfx> (capacity 10) for zero-GC VFX rendering.
+ */
+export class SynergySystem {
+  public readonly beamPool = new ObjectPool<SynergyBeamVfx>(
+    SYNERGY_BEAM_POOL_CAPACITY,
+    createSynergyBeam,
+    resetSynergyBeam
+  );
+
+  private readonly starTiers: Record<CharacterId, number> = { ...DEFAULT_STARS };
+  private readonly linkTiers: Record<SynergyLinkId, number> = {
+    IRON_ESCORT: 1,
+    GUARDIAN_BLESSING: 1,
+    SOLAR_RESONANCE: 1,
+    HEAT_MARK: 1,
+    TARGET_BARRAGE: 1,
+  };
+  private readonly linkScales: Record<SynergyLinkId, number> = {
+    IRON_ESCORT: 1,
+    GUARDIAN_BLESSING: 1,
+    SOLAR_RESONANCE: 1,
+    HEAT_MARK: 1,
+    TARGET_BARRAGE: 1,
+  };
+
+  private readonly activeMap: Record<SynergyLinkId, boolean> = {
+    IRON_ESCORT: false,
+    GUARDIAN_BLESSING: false,
+    SOLAR_RESONANCE: false,
+    HEAT_MARK: false,
+    TARGET_BARRAGE: false,
+  };
+
+  private readonly modifiers: SynergyModifiers = {
+    fullSynergyActive: false,
+    teamSpeedMult: 1.0,
+    teamAtkMult: 1.0,
+    ironEscortActive: false,
+    tarekDefBonusMult: 1.0,
+    wagonDamageShareToTarek: 0,
+    guardianBlessingRemainSec: 0,
+    liliCooldownReduction: 0,
+    liliShieldAmpMult: 1.0,
+    solarResonanceRemainSec: 0,
+    zaraAoeRadiusMult: 1.0,
+    zaraSkillDmgMult: 1.0,
+    heatMarkRemainSec: 0,
+    seraMarkedCritMult: 1.6,
+    seraMarkedArmorPen: 0.3,
+    targetBarrageRemainSec: 0,
+    kasimFireRateMult: 1.0,
+    seraCritStack: 0,
+    activeLinkCount: 0,
+    totalTriggersCount: 0,
+    triggeredThisFrame: false,
+  };
+
+  private ironBeamCooldownSec = 0;
+  private heatBeamCooldownSec = 0;
+  private efficiencyMult = 1.0;
+
+  public reset(starTiers?: Partial<Record<CharacterId, number>>): void {
+    this.beamPool.releaseAll();
+
+    this.starTiers.kasim = Math.max(1, Math.min(5, Math.floor(starTiers?.kasim ?? 1)));
+    this.starTiers.tarek = Math.max(1, Math.min(5, Math.floor(starTiers?.tarek ?? 1)));
+    this.starTiers.sera = Math.max(1, Math.min(5, Math.floor(starTiers?.sera ?? 1)));
+    this.starTiers.zara = Math.max(1, Math.min(5, Math.floor(starTiers?.zara ?? 1)));
+    this.starTiers.lili = Math.max(1, Math.min(5, Math.floor(starTiers?.lili ?? 1)));
+
+    for (let i = 0; i < SYNERGY_LINK_SPECS.length; i++) {
+      const spec = SYNERGY_LINK_SPECS[i];
+      const tier = computeSynergyLinkTier(this.starTiers[spec.from], this.starTiers[spec.to]);
+      this.linkTiers[spec.id] = tier;
+      this.linkScales[spec.id] = computeSynergyScale(tier);
+      this.activeMap[spec.id] = false;
+    }
+
+    this.modifiers.fullSynergyActive = false;
+    this.modifiers.teamSpeedMult = 1.0;
+    this.modifiers.teamAtkMult = 1.0;
+    this.modifiers.ironEscortActive = false;
+    this.modifiers.guardianBlessingRemainSec = 0;
+    this.modifiers.solarResonanceRemainSec = 0;
+    this.modifiers.heatMarkRemainSec = 0;
+    this.modifiers.targetBarrageRemainSec = 0;
+    this.modifiers.seraCritStack = 0;
+    this.modifiers.activeLinkCount = 0;
+    this.modifiers.totalTriggersCount = 0;
+    this.modifiers.triggeredThisFrame = false;
+
+    this.ironBeamCooldownSec = 0;
+    this.heatBeamCooldownSec = 0;
+    this.efficiencyMult = 1.0;
+    this.recomputeScaledModifiers();
+  }
+
+  public getModifiers(): Readonly<SynergyModifiers> {
+    return this.modifiers;
+  }
+
+  public getLinkActiveMap(): Readonly<Record<SynergyLinkId, boolean>> {
+    return this.activeMap;
+  }
+
+  public getLinkTier(linkId: SynergyLinkId): number {
+    return this.linkTiers[linkId];
+  }
+
+  public getLinkScale(linkId: SynergyLinkId): number {
+    return this.linkScales[linkId];
+  }
+
+  public update(
+    dtSec: number,
+    playerWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[],
+    arenaEfficiencyMult = 1.0
+  ): void {
+    this.modifiers.triggeredThisFrame = false;
+    this.efficiencyMult = Math.max(1.0, arenaEfficiencyMult);
+
+    if (dtSec > 0) {
+      if (this.ironBeamCooldownSec > 0) {
+        this.ironBeamCooldownSec = Math.max(0, this.ironBeamCooldownSec - dtSec);
+      }
+      if (this.heatBeamCooldownSec > 0) {
+        this.heatBeamCooldownSec = Math.max(0, this.heatBeamCooldownSec - dtSec);
+      }
+      if (this.modifiers.guardianBlessingRemainSec > 0) {
+        this.modifiers.guardianBlessingRemainSec = Math.max(
+          0,
+          this.modifiers.guardianBlessingRemainSec - dtSec
+        );
+      }
+      if (this.modifiers.solarResonanceRemainSec > 0) {
+        this.modifiers.solarResonanceRemainSec = Math.max(
+          0,
+          this.modifiers.solarResonanceRemainSec - dtSec
+        );
+      }
+      if (this.modifiers.heatMarkRemainSec > 0) {
+        this.modifiers.heatMarkRemainSec = Math.max(0, this.modifiers.heatMarkRemainSec - dtSec);
+      }
+      if (this.modifiers.targetBarrageRemainSec > 0) {
+        this.modifiers.targetBarrageRemainSec = Math.max(
+          0,
+          this.modifiers.targetBarrageRemainSec - dtSec
+        );
+      }
+
+      this.beamPool.forEachActive((b) => {
+        b.remainSec -= dtSec;
+        if (b.remainSec <= 0) {
+          this.beamPool.release(b);
+        }
+      });
+    }
+
+    // Evaluate 5-member full survival & Tarek Iron Escort proximity
+    let alivePlayerAllies = 0;
+    let tarek: SupportUnitState | null = null;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.team === 'PLAYER' && u.alive) {
+        alivePlayerAllies += 1;
+        if (u.charId === 'tarek') {
+          tarek = u;
+        }
+      }
+    }
+
+    const fullAlive = playerWagon.hp > 0 && alivePlayerAllies === 4;
+    this.modifiers.fullSynergyActive = fullAlive;
+    this.modifiers.teamSpeedMult = fullAlive ? 1 + SYNERGY_FULL_SURVIVAL_SPEED_BONUS : 1.0;
+    this.modifiers.teamAtkMult = fullAlive ? 1 + SYNERGY_FULL_SURVIVAL_ATK_BONUS : 1.0;
+
+    let escortNow = false;
+    if (tarek && playerWagon.hp > 0) {
+      const dx = tarek.x - playerWagon.x;
+      const dy = tarek.y - playerWagon.y;
+      escortNow = dx * dx + dy * dy <= SYNERGY_ESCORT_RADIUS_PX * SYNERGY_ESCORT_RADIUS_PX;
+    }
+
+    const wasEscort = this.modifiers.ironEscortActive;
+    this.modifiers.ironEscortActive = escortNow;
+
+    if (escortNow && tarek && (!wasEscort || this.ironBeamCooldownSec <= 0)) {
+      this.ironBeamCooldownSec = 4.2;
+      this.spawnLinkBeam('IRON_ESCORT', playerWagon.x, playerWagon.y, tarek.x, tarek.y);
+    }
+
+    this.recomputeScaledModifiers();
+  }
+
+  public onTarekAbsorbOrTaunt(
+    tarek: Readonly<SupportUnitState> | null,
+    lili: Readonly<SupportUnitState> | null
+  ): void {
+    this.modifiers.guardianBlessingRemainSec = SYNERGY_BUFF_DURATION_SEC;
+    if (tarek && lili && tarek.alive && lili.alive) {
+      this.spawnLinkBeam('GUARDIAN_BLESSING', tarek.x, tarek.y, lili.x, lili.y);
+    } else {
+      this.modifiers.totalTriggersCount += 1;
+      this.modifiers.triggeredThisFrame = true;
+    }
+    this.recomputeScaledModifiers();
+  }
+
+  public onLiliBuffedZara(
+    lili: Readonly<SupportUnitState> | null,
+    zara: Readonly<SupportUnitState> | null
+  ): void {
+    this.modifiers.solarResonanceRemainSec = SYNERGY_BUFF_DURATION_SEC;
+    if (lili && zara && lili.alive && zara.alive) {
+      this.spawnLinkBeam('SOLAR_RESONANCE', lili.x, lili.y, zara.x, zara.y);
+    } else {
+      this.modifiers.totalTriggersCount += 1;
+      this.modifiers.triggeredThisFrame = true;
+    }
+    this.recomputeScaledModifiers();
+  }
+
+  public onZaraMarkedTarget(
+    zara: Readonly<SupportUnitState> | null,
+    sera: Readonly<SupportUnitState> | null
+  ): void {
+    this.modifiers.heatMarkRemainSec = WEAK_MARK_DURATION_SEC;
+    if (this.heatBeamCooldownSec <= 0) {
+      this.heatBeamCooldownSec = 1.2;
+      if (zara && sera && zara.alive && sera.alive) {
+        this.spawnLinkBeam('HEAT_MARK', zara.x, zara.y, sera.x, sera.y);
+      } else {
+        this.modifiers.totalTriggersCount += 1;
+        this.modifiers.triggeredThisFrame = true;
+      }
+    }
+    this.recomputeScaledModifiers();
+  }
+
+  public onSeraCrit(
+    sera: Readonly<SupportUnitState> | null,
+    playerWagonCtrl: WagonController
+  ): boolean {
+    this.modifiers.seraCritStack += 1;
+    if (this.modifiers.seraCritStack < SYNERGY_SERA_CRITS_REQUIRED) {
+      return false;
+    }
+
+    this.modifiers.seraCritStack = 0;
+    this.modifiers.targetBarrageRemainSec = SYNERGY_BUFF_DURATION_SEC;
+
+    const eff = this.linkScales.TARGET_BARRAGE * this.efficiencyMult;
+    playerWagonCtrl.addUltGauge(Math.round(15 * eff));
+
+    const pw = playerWagonCtrl.getState();
+    if (sera && sera.alive) {
+      this.spawnLinkBeam('TARGET_BARRAGE', sera.x, sera.y, pw.x, pw.y);
+    } else {
+      this.modifiers.totalTriggersCount += 1;
+      this.modifiers.triggeredThisFrame = true;
+    }
+
+    this.recomputeScaledModifiers();
+    return true;
+  }
+
+  private spawnLinkBeam(
+    linkId: SynergyLinkId,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number
+  ): void {
+    const spec = SYNERGY_LINK_SPECS.find((s) => s.id === linkId);
+    this.modifiers.totalTriggersCount += 1;
+    this.modifiers.triggeredThisFrame = true;
+
+    const b = this.beamPool.acquire();
+    if (!b) return;
+    b.linkId = linkId;
+    b.label = `${spec?.name ?? linkId}!`;
+    b.colorHex = spec?.colorHex ?? '#facc15';
+    b.fromX = fromX;
+    b.fromY = fromY;
+    b.toX = toX;
+    b.toY = toY;
+    b.maxDurationSec = SYNERGY_BEAM_DURATION_SEC;
+    b.remainSec = SYNERGY_BEAM_DURATION_SEC;
+  }
+
+  private recomputeScaledModifiers(): void {
+    const eff = this.efficiencyMult;
+
+    const escortScale = this.linkScales.IRON_ESCORT * eff;
+    const escortOn = this.modifiers.ironEscortActive;
+    this.modifiers.tarekDefBonusMult = escortOn ? 1 + 0.25 * escortScale : 1.0;
+    this.modifiers.wagonDamageShareToTarek = escortOn
+      ? Math.min(0.38, 0.2 * escortScale)
+      : 0;
+
+    const guardScale = this.linkScales.GUARDIAN_BLESSING * eff;
+    const guardOn = this.modifiers.guardianBlessingRemainSec > 0;
+    this.modifiers.liliCooldownReduction = guardOn ? Math.min(0.35, 0.15 * guardScale) : 0;
+    this.modifiers.liliShieldAmpMult = guardOn ? 1 + 0.2 * guardScale : 1.0;
+
+    const solarScale = this.linkScales.SOLAR_RESONANCE * eff;
+    const solarOn = this.modifiers.solarResonanceRemainSec > 0;
+    this.modifiers.zaraAoeRadiusMult = solarOn ? 1 + 0.25 * solarScale : 1.0;
+    this.modifiers.zaraSkillDmgMult = solarOn ? 1 + 0.2 * solarScale : 1.0;
+
+    const heatScale = this.linkScales.HEAT_MARK * eff;
+    const heatOn = this.modifiers.heatMarkRemainSec > 0;
+    this.modifiers.seraMarkedCritMult = 1 + 0.6 * heatScale;
+    this.modifiers.seraMarkedArmorPen = Math.min(0.55, 0.3 * heatScale);
+
+    const barrageScale = this.linkScales.TARGET_BARRAGE * eff;
+    const barrageOn = this.modifiers.targetBarrageRemainSec > 0;
+    this.modifiers.kasimFireRateMult = barrageOn ? 1 + 0.3 * barrageScale : 1.0;
+
+    this.activeMap.IRON_ESCORT = escortOn;
+    this.activeMap.GUARDIAN_BLESSING = guardOn;
+    this.activeMap.SOLAR_RESONANCE = solarOn;
+    this.activeMap.HEAT_MARK = heatOn;
+    this.activeMap.TARGET_BARRAGE = barrageOn;
+
+    let count = 0;
+    if (escortOn) count += 1;
+    if (guardOn) count += 1;
+    if (solarOn) count += 1;
+    if (heatOn) count += 1;
+    if (barrageOn) count += 1;
+    this.modifiers.activeLinkCount = count;
+  }
+}

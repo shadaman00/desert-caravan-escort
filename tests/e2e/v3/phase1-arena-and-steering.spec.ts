@@ -1,0 +1,189 @@
+import { test, expect, type Page } from '@playwright/test';
+
+interface V3DebugSnapshot {
+  scene: string;
+  mapId: string;
+  playerX: number;
+  playerY: number;
+  playerVx: number;
+  playerVy: number;
+  headingRad: number;
+  camX: number;
+  camY: number;
+  terrainKind: string;
+  terrainMult: number;
+  dashCooldownSec: number;
+  dashActive: boolean;
+  ultCooldownSec: number;
+  ultActive: boolean;
+  equippedTurret: string;
+  loadedAssetsCount: number;
+}
+
+async function readDebugSnapshot(page: Page): Promise<V3DebugSnapshot> {
+  return page.evaluate(() => {
+    const api = (window as unknown as { __SANDWALKER_V3__?: { getSnapshot: () => V3DebugSnapshot } })
+      .__SANDWALKER_V3__;
+    if (!api) {
+      throw new Error('__SANDWALKER_V3__ debug bridge not initialized');
+    }
+    return api.getSnapshot();
+  });
+}
+
+test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
+  test('TC-V3-P1-01: 960x540 3-zone proportions, zero runtime errors, and non-blank battle start', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const failedAssetErrors: string[] = [];
+
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        failedAssetErrors.push(msg.text());
+      }
+    });
+
+    await page.goto('/');
+
+    // Zone dimensions should preserve Landscape 960x540 (54 / 396 / 90)
+    const hudBox = await page.getByTestId('layer-1-hud').boundingBox();
+    const canvasBox = await page.getByTestId('battlefield-canvas').boundingBox();
+    const controlsBox = await page.getByTestId('layer-3-controls').boundingBox();
+
+    expect(hudBox).not.toBeNull();
+    expect(canvasBox).not.toBeNull();
+    expect(controlsBox).not.toBeNull();
+
+    expect(Math.round(hudBox!.height)).toBe(54);
+    expect(Math.round(canvasBox!.width)).toBe(960);
+    expect(Math.round(canvasBox!.height)).toBe(396);
+    expect(Math.round(controlsBox!.height)).toBe(90);
+
+    // Title visible initially, pause hidden
+    await expect(page.getByTestId('title-overlay')).toBeVisible();
+    await expect(page.getByTestId('pause-overlay')).toBeHidden();
+
+    // Start match without blocking
+    await page.getByTestId('btn-start-match').click();
+    await expect(page.getByTestId('title-overlay')).toBeHidden();
+
+    await page.waitForTimeout(300);
+    const snap = await readDebugSnapshot(page);
+    expect(snap.scene).toBe('MATCH');
+    expect(snap.mapId).toBe('ARENA_OASIS');
+    expect(snap.loadedAssetsCount).toBe(23);
+
+    // Verify canvas renders non-blank pixels
+    const hasPixels = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid="battlefield-canvas"]') as HTMLCanvasElement | null;
+      if (!c) return false;
+      const ctx = c.getContext('2d');
+      if (!ctx) return false;
+      const sample = ctx.getImageData(120, 120, 80, 80).data;
+      let nonZero = 0;
+      for (let i = 0; i < sample.length; i += 4) {
+        if (sample[i] + sample[i + 1] + sample[i + 2] > 0) nonZero += 1;
+      }
+      return nonZero > 20;
+    });
+    expect(hasPixels).toBe(true);
+
+    expect(pageErrors).toEqual([]);
+    expect(failedAssetErrors).toEqual([]);
+  });
+
+  test('TC-V3-P1-02: 360 WASD steering, wagon dash, turret cycle, captain ultimate & pause controls', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByTestId('btn-start-match').click();
+
+    const startSnap = await readDebugSnapshot(page);
+    expect(startSnap.playerX).toBeCloseTo(180, 1);
+    expect(startSnap.playerY).toBeCloseTo(360, 1);
+
+    // Drive diagonally East-North (D + W)
+    await page.keyboard.down('KeyD');
+    await page.keyboard.down('KeyW');
+    await page.waitForTimeout(450);
+    await page.keyboard.up('KeyW');
+    await page.keyboard.up('KeyD');
+
+    const movedSnap = await readDebugSnapshot(page);
+    expect(movedSnap.playerX).toBeGreaterThan(startSnap.playerX + 25);
+    expect(movedSnap.playerY).toBeLessThan(startSnap.playerY - 15);
+
+    // Trigger Wagon Dash via Space / button
+    await page.getByTestId('btn-wagon-dash').click();
+    await page.waitForTimeout(100);
+    const dashSnap = await readDebugSnapshot(page);
+    expect(dashSnap.dashCooldownSec).toBeGreaterThan(3.5);
+    await expect(page.getByTestId('btn-wagon-dash')).toBeDisabled();
+
+    // Cycle Turret (HARPOON -> LASER -> MORTAR)
+    const turretBtn = page.getByTestId('btn-turret-cycle');
+    await expect(turretBtn).toContainText('고대 작살포');
+    await turretBtn.click();
+    await expect(turretBtn).toContainText('열선 레이저');
+    await turretBtn.click();
+    await expect(turretBtn).toContainText('화염 박격포');
+
+    // Trigger Captain Ultimate
+    await page.getByTestId('btn-captain-ult').click();
+    await page.waitForTimeout(80);
+    const ultSnap = await readDebugSnapshot(page);
+    expect(ultSnap.ultActive).toBe(true);
+    await expect(page.getByTestId('btn-captain-ult')).toContainText('집중 포화');
+
+    // Open Pause Modal and test Audio controls + Resume
+    await page.getByTestId('btn-pause').click();
+    await expect(page.getByTestId('pause-overlay')).toBeVisible();
+    await expect(page.getByTestId('btn-mute-bgm')).toBeVisible();
+    await expect(page.getByTestId('btn-mute')).toBeVisible();
+    await page.getByTestId('btn-mute-bgm').click();
+    await expect(page.getByTestId('btn-mute-bgm')).toContainText('OFF');
+
+    await page.getByTestId('btn-resume-match').click();
+    await expect(page.getByTestId('pause-overlay')).toBeHidden();
+  });
+
+  test('TC-V3-P1-03: Virtual joystick drag steering & map theme switching across all 3 arenas', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // Select 붉은 협곡 from Title and start match
+    await page.getByTestId('btn-map-ARENA_CANYON').click();
+    await page.getByTestId('btn-start-match').click();
+    await expect(page.getByTestId('hud-map-badge')).toContainText('붉은 협곡');
+
+    const initialSnap = await readDebugSnapshot(page);
+    const joyBox = await page.getByTestId('virtual-joystick-base').boundingBox();
+    expect(joyBox).not.toBeNull();
+
+    const cx = joyBox!.x + joyBox!.width * 0.5;
+    const cy = joyBox!.y + joyBox!.height * 0.5;
+
+    // Drag virtual joystick East + South
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 24, cy + 16, { steps: 6 });
+    await page.waitForTimeout(450);
+    await page.mouse.up();
+
+    const joyMovedSnap = await readDebugSnapshot(page);
+    expect(joyMovedSnap.playerX).toBeGreaterThan(initialSnap.playerX + 20);
+    expect(joyMovedSnap.playerY).toBeGreaterThan(initialSnap.playerY + 10);
+
+    // Return to Title and switch to 모래폭풍 신전
+    await page.getByTestId('btn-pause').click();
+    await page.getByTestId('btn-quit-to-title').click();
+    await expect(page.getByTestId('title-overlay')).toBeVisible();
+    await page.getByTestId('btn-map-ARENA_TEMPLE').click();
+    await page.getByTestId('btn-start-match').click();
+    await expect(page.getByTestId('hud-map-badge')).toContainText('모래폭풍 신전');
+    expect((await readDebugSnapshot(page)).mapId).toBe('ARENA_TEMPLE');
+  });
+});

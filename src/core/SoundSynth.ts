@@ -6,7 +6,9 @@ export type SfxKey =
   | 'turretCycle'
   | 'goldenParry'
   | 'shieldActivate'
-  | 'relicExcavate';
+  | 'relicExcavate'
+  | 'synergyChime'
+  | 'clockworkClick';
 
 export interface ActiveSynthHandle {
   stop: () => void;
@@ -37,6 +39,8 @@ export class SoundSynth {
     goldenParry: 0,
     shieldActivate: 0,
     relicExcavate: 0,
+    synergyChime: 0,
+    clockworkClick: 0,
   };
 
   private readonly bgmBufferCache = new Map<BgmId, AudioBuffer>();
@@ -358,6 +362,48 @@ export class SoundSynth {
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playFallbackSfx('sfx_relic_collect', ctx, ctx.destination);
+  }
+
+  public playCustomCue(
+    key: 'synergyChime' | 'clockworkClick',
+    explicitCtx?: AudioContext,
+    dest?: AudioNode
+  ): void {
+    this.playCounts[key] += 1;
+    if (this.muted) return;
+    const ctx = explicitCtx ?? this.ensureContext();
+    if (!ctx) return;
+    const target = dest ?? ctx.destination;
+    const now = ctx.currentTime;
+
+    const triggerTone = (
+      type: OscillatorType,
+      freq: number,
+      delaySec: number,
+      durSec: number,
+      amp: number
+    ) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now + delaySec);
+      gain.gain.setValueAtTime(0.0001, now + delaySec);
+      gain.gain.linearRampToValueAtTime(amp, now + delaySec + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delaySec + durSec);
+      osc.connect(gain);
+      gain.connect(target);
+      osc.start(now + delaySec);
+      osc.stop(now + delaySec + durSec + 0.02);
+    };
+
+    if (key === 'synergyChime') {
+      triggerTone('sine', 587.33, 0, 0.14, 0.11);
+      triggerTone('sine', 880.0, 0.05, 0.18, 0.12);
+      triggerTone('triangle', 1174.66, 0.1, 0.22, 0.1);
+    } else {
+      triggerTone('triangle', 1480.0, 0, 0.055, 0.16);
+      triggerTone('square', 2217.46, 0.015, 0.04, 0.08);
+    }
   }
 
   public destroy(): void {

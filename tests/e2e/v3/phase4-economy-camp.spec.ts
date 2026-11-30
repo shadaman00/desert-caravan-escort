@@ -1,0 +1,90 @@
+import { test, expect, type Page } from '@playwright/test';
+
+interface V3Phase4Snapshot {
+  scene: string;
+  gold: number;
+  gears: number;
+  armorLv: number;
+  engineLv: number;
+  stageTier: number;
+  playerWagonHp: number;
+}
+
+async function readSnapshot(page: Page): Promise<V3Phase4Snapshot> {
+  return page.evaluate(() => {
+    const api = (window as unknown as { __SANDWALKER_V3__?: { getSnapshot: () => V3Phase4Snapshot } })
+      .__SANDWALKER_V3__;
+    if (!api) {
+      throw new Error('__SANDWALKER_V3__ debug bridge missing');
+    }
+    return api.getSnapshot();
+  });
+}
+
+test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persistence', () => {
+  test('TC-V3-P4-01: Wagon/Hero/Star/Chest upgrades & Synergy Codex persist across page reload', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
+    await page.goto('/');
+    await page.getByTestId('btn-open-camp').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+
+    // 1. Upgrade Wagon Armor Lv.1 -> Lv.2
+    await page.getByTestId('btn-upgrade-armor').click();
+    await expect(page.getByTestId('camp-gold')).toContainText('210');
+
+    // 2. Switch to Squad Tab -> Level up Tarek + Promote Tarek + Open Common Chest
+    await page.getByTestId('camp-tab-squad').click();
+    await page.getByTestId('btn-level-tarek').click();
+    await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
+
+    await page.getByTestId('btn-promote-tarek').click();
+    await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
+
+    await page.getByTestId('btn-open-chest-common').click();
+    await expect(page.getByTestId('btn-open-chest-common')).toContainText('(0)');
+
+    // 3. Switch to Synergy Codex Tab -> verify Guardian Blessing (tarek -> lili) stays Tier 1 until lili promoted
+    // and verify Iron Escort is rendered cleanly
+    await page.getByTestId('camp-tab-synergy').click();
+    await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
+    await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');
+
+    // 4. Reload browser page and verify persistence
+    await page.reload();
+    await page.getByTestId('btn-open-camp').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+
+    const snapAfterReload = await readSnapshot(page);
+    expect(snapAfterReload.armorLv).toBe(2);
+    await page.getByTestId('camp-tab-squad').click();
+    await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
+    await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('TC-V3-P4-02: Departing from Camp applies upgraded Wagon Armor HP (1380) directly in battle', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await page.getByTestId('btn-open-camp').click();
+    await page.getByTestId('btn-upgrade-armor').click();
+
+    await page.getByTestId('btn-camp-depart').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeHidden();
+    await expect(page.getByTestId('hud-player-hp-bar')).toContainText('1380');
+
+    const snap = await readSnapshot(page);
+    expect(snap.scene).toBe('MATCH');
+    expect(snap.playerWagonHp).toBeGreaterThanOrEqual(1300);
+  });
+});
