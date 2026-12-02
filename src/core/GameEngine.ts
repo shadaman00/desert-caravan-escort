@@ -12,7 +12,12 @@ import {
 import type { AmbienceId, AudioSettingsState, BgmId } from '@/data/audioManifest';
 import { CAMERA_LERP_LAMBDA, MAX_DT_SEC } from '@/data/masterData';
 import type { MiniGameType } from '@/data/miniGameData';
-import { SUPPORT_ORDER, SUPPORT_UNIT_SPECS } from '@/data/rosterSynergyData';
+import {
+  BOSS_SHOCKWAVE_INTERVAL_SEC,
+  FINAL_CAMPAIGN_STAGE,
+  SUPPORT_ORDER,
+  SUPPORT_UNIT_SPECS,
+} from '@/data/rosterSynergyData';
 import {
   WAGON_TURRET_ORDER,
   createArenaSaveStore,
@@ -100,6 +105,9 @@ export interface ArenaDebugApi {
     pendingMiniGameType: MiniGameType | null;
     miniGamePityCount: number;
     rewardedAdWatchedCount: number;
+    isBossStage: boolean;
+    campaignCleared: boolean;
+    bestEndlessStage: number;
   };
 }
 
@@ -150,6 +158,20 @@ export class GameEngine {
   private adAmplified = false;
   private adTimerAccumSec = 0;
   private suddenDeathBgmTriggered = false;
+  private openingOverchargeSec = 0;
+  private hookBannerRemainSec = 0;
+  private hookBannerText: string | null = null;
+  private hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null = null;
+  private isBossStage = false;
+  private bossShockwaveCdSec = BOSS_SHOCKWAVE_INTERVAL_SEC;
+  private endingCelebration: {
+    visible: boolean;
+    firstClear: boolean;
+    stageCleared: number;
+    winsCount: number;
+    synergyTriggersTotal: number;
+    bonusText: string;
+  } | null = null;
   private fullscreenActive = isFullscreenActive();
 
   private camX = 0;
@@ -178,7 +200,12 @@ export class GameEngine {
       rootEl,
       {
         onStartMatch: () => this.startNewMatch(),
-        onRematch: () => this.startNewMatch(this.lastPlayedStage),
+        onRematch: () =>
+          this.startNewMatch(
+            this.scene === 'MATCH_VICTORY' && this.lastPlayedStage >= FINAL_CAMPAIGN_STAGE
+              ? this.lastPlayedStage + 1
+              : this.lastPlayedStage
+          ),
         onOpenCamp: () => this.openCamp(),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),
@@ -338,6 +365,8 @@ export class GameEngine {
       ultCooldownSec: 0,
       ultActive: false,
       objectiveLabel: mapSpec.centralObjective.label,
+      hookBannerText: null,
+      hookBannerVariant: null,
       fullscreenActive: this.fullscreenActive,
       allies: this.allyCardsBuf,
       fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
@@ -458,6 +487,9 @@ export class GameEngine {
           pendingMiniGameType: this.pendingMiniGameType,
           miniGamePityCount: save.matchStats.consecutiveWinsWithoutMiniGame,
           rewardedAdWatchedCount: save.monetization.totalRewardedWatched,
+          isBossStage: this.isBossStage,
+          campaignCleared: save.matchStats.campaignCleared,
+          bestEndlessStage: save.matchStats.bestEndlessStage,
         };
       },
     };
@@ -482,7 +514,10 @@ export class GameEngine {
     } else if (next === 'MATCH') {
       const mapSpec = this.mapSystem.getMapSpec();
       this.audioManager.setDucking(false, 0.2);
-      const bgm = this.suddenDeathBgmTriggered ? 'bgm_boss_sandworm' : MAP_BGM_ID[mapSpec.id];
+      const bgm =
+        this.isBossStage || this.suddenDeathBgmTriggered
+          ? 'bgm_boss_sandworm'
+          : MAP_BGM_ID[mapSpec.id];
       this.audioManager.playBgm(bgm, 0.4);
       const amb = MAP_AMBIENCE_ID[mapSpec.id];
       this.audioManager.setAmbience(amb, 0.65);
@@ -530,6 +565,9 @@ export class GameEngine {
     this.miniGameSummary = null;
     this.miniGameGoldMult = 1.0;
     this.adAmplified = false;
+    this.endingCelebration = null;
+    this.isBossStage = stage === FINAL_CAMPAIGN_STAGE;
+    this.bossShockwaveCdSec = BOSS_SHOCKWAVE_INTERVAL_SEC;
 
     this.mapSystem.reset(mapSpec);
     this.renderer.clearParticles();
@@ -552,7 +590,7 @@ export class GameEngine {
       spawnY: mapSpec.enemySpawn.y,
       headingRad: Math.PI,
       engineLv: stage,
-      armorLv: stage,
+      armorLv: this.isBossStage ? 8 : stage,
       equippedTurret: enemyTurret,
     });
 
@@ -570,6 +608,23 @@ export class GameEngine {
 
     this.matchElapsedSec = 0;
     this.suddenDeathBgmTriggered = false;
+    if (stage === 1 && save.matchStats.winsCount === 0) {
+      this.openingOverchargeSec = 10.0;
+      this.hookBannerRemainSec = 6.0;
+      this.hookBannerVariant = 'OVERCHARGE';
+      this.hookBannerText =
+        '☀ 태양 과충전 발동! (10초간 포탑 연사 +20%) · 적 클릭 시 집중 포화(+25%)';
+    } else if (stage === 6) {
+      this.openingOverchargeSec = 0;
+      this.hookBannerRemainSec = 5.0;
+      this.hookBannerVariant = 'BOSS';
+      this.hookBannerText = '⚠ 최종 결전: 아포피스 모래폭풍 군주 출현! 충격파에 대비하세요!';
+    } else {
+      this.openingOverchargeSec = 0;
+      this.hookBannerRemainSec = 0;
+      this.hookBannerVariant = null;
+      this.hookBannerText = null;
+    }
     ArenaMapSystem.clampCamera(mapSpec.playerSpawn.x, mapSpec.playerSpawn.y, this.targetCamBuf);
     this.camX = this.targetCamBuf.x;
     this.camY = this.targetCamBuf.y;
@@ -627,6 +682,16 @@ export class GameEngine {
 
     this.input.tick(dt);
     this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
+    if (this.openingOverchargeSec > 0) {
+      this.openingOverchargeSec = Math.max(0, this.openingOverchargeSec - dt);
+    }
+    if (this.hookBannerRemainSec > 0) {
+      this.hookBannerRemainSec = Math.max(0, this.hookBannerRemainSec - dt);
+      if (this.hookBannerRemainSec <= 0) {
+        this.hookBannerText = null;
+        this.hookBannerVariant = null;
+      }
+    }
 
     if (!this.suddenDeathBgmTriggered && this.matchElapsedSec >= SUDDEN_DEATH_START_SEC) {
       this.suddenDeathBgmTriggered = true;
@@ -725,7 +790,7 @@ export class GameEngine {
     const kasimGear = save.squadGear.kasim;
     const kasimAtkMult =
       (1 + 0.04 * (kasimGear.level - 1)) * getGearStatMultiplier(kasimGear.weaponRarity);
-    this.combatSystem.update(dt, {
+    const combatCtx = {
       playerWagon: this.playerWagon,
       enemyWagon: this.enemyWagon,
       squadAI: this.squadAI,
@@ -735,7 +800,20 @@ export class GameEngine {
       matchElapsedSec: this.matchElapsedSec,
       synergySystem: this.synergySystem,
       kasimAtkMult,
-    });
+      playerFireRateMult: this.openingOverchargeSec > 0 ? 1.2 : 1.0,
+    };
+    this.combatSystem.update(dt, combatCtx);
+    if (this.isBossStage) {
+      this.bossShockwaveCdSec -= dt;
+      if (this.bossShockwaveCdSec <= 0) {
+        this.bossShockwaveCdSec = BOSS_SHOCKWAVE_INTERVAL_SEC;
+        this.combatSystem.triggerBossShockwave(
+          combatCtx,
+          this.matchElapsedSec >= SUDDEN_DEATH_START_SEC
+        );
+        this.audioManager.playSfx('sfx_boss_telegraph');
+      }
+    }
     this.dispatchCombatSfx();
 
     // 4. Update Central Objective
@@ -805,6 +883,22 @@ export class GameEngine {
 
       if (won) {
         const postSave = this.saveStore.getState();
+        if (this.lastPlayedStage >= FINAL_CAMPAIGN_STAGE) {
+          const clearRes = postSave.recordCampaignClear(this.lastPlayedStage);
+          if (this.lastPlayedStage === FINAL_CAMPAIGN_STAGE) {
+            const latestStats = this.saveStore.getState().matchStats;
+            this.endingCelebration = {
+              visible: true,
+              firstClear: clearRes.firstClear,
+              stageCleared: this.lastPlayedStage,
+              winsCount: latestStats.winsCount,
+              synergyTriggersTotal: this.synergySystem.getModifiers().totalTriggersCount,
+              bonusText: clearRes.firstClear
+                ? '최초 정복 특전: 전설 유물 상자 +1 · 금화 +1,000 · 태엽 +10'
+                : `신전 재정복 완료! 최고 무한 스테이지: S${latestStats.bestEndlessStage}`,
+            };
+          }
+        }
         const trigger = evaluateMiniGameTrigger(
           postSave.matchStats.consecutiveWinsWithoutMiniGame,
           postSave.matchStats.lastMiniGameType,
@@ -865,11 +959,16 @@ export class GameEngine {
       cardIdx += 1;
     }
 
+    const displayStage =
+      this.scene === 'TITLE' || this.scene === 'CAMP' || this.scene === 'BOOT'
+        ? save.matchStats.currentStage
+        : this.lastPlayedStage;
+
     this.hudSnapshot.scene = this.scene;
     this.hudSnapshot.mapId = mapSpec.id;
     this.hudSnapshot.mapName = mapSpec.name;
     this.hudSnapshot.selectedMapId = save.selectedMapId;
-    this.hudSnapshot.currentStage = save.matchStats.currentStage;
+    this.hudSnapshot.currentStage = displayStage;
     this.hudSnapshot.remainingMatchSec = Math.max(0, MATCH_DURATION_SEC - this.matchElapsedSec);
     this.hudSnapshot.elapsedMatchSec = this.matchElapsedSec;
     this.hudSnapshot.suddenDeathActive = suddenDeathActive;
@@ -887,6 +986,8 @@ export class GameEngine {
     this.hudSnapshot.ultCooldownSec = w.ultCooldownSec;
     this.hudSnapshot.ultActive = w.ultActiveSec > 0;
     this.hudSnapshot.objectiveLabel = mapSpec.centralObjective.label;
+    this.hudSnapshot.hookBannerText = this.hookBannerText;
+    this.hudSnapshot.hookBannerVariant = this.hookBannerVariant;
     this.hudSnapshot.fullscreenActive = this.fullscreenActive;
     this.hudSnapshot.fullSynergyActive = this.synergySystem.getModifiers().fullSynergyActive;
     this.hudSnapshot.activeSynergyLinks = this.synergySystem.getLinkActiveMap();
@@ -905,6 +1006,7 @@ export class GameEngine {
       miniGameCompleted: this.miniGameCompleted,
       miniGameSummary: this.miniGameSummary,
       adAmplified: this.adAmplified,
+      endingCelebration: this.endingCelebration,
     };
     this.hudSnapshot.miniGameState = this.miniGameManager.getState();
     this.hudSnapshot.saveState = save;
@@ -970,6 +1072,7 @@ export class GameEngine {
     this.renderFrame.camY = this.camY;
     this.renderFrame.elapsedSec = this.matchElapsedSec;
     this.renderFrame.suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
+    this.renderFrame.isBossStage = this.isBossStage;
 
     this.renderer.render(this.renderFrame);
   }

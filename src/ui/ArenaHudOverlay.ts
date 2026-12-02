@@ -65,6 +65,8 @@ export interface HudSnapshot {
   ultCooldownSec: number;
   ultActive: boolean;
   objectiveLabel: string;
+  hookBannerText: string | null;
+  hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null;
   fullscreenActive: boolean;
   allies: readonly AllyHudCardState[];
   fullSynergyActive: boolean;
@@ -133,7 +135,10 @@ export class ArenaHudOverlay {
   private readonly btnPause: HTMLButtonElement;
 
   private readonly titleOverlay: HTMLElement;
+  private readonly titleProgressEl: HTMLElement;
+  private readonly openCampBtn: HTMLButtonElement;
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
+  private readonly hookBannerEl: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
   private readonly pauseAudioControls: PauseAudioControls;
 
@@ -280,6 +285,13 @@ export class ArenaHudOverlay {
     }
     layer2.appendChild(allyBar);
 
+    // Non-Blocking Top-Center Opening Overcharge / Boss Entrance Banner
+    const hookBanner = document.createElement('div');
+    hookBanner.className = 'hud-hook-banner hidden';
+    hookBanner.dataset.testid = 'hud-hook-banner';
+    this.hookBannerEl = hookBanner;
+    layer2.appendChild(hookBanner);
+
     // Title Screen Overlay
     const titleOverlay = document.createElement('div');
     titleOverlay.className = 'arena-overlay arena-title-overlay';
@@ -290,12 +302,37 @@ export class ArenaHudOverlay {
     titleCard.innerHTML = `
       <div class="arena-title-eyebrow">5v5 FIXED ARENA WAGON ACTION RPG · v3.0</div>
       <h1 class="arena-title-heading">사막 캐러밴 호위대: 아레나 마차 대전</h1>
-      <p class="arena-title-sub">WASD / 조이스틱으로 대장 마차를 직접 조종해 적 대장 마차를 파괴하라!</p>
+      <p class="arena-title-sub">WASD / 조이스틱으로 대장 마차를 조종하고 5인 상생 시너지로 적 대장 마차를 격파하라!</p>
     `;
+
+    const heroStrip = document.createElement('div');
+    heroStrip.className = 'arena-title-hero-strip';
+    const avatarsRow = document.createElement('div');
+    avatarsRow.className = 'arena-title-avatars';
+    for (const id of ['kasim', 'tarek', 'sera', 'zara', 'lili'] as const) {
+      const img = document.createElement('img');
+      img.className = 'arena-title-avatar';
+      img.src = `./assets/characters/${id}.png`;
+      img.alt = id;
+      avatarsRow.appendChild(img);
+    }
+    const progressEl = document.createElement('span');
+    progressEl.className = 'arena-title-progress';
+    progressEl.dataset.testid = 'title-progress-badge';
+    progressEl.textContent = 'Stage 1 도전 · 0승';
+    this.titleProgressEl = progressEl;
+    heroStrip.append(avatarsRow, progressEl);
+    titleCard.appendChild(heroStrip);
 
     const mapRow = document.createElement('div');
     mapRow.className = 'arena-map-selector';
     mapRow.dataset.testid = 'title-map-selector';
+
+    const MAP_TIER_LABELS: Record<ArenaMapId, string> = {
+      ARENA_OASIS: '사막 오아시스 (S1-2)',
+      ARENA_CANYON: '붉은 협곡 (S3-5)',
+      ARENA_TEMPLE: '모래폭풍 신전 (S6 보스)',
+    };
 
     const addMapBtn = (id: ArenaMapId | 'AUTO', label: string) => {
       const b = document.createElement('button');
@@ -312,7 +349,7 @@ export class ArenaHudOverlay {
 
     addMapBtn('AUTO', '스테이지 자동');
     for (const mapId of ARENA_MAP_ORDER) {
-      addMapBtn(mapId, ARENA_MAP_SPECS[mapId].name);
+      addMapBtn(mapId, MAP_TIER_LABELS[mapId] ?? ARENA_MAP_SPECS[mapId].name);
     }
 
     const titleActions = document.createElement('div');
@@ -332,6 +369,7 @@ export class ArenaHudOverlay {
     openCampBtn.className = 'arena-secondary-btn';
     openCampBtn.dataset.testid = 'btn-open-camp';
     openCampBtn.textContent = '원정대 정비소';
+    this.openCampBtn = openCampBtn;
     const onOpenCampClick = () => this.callbacks.onOpenCamp();
     openCampBtn.addEventListener('click', onOpenCampClick);
     this.cleanups.push(() => openCampBtn.removeEventListener('click', onOpenCampClick));
@@ -596,6 +634,30 @@ export class ArenaHudOverlay {
       this.mapButtons.forEach((btn, id) => {
         btn.classList.toggle('is-active', id === snap.selectedMapId);
       });
+    }
+
+    // Live Title Progress & Map Preview Badges & Camp Chest Alert
+    const st = snap.saveState.matchStats;
+    this.titleProgressEl.textContent =
+      st.currentStage >= 7
+        ? `무한 아레나 Stage ${st.currentStage} · ${st.winsCount}승`
+        : `Stage ${st.currentStage}/6 도전 · ${st.winsCount}승`;
+    this.mapButtons.get('ARENA_CANYON')?.classList.toggle('is-preview-tier', st.currentStage < 3);
+    this.mapButtons.get('ARENA_TEMPLE')?.classList.toggle('is-preview-tier', st.currentStage < 6);
+
+    const chests = snap.saveState.currencies.unopenedChests;
+    const totalChests = chests.common + chests.rare + chests.legend + st.dailyFreeChestsRemaining;
+    this.openCampBtn.classList.toggle('has-chest-alert', totalChests > 0);
+    this.openCampBtn.textContent =
+      totalChests > 0 ? `원정대 정비소 · 보급 ${totalChests}` : '원정대 정비소';
+
+    // Non-blocking First-30s Overcharge / Boss Entrance Banner
+    const showHook = snap.scene === 'MATCH' && Boolean(snap.hookBannerText);
+    this.hookBannerEl.classList.toggle('hidden', !showHook);
+    if (showHook && snap.hookBannerText) {
+      this.hookBannerEl.textContent = snap.hookBannerText;
+      this.hookBannerEl.classList.toggle('is-overcharge', snap.hookBannerVariant === 'OVERCHARGE');
+      this.hookBannerEl.classList.toggle('is-boss', snap.hookBannerVariant === 'BOSS');
     }
 
     // Zone 1 HP & Timer

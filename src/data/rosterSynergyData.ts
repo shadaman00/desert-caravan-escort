@@ -8,6 +8,11 @@ export type RoleArchetype = 'TANK' | 'SNIPER' | 'MAGE' | 'HEALER';
 
 export const SUPPORT_ORDER: readonly SupportCharacterId[] = ['tarek', 'sera', 'zara', 'lili'];
 
+export const FINAL_CAMPAIGN_STAGE = 6;
+export const BOSS_SHOCKWAVE_INTERVAL_SEC = 8.0;
+export const BOSS_SHOCKWAVE_RADIUS_PX = 195;
+export const BOSS_SHOCKWAVE_DAMAGE = 75;
+
 export const RESPAWN_DURATION_SEC = 8.0;
 export const AI_EVAL_INTERVAL_SEC = 0.15;
 export const MANUAL_LOCKON_DAMAGE_MULT = 1.25;
@@ -125,6 +130,19 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
   },
 };
 
+export interface EnemyUnitDisplaySpec {
+  readonly name: string;
+  readonly role: string;
+  readonly assetKey: AssetKey;
+}
+
+export const ENEMY_UNIT_DISPLAY_SPECS: Record<SupportCharacterId, EnemyUnitDisplaySpec> = {
+  tarek: { name: '모래 약탈병', role: '약탈·전위', assetKey: 'ENEMY_RAIDER' },
+  sera: { name: '협곡 저격병', role: '약탈·원거리', assetKey: 'ENEMY_RAIDER' },
+  zara: { name: '신기루 술사', role: '신기루·마법', assetKey: 'BOSS_MIRAGE' },
+  lili: { name: '전갈 주술사', role: '독침·지원', assetKey: 'BOSS_SCORPION' },
+};
+
 export interface WagonTurretCombatSpec {
   readonly type: WagonTurretType;
   readonly name: string;
@@ -143,39 +161,39 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
   HARPOON: {
     type: 'HARPOON',
     name: '고대 작살포',
-    atk: 38,
-    atkPerLv: 4,
-    cooldownSec: 0.85,
-    rangePx: 350,
-    projSpeed: 540,
+    atk: 44,
+    atkPerLv: 5,
+    cooldownSec: 0.8,
+    rangePx: 360,
+    projSpeed: 560,
     splashRadius: 0,
-    armorPen: 0.35,
+    armorPen: 0.4,
     blocksOnObstacle: true,
     colorHex: '#facc15',
   },
   LASER: {
     type: 'LASER',
     name: '열선 레이저',
-    atk: 18,
-    atkPerLv: 2.5,
+    atk: 13,
+    atkPerLv: 1.9,
     cooldownSec: 0.25,
     rangePx: 320,
     projSpeed: 840,
     splashRadius: 0,
-    armorPen: 0.45,
+    armorPen: 0.35,
     blocksOnObstacle: true,
     colorHex: '#38bdf8',
   },
   MORTAR: {
     type: 'MORTAR',
     name: '화염 박격포',
-    atk: 58,
-    atkPerLv: 6,
-    cooldownSec: 1.55,
-    rangePx: 380,
-    projSpeed: 360,
-    splashRadius: 68,
-    armorPen: 0.25,
+    atk: 74,
+    atkPerLv: 8,
+    cooldownSec: 1.35,
+    rangePx: 390,
+    projSpeed: 430,
+    splashRadius: 82,
+    armorPen: 0.3,
     blocksOnObstacle: false,
     colorHex: '#f97316',
   },
@@ -291,8 +309,8 @@ export function computeSupportStats(
 
   if (team === 'ENEMY') {
     const safeStage = Math.max(1, Math.floor(stage));
-    const stageHpMult = safeStage === 1 ? 0.85 : 0.85 + (safeStage - 1) * 0.1;
-    const stageAtkMult = safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.1;
+    const stageHpMult = safeStage === 1 ? 0.85 : 0.85 + (safeStage - 1) * 0.13;
+    const stageAtkMult = safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.11;
     return {
       hp: Math.round(rawHp * stageHpMult),
       atk: Math.round(rawAtk * stageAtkMult),
@@ -309,5 +327,5 @@ export function computeSupportStats(
 
 export function getEnemyTurretAtkScale(stage: number): number {
   const safeStage = Math.max(1, Math.floor(stage));
-  return safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.1;
+  return safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.11;
 }

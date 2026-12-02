@@ -5,6 +5,8 @@ import {
   WAGON_HITBOX_W,
 } from '@/data/arenaMapData';
 import {
+  BOSS_SHOCKWAVE_DAMAGE,
+  BOSS_SHOCKWAVE_RADIUS_PX,
   MANUAL_LOCKON_DAMAGE_MULT,
   SUDDEN_DEATH_DAMAGE_MULT,
   WAGON_TURRET_COMBAT_SPECS,
@@ -58,7 +60,8 @@ export type AoeKind =
   | 'TAREK_SHOCKWAVE'
   | 'ZARA_SANDSTORM'
   | 'LILI_HEAL_WAVE'
-  | 'MORTAR_BLAST';
+  | 'MORTAR_BLAST'
+  | 'BOSS_SHOCKWAVE';
 
 export interface ArenaAoeEffect extends Poolable {
   kind: AoeKind;
@@ -931,6 +934,9 @@ export class ArenaCombatSystem {
               lockOnMult: p.lockOnMult,
             });
             this.damageUnit(u, dmg, seraCrit > 1.0 || p.lockOnMult > 1.0, ctx);
+            if (p.kind === 'HARPOON') {
+              u.slowRemainSec = Math.max(u.slowRemainSec, 1.2);
+            }
             if (p.appliesWeakMark) {
               u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
               if (p.team === 'PLAYER' && ctx.synergySystem) {
@@ -1207,6 +1213,52 @@ export class ArenaCombatSystem {
     ft.remainSec = isCrit ? 0.85 : 0.65;
     ft.maxDurationSec = ft.remainSec;
     ft.isCrit = isCrit;
+  }
+
+  /**
+   * Triggers Stage 6 Apophis Boss sandstorm shockwave around the enemy boss wagon.
+   */
+  public triggerBossShockwave(ctx: CombatStepContext, suddenDeathActive: boolean): void {
+    const ew = ctx.enemyWagon.getState();
+    const pw = ctx.playerWagon.getState();
+    const units = ctx.squadAI.getMutableUnits();
+    const mult = suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0;
+
+    this.spawnAoeEffect(
+      'BOSS_SHOCKWAVE',
+      'ENEMY',
+      ew.x,
+      ew.y,
+      BOSS_SHOCKWAVE_RADIUS_PX,
+      0.7,
+      0,
+      '#ef4444'
+    );
+    this.spawnFloatingText(ew.x, ew.y - 60, '모래폭풍 충격파!', '#f87171', true);
+
+    if (Math.hypot(pw.x - ew.x, pw.y - ew.y) <= BOSS_SHOCKWAVE_RADIUS_PX + 28) {
+      const wagonDmg = computeArenaDamage({
+        atk: BOSS_SHOCKWAVE_DAMAGE * mult,
+        targetDef: pw.def * 0.4,
+        armorPen: 0.35,
+      });
+      this.damageWagon(ctx.playerWagon, wagonDmg, true, 'PLAYER', ctx);
+    }
+
+    const rSq = BOSS_SHOCKWAVE_RADIUS_PX * BOSS_SHOCKWAVE_RADIUS_PX;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== 'PLAYER') continue;
+      if ((u.x - ew.x) ** 2 + (u.y - ew.y) ** 2 <= rSq) {
+        const dmg = computeArenaDamage({
+          atk: BOSS_SHOCKWAVE_DAMAGE * 0.85 * mult,
+          targetDef: u.def * 0.5,
+          armorPen: 0.35,
+        });
+        this.damageUnit(u, dmg, false, ctx);
+        u.slowRemainSec = Math.max(u.slowRemainSec, 1.5);
+      }
+    }
   }
 
   public evaluateOutcome(

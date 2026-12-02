@@ -60,9 +60,16 @@ export class MiniGameModal {
     const card = document.createElement('div');
     card.className = 'mg-card';
 
+    const titleRow = document.createElement('div');
+    titleRow.className = 'mg-jafar-head';
+    const jafarAvatar = document.createElement('img');
+    jafarAvatar.className = 'mg-jafar-portrait';
+    jafarAvatar.src = './assets/characters/jafar.png';
+    jafarAvatar.alt = '대상인 자파르';
     const title = document.createElement('h2');
     title.className = 'mg-title';
     title.dataset.testid = 'minigame-title';
+    titleRow.append(jafarAvatar, title);
 
     const rule = document.createElement('p');
     rule.className = 'mg-rule';
@@ -224,7 +231,7 @@ export class MiniGameModal {
     claimBtn.addEventListener('click', onClaim);
     this.cleanups.push(() => claimBtn.removeEventListener('click', onClaim));
 
-    card.append(title, rule, status, cwPanel, scPanel, mcPanel, claimBtn);
+    card.append(titleRow, rule, status, cwPanel, scPanel, mcPanel, claimBtn);
     overlay.appendChild(card);
     containerEl.appendChild(overlay);
 

@@ -1,6 +1,15 @@
 import { MINI_GAME_META, type MiniGameType } from '@/data/miniGameData';
 import type { MatchRewardSettlement } from '@/systems/UpgradeEconomy';
 
+export interface EndingCelebrationState {
+  visible: boolean;
+  firstClear: boolean;
+  stageCleared: number;
+  winsCount: number;
+  synergyTriggersTotal: number;
+  bonusText: string;
+}
+
 export interface VictoryRewardState {
   visible: boolean;
   won: boolean;
@@ -16,6 +25,7 @@ export interface VictoryRewardState {
   miniGameCompleted: boolean;
   miniGameSummary: string | null;
   adAmplified: boolean;
+  endingCelebration?: EndingCelebrationState | null;
 }
 
 export interface VictoryRewardCallbacks {
@@ -36,8 +46,12 @@ export class VictoryRewardModal {
   private readonly summaryEl: HTMLElement;
   private readonly rewardsEl: HTMLElement;
   private readonly bonusNoteEl: HTMLElement;
+  private readonly endingBannerEl: HTMLElement;
+  private readonly endingStatsEl: HTMLElement;
+  private readonly endingBonusEl: HTMLElement;
   private readonly btnMiniGame: HTMLButtonElement;
   private readonly btnAdAmplify: HTMLButtonElement;
+  private readonly btnRematch: HTMLButtonElement;
   private readonly cleanups: Array<() => void> = [];
 
   constructor(containerEl: HTMLElement, callbacks: VictoryRewardCallbacks) {
@@ -64,6 +78,22 @@ export class VictoryRewardModal {
     const bonusNote = document.createElement('p');
     bonusNote.className = 'arena-result-bonus-note hidden';
     bonusNote.dataset.testid = 'match-result-bonus-note';
+
+    const endingBanner = document.createElement('div');
+    endingBanner.className = 'arena-ending-banner hidden';
+    endingBanner.dataset.testid = 'ending-celebration-banner';
+    const endingImg = document.createElement('img');
+    endingImg.className = 'arena-ending-thumb';
+    endingImg.src = './assets/storyboard/cut1_legend.png';
+    endingImg.alt = '사막 원정대 엔딩';
+    const endingBody = document.createElement('div');
+    endingBody.className = 'arena-ending-body';
+    const endingStats = document.createElement('div');
+    endingStats.className = 'arena-ending-stats';
+    const endingBonus = document.createElement('div');
+    endingBonus.className = 'arena-ending-bonus';
+    endingBody.append(endingStats, endingBonus);
+    endingBanner.append(endingImg, endingBody);
 
     const specialRow = document.createElement('div');
     specialRow.className = 'arena-pause-actions';
@@ -123,7 +153,7 @@ export class VictoryRewardModal {
     });
 
     navActions.append(campBtn, rematchBtn, titleBtn);
-    card.append(title, summary, rewards, bonusNote, specialRow, navActions);
+    card.append(title, summary, rewards, bonusNote, endingBanner, specialRow, navActions);
     overlay.appendChild(card);
     containerEl.appendChild(overlay);
 
@@ -131,19 +161,37 @@ export class VictoryRewardModal {
     this.summaryEl = summary;
     this.rewardsEl = rewards;
     this.bonusNoteEl = bonusNote;
+    this.endingBannerEl = endingBanner;
+    this.endingStatsEl = endingStats;
+    this.endingBonusEl = endingBonus;
     this.btnMiniGame = btnMini;
     this.btnAdAmplify = btnAd;
+    this.btnRematch = rematchBtn;
   }
 
   public sync(state: VictoryRewardState): void {
     this.overlayEl.classList.toggle('hidden', !state.visible);
     if (!state.visible) return;
 
-    this.titleEl.textContent = state.won
-      ? '승리! 적 대장 마차 파괴!'
-      : '패배! 아군 마차 대파';
+    const ending = state.endingCelebration;
+    const isEnding = Boolean(state.won && ending?.visible);
+
+    this.titleEl.textContent = isEnding
+      ? '🏆 승리! 사막 정복 — 아포피스 신전 제패!'
+      : state.won
+        ? '승리! 적 대장 마차 파괴!'
+        : '패배! 아군 마차 대파';
     this.titleEl.classList.toggle('is-victory', state.won);
     this.titleEl.classList.toggle('is-defeat', !state.won);
+
+    this.endingBannerEl.classList.toggle('hidden', !isEnding);
+    if (isEnding && ending) {
+      this.endingStatsEl.textContent = `명예의 전당 · 총 ${ending.winsCount}승 · 상생 발동 ${ending.synergyTriggersTotal}회 · 무한 아레나 해금!`;
+      this.endingBonusEl.textContent = ending.bonusText;
+      this.btnRematch.textContent = `무한 아레나 S${ending.stageCleared + 1} 도전`;
+    } else {
+      this.btnRematch.textContent = '다시 대전';
+    }
 
     this.summaryEl.textContent = `전투 시간 ${Math.round(state.elapsedMatchSec)}초 · 아군 마차 HP ${Math.ceil(state.playerHp)}/${state.playerMaxHp} · 적 마차 HP ${Math.ceil(state.enemyHp)}/${state.enemyMaxHp}`;
 

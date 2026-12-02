@@ -1,6 +1,7 @@
 import { ENEMY_SPAWN, PLAYER_SPAWN } from '@/data/arenaMapData';
 import {
   AI_EVAL_INTERVAL_SEC,
+  ENEMY_UNIT_DISPLAY_SPECS,
   RESPAWN_DURATION_SEC,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
@@ -75,12 +76,13 @@ export interface SquadResetConfig {
 
 function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUnitState {
   const spec = SUPPORT_UNIT_SPECS[charId];
+  const display = team === 'ENEMY' ? ENEMY_UNIT_DISPLAY_SPECS[charId] : spec;
   return {
     id: `${team.toLowerCase()}_${charId}`,
     charId,
     team,
-    name: spec.name,
-    role: spec.role,
+    name: display.name,
+    role: display.role,
     archetype: spec.archetype,
     x: 0,
     y: 0,

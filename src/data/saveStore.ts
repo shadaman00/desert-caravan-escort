@@ -101,6 +101,8 @@ export interface ArenaSaveStateV3 {
     lastMiniGameType: MiniGameType | null;
     discountActive: boolean;
     dailyFreeChestsRemaining: number;
+    campaignCleared: boolean;
+    bestEndlessStage: number;
   };
   selectedMapId: ArenaMapId | 'AUTO';
   monetization: AdMonetizationState;
@@ -163,6 +165,8 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       lastMiniGameType: null,
       discountActive: false,
       dailyFreeChestsRemaining: DAILY_FREE_SUPPLY_CHESTS,
+      campaignCleared: false,
+      bestEndlessStage: 0,
     },
     selectedMapId: 'AUTO',
     monetization: {
@@ -330,6 +334,8 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
         DAILY_FREE_SUPPLY_CHESTS,
         clampInt(stats.dailyFreeChestsRemaining, DAILY_FREE_SUPPLY_CHESTS, 0)
       ),
+      campaignCleared: Boolean(stats.campaignCleared),
+      bestEndlessStage: clampInt(stats.bestEndlessStage, 0, 0),
     },
     selectedMapId: sanitizeMapSelection(obj.selectedMapId),
     monetization: {
@@ -432,6 +438,12 @@ export interface ArenaStoreActions {
   };
   applyRewardedAdBonus: (extraGold: number, extraGears?: number) => void;
   promoteChestViaAd: (fromTier: 'common' | 'rare') => boolean;
+  recordCampaignClear: (stageCleared: number) => {
+    firstClear: boolean;
+    bonusGold: number;
+    bonusGears: number;
+    bonusLegendChest: number;
+  };
   resetAll: () => void;
 }
 
@@ -895,6 +907,33 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           },
         }));
         return true;
+      },
+
+      recordCampaignClear: (stageCleared) => {
+        const s = get();
+        const safeStage = Math.max(6, Math.floor(stageCleared));
+        const firstClear = !s.matchStats.campaignCleared;
+        const bonusGold = firstClear ? 1000 : 0;
+        const bonusGears = firstClear ? 10 : 0;
+        const bonusLegendChest = firstClear ? 1 : 0;
+        commit((prev) => ({
+          ...prev,
+          currencies: {
+            ...prev.currencies,
+            gold: prev.currencies.gold + bonusGold,
+            gears: prev.currencies.gears + bonusGears,
+            unopenedChests: {
+              ...prev.currencies.unopenedChests,
+              legend: prev.currencies.unopenedChests.legend + bonusLegendChest,
+            },
+          },
+          matchStats: {
+            ...prev.matchStats,
+            campaignCleared: true,
+            bestEndlessStage: Math.max(prev.matchStats.bestEndlessStage, safeStage),
+          },
+        }));
+        return { firstClear, bonusGold, bonusGears, bonusLegendChest };
       },
 
       resetAll: () => {

@@ -12,7 +12,11 @@ import type { AssetKey, TurretId } from '@/data/masterData';
 import { turretTypeToId, type WagonTurretType } from '@/data/saveStore';
 import type { AssetLoader } from '@/core/AssetLoader';
 import { ObjectPool } from '@/core/ObjectPool';
-import { SUPPORT_UNIT_SPECS } from '@/data/rosterSynergyData';
+import {
+  ENEMY_UNIT_DISPLAY_SPECS,
+  SUPPORT_UNIT_SPECS,
+  type SynergyLinkId,
+} from '@/data/rosterSynergyData';
 import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
 import type { ObjectiveRuntimeState } from '@/systems/ArenaMapSystem';
 import { ENEMY_WAGON_TARGET_ID, type SupportUnitState } from '@/systems/SquadAISystem';
@@ -50,6 +54,7 @@ export interface ArenaRenderFrame {
   camY: number;
   elapsedSec: number;
   suddenDeathActive: boolean;
+  isBossStage?: boolean;
 }
 
 function createDustParticle(): DustParticle {
@@ -193,7 +198,7 @@ export class ArenaRenderer {
       );
     }
 
-    // Enemy Captain Wagon (East)
+    // Enemy Captain Wagon (East) or Stage 6 Apophis Boss
     this.drawWagonEntity(
       ctx,
       frame.enemyWagon.x,
@@ -205,7 +210,9 @@ export class ArenaRenderer {
       frame.enemyWagon.maxHp,
       frame.enemyWagon.dashRemainSec > 0,
       frame.enemyWagon.ultActiveSec > 0,
-      frame.enemyWagon.hitFlashSec > 0
+      frame.enemyWagon.hitFlashSec > 0,
+      Boolean(frame.isBossStage),
+      frame.elapsedSec
     );
 
     // Player Captain Wagon (West)
@@ -220,7 +227,9 @@ export class ArenaRenderer {
       frame.playerWagon.maxHp,
       frame.playerWagon.dashRemainSec > 0,
       frame.playerWagon.ultActiveSec > 0,
-      frame.playerWagon.hitFlashSec > 0
+      frame.playerWagon.hitFlashSec > 0,
+      false,
+      frame.elapsedSec
     );
 
     this.drawManualLockReticle(ctx, frame);
@@ -251,6 +260,20 @@ export class ArenaRenderer {
     grad.addColorStop(1, mapSpec.palette.groundAccent);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
+
+    const biomeKey: AssetKey =
+      mapSpec.id === 'ARENA_TEMPLE'
+        ? 'BIOME_ZONE4'
+        : mapSpec.id === 'ARENA_CANYON'
+          ? 'BIOME_ZONE2'
+          : 'BIOME_ZONE1';
+    const biomeImg = this.assets.getImage(biomeKey);
+    if (biomeImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(biomeImg, 0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
+      ctx.restore();
+    }
 
     // Subtle tactical grid (80px spacing) for clear motion perception
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -307,16 +330,31 @@ export class ArenaRenderer {
         }
         ctx.stroke();
       } else if (z.kind === 'QUICKSAND') {
-        ctx.fillStyle = 'rgba(120, 72, 24, 0.45)';
-        ctx.strokeStyle = 'rgba(217, 119, 6, 0.65)';
+        ctx.fillStyle = 'rgba(120, 72, 24, 0.48)';
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.7)';
         ctx.lineWidth = 2;
         ctx.fillRect(z.x, z.y, z.width, z.height);
         ctx.strokeRect(z.x, z.y, z.width, z.height);
 
-        ctx.fillStyle = 'rgba(253, 230, 138, 0.75)';
+        const cx = z.x + z.width * 0.5;
+        const cy = z.y + z.height * 0.5;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(elapsedSec * 1.4);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.lineWidth = 2;
+        for (let r = 18; r <= Math.min(z.width, z.height) * 0.38; r += 14) {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 1.25);
+          ctx.stroke();
+          ctx.rotate(Math.PI * 0.55);
+        }
+        ctx.restore();
+
+        ctx.fillStyle = 'rgba(253, 230, 138, 0.85)';
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('유사 -35%', z.x + z.width * 0.5, z.y + z.height * 0.5 + 4);
+        ctx.fillText('유사 -35%', cx, cy + 4);
       }
       ctx.restore();
     }
@@ -409,21 +447,37 @@ export class ArenaRenderer {
     ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
     ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
 
+    // Top bevel highlight for rock/pillar depth
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(obs.x + 3, obs.y + 3, Math.max(4, obs.width - 6), 6);
+
     if (obs.kind === 'PALM_CLUSTER') {
+      const cx = obs.x + obs.width * 0.5;
+      const cy = obs.y + obs.height * 0.5;
+      const rad = Math.min(obs.width, obs.height) * 0.42;
       ctx.fillStyle = '#15803d';
       ctx.beginPath();
-      ctx.arc(
-        obs.x + obs.width * 0.5,
-        obs.y + obs.height * 0.5,
-        Math.min(obs.width, obs.height) * 0.42,
-        0,
-        Math.PI * 2
-      );
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI * 2) / 6;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * rad * 0.9, cy + Math.sin(a) * rad * 0.9);
+        ctx.stroke();
+      }
     } else if (obs.kind === 'TEMPLE_PILLAR') {
       ctx.strokeStyle = '#d4af37';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(obs.x + 7, obs.y + 7, obs.width - 14, obs.height - 14);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+      ctx.fillRect(obs.x + obs.width * 0.5 - 4, obs.y + obs.height * 0.5 - 4, 8, 8);
+    } else {
+      ctx.strokeStyle = 'rgba(255, 237, 213, 0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(obs.x + 5, obs.y + 5, Math.max(4, obs.width - 10), Math.max(4, obs.height - 10));
     }
     ctx.restore();
   }
@@ -452,15 +506,27 @@ export class ArenaRenderer {
     maxHp: number,
     dashActive: boolean,
     ultActive: boolean,
-    hitFlash: boolean
+    hitFlash: boolean,
+    isBoss = false,
+    elapsedSec = 0
   ): void {
     const turretId = turretTypeToId(equippedTurret);
 
     // 1. Foot team ring + double Gold Captain ring + direction arrow
-    drawFootRing(ctx, x, y, 42, team, true, headingRad);
+    drawFootRing(ctx, x, y, isBoss ? 54 : 42, team, true, headingRad);
 
-    // 2. Captain Ultimate aura ring
-    if (ultActive) {
+    // 2. Captain Ultimate or Stage 6 Apophis Boss aura ring
+    if (isBoss) {
+      ctx.save();
+      const bossPulse = 58 + Math.sin(elapsedSec * 5) * 4;
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(x, y, bossPulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (ultActive) {
       ctx.save();
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
       ctx.lineWidth = 3;
@@ -470,10 +536,22 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // 3. Wagon Sprite or top-down geometric fallback
+    // 3. Wagon Sprite (or Stage 6 Apophis Sandworm Boss sprite)
+    const bossAsset = isBoss ? this.assets.getImage('BOSS_SANDWORM') : null;
     const bodyAsset = this.assets.getImage('SANDWALKER_BODY');
     const turretAsset = this.assets.getImage(TURRET_ASSET_BY_ID[turretId]);
-    if (bodyAsset) {
+    if (bossAsset) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.shadowColor = '#ef4444';
+      ctx.shadowBlur = 14;
+      if (hitFlash) {
+        ctx.globalAlpha = 0.72;
+      }
+      ctx.scale(-1, 1);
+      ctx.drawImage(bossAsset, -58, -58, 116, 112);
+      ctx.restore();
+    } else if (bodyAsset) {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(headingRad);
@@ -497,23 +575,27 @@ export class ArenaRenderer {
       drawTopDownWagonFallback(ctx, x, y, headingRad, team, turretId, dashActive, hitFlash);
     }
 
-    // 4. World-space crisp HP Bar above Wagon
-    const barW = 72;
-    const barH = 7;
+    // 4. World-space crisp HP Bar above Wagon / Boss
+    const barW = isBoss ? 92 : 72;
+    const barH = isBoss ? 8 : 7;
     const bx = x - barW * 0.5;
-    const by = y - 48;
+    const by = y - (isBoss ? 62 : 48);
     const hpRatio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-    ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : '#ef4444';
+    ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : isBoss ? '#f43f5e' : '#ef4444';
     ctx.fillRect(bx, by, barW * hpRatio, barH);
 
-    // Captain tag
-    ctx.fillStyle = team === 'PLAYER' ? '#dbeafe' : '#fee2e2';
-    ctx.font = 'bold 10px sans-serif';
+    // Captain / Boss tag
+    ctx.fillStyle = team === 'PLAYER' ? '#dbeafe' : isBoss ? '#fde047' : '#fee2e2';
+    ctx.font = isBoss ? 'bold 11px sans-serif' : 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(team === 'PLAYER' ? '아군 대장 마차' : '적군 대장 마차', x, by - 4);
+    ctx.fillText(
+      team === 'PLAYER' ? '아군 대장 마차' : isBoss ? '☠ 아포피스 모래폭풍 군주' : '약탈단 대장 마차',
+      x,
+      by - 4
+    );
   }
 
   private drawMinimap(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
@@ -616,6 +698,13 @@ export class ArenaRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, aoe.radius * 0.65, 0, Math.PI * 1.2);
         ctx.stroke();
+      } else if (aoe.kind === 'BOSS_SHOCKWAVE') {
+        const expandRatio = 1 - ratio;
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(12, aoe.radius * expandRatio), 0, Math.PI * 2);
+        ctx.stroke();
       }
       ctx.restore();
     });
@@ -657,12 +746,16 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    const img = this.assets.getImage(spec.assetKey);
+    const assetKey =
+      u.team === 'ENEMY' ? ENEMY_UNIT_DISPLAY_SPECS[u.charId].assetKey : spec.assetKey;
+    const img = this.assets.getImage(assetKey);
     if (img) {
       ctx.save();
       ctx.translate(u.x, u.y);
       if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
       if (u.team === 'ENEMY') {
+        ctx.shadowColor = 'rgba(239, 68, 68, 0.75)';
+        ctx.shadowBlur = 8;
         ctx.scale(-1, 1);
       }
       ctx.drawImage(img, -20, -24, 40, 44);
@@ -672,7 +765,7 @@ export class ArenaRenderer {
         ctx,
         u.x,
         u.y,
-        u.hitFlashSec > 0 ? '#ffffff' : spec.colorHex,
+        u.hitFlashSec > 0 ? '#ffffff' : u.team === 'ENEMY' ? '#dc2626' : spec.colorHex,
         u.radius
       );
     }
@@ -803,6 +896,11 @@ export class ArenaRenderer {
   }
 
   private drawSynergyBeams(ctx: CanvasRenderingContext2D, synergy: SynergySystem): void {
+    const labelAnchors = new Map<
+      SynergyLinkId,
+      { label: string; colorHex: string; mx: number; my: number; count: number; alpha: number }
+    >();
+
     synergy.beamPool.forEachActive((b) => {
       const alpha = b.maxDurationSec > 0 ? Math.max(0, b.remainSec / b.maxDurationSec) : 0;
       ctx.save();
@@ -814,20 +912,44 @@ export class ArenaRenderer {
       ctx.moveTo(b.fromX, b.fromY);
       ctx.lineTo(b.toX, b.toY);
       ctx.stroke();
+      ctx.restore();
 
-      // Midpoint Synergy Pill Label
       const mx = (b.fromX + b.toX) * 0.5;
-      const my = (b.fromY + b.toY) * 0.5 - 8;
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-      ctx.fillRect(mx - 32, my - 11, 64, 15);
-      ctx.strokeStyle = b.colorHex;
+      const my = (b.fromY + b.toY) * 0.5;
+      const prev = labelAnchors.get(b.linkId);
+      if (!prev) {
+        labelAnchors.set(b.linkId, {
+          label: b.label,
+          colorHex: b.colorHex,
+          mx,
+          my,
+          count: 1,
+          alpha,
+        });
+      } else {
+        prev.count += 1;
+        prev.alpha = Math.max(prev.alpha, alpha);
+      }
+    });
+
+    let stackIdx = 0;
+    labelAnchors.forEach((entry) => {
+      const text = entry.count > 1 ? `${entry.label} x${entry.count}` : entry.label;
+      const boxW = entry.count > 1 ? 76 : 64;
+      const my = entry.my - 10 - stackIdx * 17;
+      stackIdx += 1;
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, entry.alpha * 1.15);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.fillRect(entry.mx - boxW * 0.5, my - 11, boxW, 15);
+      ctx.strokeStyle = entry.colorHex;
       ctx.lineWidth = 1.2;
-      ctx.strokeRect(mx - 32, my - 11, 64, 15);
+      ctx.strokeRect(entry.mx - boxW * 0.5, my - 11, boxW, 15);
       ctx.fillStyle = '#fef9c3';
       ctx.font = 'bold 9.5px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(b.label, mx, my);
+      ctx.fillText(text, entry.mx, my);
       ctx.restore();
     });
   }

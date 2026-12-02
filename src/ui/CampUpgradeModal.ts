@@ -16,6 +16,7 @@ import {
 import {
   computeHeroLevelCost,
   computeHeroPromoteCost,
+  computeSquadCombatPower,
   computeWagonUpgradeCost,
 } from '@/systems/UpgradeEconomy';
 import { computeWagonMaxHp, computeWagonSpeed } from '@/systems/WagonController';
@@ -53,6 +54,7 @@ export class CampUpgradeModal {
   private readonly platesEl: HTMLElement;
   private readonly tomesEl: HTMLElement;
   private readonly stageBadgeEl: HTMLElement;
+  private readonly cpBadgeEl: HTMLElement;
   private readonly feedbackEl: HTMLElement;
 
   private readonly tabButtons = new Map<CampTabId, HTMLButtonElement>();
@@ -90,7 +92,11 @@ export class CampUpgradeModal {
     stageBadge.className = 'camp-stage-badge';
     stageBadge.dataset.testid = 'camp-stage-badge';
     this.stageBadgeEl = stageBadge;
-    titleGroup.append(title, stageBadge);
+    const cpBadge = document.createElement('span');
+    cpBadge.className = 'camp-cp-pill';
+    cpBadge.dataset.testid = 'camp-cp-badge';
+    this.cpBadgeEl = cpBadge;
+    titleGroup.append(title, stageBadge, cpBadge);
 
     const resourceRow = document.createElement('div');
     resourceRow.className = 'camp-resources';
@@ -240,6 +246,7 @@ export class CampUpgradeModal {
     this.lastRenderedFeedback = this.feedbackText;
 
     this.stageBadgeEl.textContent = `Stage ${s.matchStats.currentStage} (${s.matchStats.winsCount}승)`;
+    this.cpBadgeEl.textContent = `전투력 ${computeSquadCombatPower(s)}`;
     this.goldEl.textContent = `금화 ${s.currencies.gold}`;
     this.gearsEl.textContent = `태엽 ${s.currencies.gears}`;
     this.platesEl.textContent = `강철판 ${s.currencies.steelPlates}`;
@@ -373,7 +380,10 @@ export class CampUpgradeModal {
       card.dataset.testid = `camp-hero-${id}`;
       card.innerHTML = `
         <div class="camp-hero-head">
-          <strong>${meta.name}</strong>
+          <span class="camp-hero-identity">
+            <img class="camp-hero-portrait" src="./assets/characters/${id}.png" alt="${meta.name}" />
+            <strong>${meta.name}</strong>
+          </span>
           <span class="camp-star-badge" data-testid="hero-star-${id}">${'★'.repeat(star)}</span>
         </div>
         <div class="camp-hero-meta">${meta.role} · <span data-testid="hero-lv-${id}">Lv.${gear.level}</span></div>

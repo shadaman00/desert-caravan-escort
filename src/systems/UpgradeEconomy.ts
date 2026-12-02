@@ -176,3 +176,28 @@ export function rollChestGearReward(
     rarity,
   };
 }
+
+/**
+ * Computes overall Caravan + 5-Hero Squad Combat Power (CP) for Camp & Title HUD display.
+ */
+export function computeSquadCombatPower(input: {
+  wagon: { armorLv: number; engineLv: number; turretLevels: Record<string, number> };
+  starTiers: Record<CharacterId, number>;
+  squadGear: Record<CharacterId, { level: number; weaponRarity: GearRarity; trinketRarity: GearRarity }>;
+}): number {
+  const turretSum =
+    (input.wagon.turretLevels.HARPOON ?? 1) +
+    (input.wagon.turretLevels.LASER ?? 1) +
+    (input.wagon.turretLevels.MORTAR ?? 1);
+  let cp = input.wagon.armorLv * 95 + input.wagon.engineLv * 65 + turretSum * 55;
+
+  for (let i = 0; i < CHARACTER_ORDER.length; i++) {
+    const id = CHARACTER_ORDER[i];
+    const gear = input.squadGear[id];
+    const star = input.starTiers[id] ?? 1;
+    const gearMult =
+      (getGearStatMultiplier(gear.weaponRarity) + getGearStatMultiplier(gear.trinketRarity)) * 0.5;
+    cp += Math.round((85 + gear.level * 36 + star * 70) * gearMult);
+  }
+  return cp;
+}
