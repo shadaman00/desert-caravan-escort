@@ -47,33 +47,30 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
 
     await page.goto('/');
 
-    // Zone dimensions should preserve Landscape 960x540 (54 / 396 / 90)
-    const hudBox = await page.getByTestId('layer-1-hud').boundingBox();
-    const canvasBox = await page.getByTestId('battlefield-canvas').boundingBox();
-    const controlsBox = await page.getByTestId('layer-3-controls').boundingBox();
-
-    expect(hudBox).not.toBeNull();
-    expect(canvasBox).not.toBeNull();
-    expect(controlsBox).not.toBeNull();
-
-    expect(Math.round(hudBox!.height)).toBe(54);
-    expect(Math.round(canvasBox!.width)).toBe(960);
-    expect(Math.round(canvasBox!.height)).toBe(396);
-    expect(Math.round(controlsBox!.height)).toBe(90);
-
-    // Title visible initially, pause hidden
+    // Main Lobby visible initially; battle-only floating HUD & pause hidden
     await expect(page.getByTestId('title-overlay')).toBeVisible();
     await expect(page.getByTestId('pause-overlay')).toBeHidden();
+    await expect(page.getByTestId('layer-1-hud')).toBeHidden();
+    await expect(page.getByTestId('layer-3-controls')).toBeHidden();
 
     // Start match without blocking
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('title-overlay')).toBeHidden();
+    await expect(page.getByTestId('layer-1-hud')).toBeVisible();
+    await expect(page.getByTestId('layer-3-controls')).toBeVisible();
+
+    // Responsive full-viewport canvas fills viewport cleanly without letterbox margins
+    const viewport = page.viewportSize()!;
+    const canvasBox = await page.getByTestId('battlefield-canvas').boundingBox();
+    expect(canvasBox).not.toBeNull();
+    expect(canvasBox!.width).toBeGreaterThanOrEqual(viewport.width * 0.95);
+    expect(canvasBox!.height).toBeGreaterThanOrEqual(viewport.height * 0.95);
 
     await page.waitForTimeout(300);
     const snap = await readDebugSnapshot(page);
     expect(snap.scene).toBe('MATCH');
     expect(snap.mapId).toBe('ARENA_OASIS');
-    expect(snap.loadedAssetsCount).toBe(23);
+    expect(snap.loadedAssetsCount).toBe(25);
 
     // Verify canvas renders non-blank pixels
     const hasPixels = await page.evaluate(() => {

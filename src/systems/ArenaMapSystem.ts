@@ -345,19 +345,25 @@ export class ArenaMapSystem {
     return true;
   }
 
-  public static getMaxCameraX(): number {
-    return ARENA_WORLD_WIDTH - ARENA_CANVAS_W;
+  public static getMaxCameraX(viewW = ARENA_CANVAS_W): number {
+    return Math.max(0, ARENA_WORLD_WIDTH - viewW);
   }
 
-  public static getMaxCameraY(): number {
-    return ARENA_WORLD_HEIGHT - ARENA_CANVAS_H;
+  public static getMaxCameraY(viewH = ARENA_CANVAS_H): number {
+    return Math.max(0, ARENA_WORLD_HEIGHT - viewH);
   }
 
-  public static clampCamera(targetX: number, targetY: number, outCam: { x: number; y: number }): void {
-    const maxCamX = ARENA_WORLD_WIDTH - ARENA_CANVAS_W;
-    const maxCamY = ARENA_WORLD_HEIGHT - ARENA_CANVAS_H;
-    const rawX = targetX - ARENA_CANVAS_W * 0.5;
-    const rawY = targetY - ARENA_CANVAS_H * 0.5;
+  public static clampCamera(
+    targetX: number,
+    targetY: number,
+    outCam: { x: number; y: number },
+    viewW = ARENA_CANVAS_W,
+    viewH = ARENA_CANVAS_H
+  ): void {
+    const maxCamX = Math.max(0, ARENA_WORLD_WIDTH - viewW);
+    const maxCamY = Math.max(0, ARENA_WORLD_HEIGHT - viewH);
+    const rawX = targetX - viewW * 0.5;
+    const rawY = targetY - viewH * 0.5;
     outCam.x = Math.min(maxCamX, Math.max(0, rawX));
     outCam.y = Math.min(maxCamY, Math.max(0, rawY));
   }

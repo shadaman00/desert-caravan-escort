@@ -91,7 +91,7 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     // Open starter common chest with deterministic high roll -> EPIC weapon upgrade on tarek
     const chestRes = store.getState().openRelicChest('common', {
       rarity: 0.98,
-      char: 0.25,
+      char: 0.15,
       slot: 0.1,
     });
     expect(chestRes.opened).toBe(true);
@@ -105,7 +105,7 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     const goldBeforeDup = store.getState().currencies.gold;
     const dupRes = store.getState().openRelicChest('common', {
       rarity: 0.1, // COMMON (<= EPIC)
-      char: 0.25, // tarek
+      char: 0.15, // tarek
       slot: 0.1, // weapon
     });
     expect(dupRes.opened).toBe(true);

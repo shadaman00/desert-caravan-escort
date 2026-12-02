@@ -1,5 +1,9 @@
 import { ObjectPool, type Poolable } from '@/core/ObjectPool';
 import {
+  CHARACTER_ELEMENT_MAP,
+  ELEMENT_ORDER,
+  ELEMENT_SYNERGY_PAIRS,
+  SUPPORT_ORDER,
   SYNERGY_BEAM_DURATION_SEC,
   SYNERGY_BEAM_POOL_CAPACITY,
   SYNERGY_BUFF_DURATION_SEC,
@@ -12,6 +16,9 @@ import {
   computeSynergyLinkTier,
   computeSynergyScale,
   type CharacterId,
+  type ElementPairId,
+  type ElementType,
+  type SupportCharacterId,
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import type { SupportUnitState } from './SquadAISystem';
@@ -51,6 +58,80 @@ export interface SynergyModifiers {
   activeLinkCount: number;
   totalTriggersCount: number;
   triggeredThisFrame: boolean;
+  // 5-Element Desert Wu Xing Bidirectional Synergy & Tiered Resonance
+  wuXingResonanceTier: number;
+  wuXingAtkBonusMult: number;
+  wuXingSpeedBonusMult: number;
+  wuXingDmgReduction: number;
+  activeElementPairs: Record<ElementPairId, boolean>;
+  aliveElements: Record<ElementType, boolean>;
+  brokenElements: Record<ElementType, boolean>;
+}
+
+export interface WuXingDeckPreview {
+  readonly uniqueElementCount: number;
+  readonly atkBonusMult: number;
+  readonly speedBonusMult: number;
+  readonly dmgReduction: number;
+  readonly activePairs: Record<ElementPairId, boolean>;
+  readonly presentElements: Record<ElementType, boolean>;
+}
+
+export function computeWuXingDeckPreview(
+  activeSquadIds: readonly SupportCharacterId[]
+): WuXingDeckPreview {
+  const presentElements: Record<ElementType, boolean> = {
+    SUN: true, // Kasim is always deployed on the Caravan
+    SAND: false,
+    STEEL: false,
+    OASIS: false,
+    WIND: false,
+  };
+  for (let i = 0; i < activeSquadIds.length; i++) {
+    presentElements[CHARACTER_ELEMENT_MAP[activeSquadIds[i]]] = true;
+  }
+
+  let uniqueElementCount = 0;
+  for (const el of ELEMENT_ORDER) {
+    if (presentElements[el]) uniqueElementCount += 1;
+  }
+
+  const activePairs = {
+    WIND_SUN: presentElements.WIND && presentElements.SUN,
+    SUN_SAND: presentElements.SUN && presentElements.SAND,
+    SAND_STEEL: presentElements.SAND && presentElements.STEEL,
+    STEEL_OASIS: presentElements.STEEL && presentElements.OASIS,
+    OASIS_WIND: presentElements.OASIS && presentElements.WIND,
+  };
+
+  const atkBonusMult =
+    uniqueElementCount >= 5
+      ? 1.18
+      : uniqueElementCount === 4
+        ? 1.1
+        : uniqueElementCount === 3
+          ? 1.06
+          : 1.0;
+  const speedBonusMult =
+    uniqueElementCount >= 5
+      ? 1.12
+      : uniqueElementCount === 4
+        ? 1.08
+        : uniqueElementCount === 3
+          ? 1.06
+          : uniqueElementCount === 2
+            ? 1.04
+            : 1.0;
+  const dmgReduction = uniqueElementCount >= 5 ? 0.08 : uniqueElementCount === 4 ? 0.05 : 0;
+
+  return {
+    uniqueElementCount,
+    atkBonusMult,
+    speedBonusMult,
+    dmgReduction,
+    activePairs,
+    presentElements,
+  };
 }
 
 function createSynergyBeam(): SynergyBeamVfx {
@@ -79,7 +160,24 @@ const DEFAULT_STARS: Record<CharacterId, number> = {
   sera: 1,
   zara: 1,
   lili: 1,
+  harun: 1,
+  nadia: 1,
+  aziz: 1,
 };
+
+function makeFalseElements(): Record<ElementType, boolean> {
+  return { SUN: false, SAND: false, STEEL: false, OASIS: false, WIND: false };
+}
+
+function makeFalsePairs(): Record<ElementPairId, boolean> {
+  return {
+    WIND_SUN: false,
+    SUN_SAND: false,
+    SAND_STEEL: false,
+    STEEL_OASIS: false,
+    OASIS_WIND: false,
+  };
+}
 
 /**
  * Pure 5-Way Cyclic Synergy & Full-Team Survival Buff System (zero DOM/Canvas/Audio refs).
@@ -138,13 +236,24 @@ export class SynergySystem {
     activeLinkCount: 0,
     totalTriggersCount: 0,
     triggeredThisFrame: false,
+    wuXingResonanceTier: 5,
+    wuXingAtkBonusMult: 1.18,
+    wuXingSpeedBonusMult: 1.12,
+    wuXingDmgReduction: 0.08,
+    activeElementPairs: makeFalsePairs(),
+    aliveElements: makeFalseElements(),
+    brokenElements: makeFalseElements(),
   };
 
+  private deckElements: Record<ElementType, boolean> = makeFalseElements();
   private ironBeamCooldownSec = 0;
   private heatBeamCooldownSec = 0;
   private efficiencyMult = 1.0;
 
-  public reset(starTiers?: Partial<Record<CharacterId, number>>): void {
+  public reset(
+    starTiers?: Partial<Record<CharacterId, number>>,
+    activeSquadIds: readonly SupportCharacterId[] = SUPPORT_ORDER
+  ): void {
     this.beamPool.releaseAll();
 
     this.starTiers.kasim = Math.max(1, Math.min(5, Math.floor(starTiers?.kasim ?? 1)));
@@ -152,6 +261,15 @@ export class SynergySystem {
     this.starTiers.sera = Math.max(1, Math.min(5, Math.floor(starTiers?.sera ?? 1)));
     this.starTiers.zara = Math.max(1, Math.min(5, Math.floor(starTiers?.zara ?? 1)));
     this.starTiers.lili = Math.max(1, Math.min(5, Math.floor(starTiers?.lili ?? 1)));
+    this.starTiers.harun = Math.max(1, Math.min(5, Math.floor(starTiers?.harun ?? 1)));
+    this.starTiers.nadia = Math.max(1, Math.min(5, Math.floor(starTiers?.nadia ?? 1)));
+    this.starTiers.aziz = Math.max(1, Math.min(5, Math.floor(starTiers?.aziz ?? 1)));
+
+    this.deckElements = makeFalseElements();
+    this.deckElements.SUN = true;
+    for (let i = 0; i < activeSquadIds.length; i++) {
+      this.deckElements[CHARACTER_ELEMENT_MAP[activeSquadIds[i]]] = true;
+    }
 
     for (let i = 0; i < SYNERGY_LINK_SPECS.length; i++) {
       const spec = SYNERGY_LINK_SPECS[i];
@@ -242,17 +360,54 @@ export class SynergySystem {
       });
     }
 
-    // Evaluate 5-member full survival & Tarek Iron Escort proximity
+    // Evaluate 5-member full survival, Wu Xing live elements & Tarek/frontline Iron Escort proximity
     let alivePlayerAllies = 0;
     let tarek: SupportUnitState | null = null;
+    for (const el of ELEMENT_ORDER) {
+      this.modifiers.aliveElements[el] = false;
+    }
+    if (playerWagon.hp > 0) {
+      this.modifiers.aliveElements.SUN = true;
+    }
+
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (u.team === 'PLAYER' && u.alive) {
         alivePlayerAllies += 1;
+        this.modifiers.aliveElements[u.element] = true;
         if (u.charId === 'tarek') {
           tarek = u;
         }
       }
+    }
+
+    let uniqueAliveEl = 0;
+    for (const el of ELEMENT_ORDER) {
+      const alive = this.modifiers.aliveElements[el];
+      if (alive) uniqueAliveEl += 1;
+      this.modifiers.brokenElements[el] = this.deckElements[el] && !alive;
+    }
+
+    this.modifiers.wuXingResonanceTier = uniqueAliveEl;
+    this.modifiers.wuXingAtkBonusMult =
+      uniqueAliveEl >= 5 ? 1.18 : uniqueAliveEl === 4 ? 1.1 : uniqueAliveEl === 3 ? 1.06 : 1.0;
+    this.modifiers.wuXingSpeedBonusMult =
+      uniqueAliveEl >= 5
+        ? 1.12
+        : uniqueAliveEl === 4
+          ? 1.08
+          : uniqueAliveEl === 3
+            ? 1.06
+            : uniqueAliveEl === 2
+              ? 1.04
+              : 1.0;
+    this.modifiers.wuXingDmgReduction =
+      uniqueAliveEl >= 5 ? 0.08 : uniqueAliveEl === 4 ? 0.05 : 0;
+
+    for (let i = 0; i < ELEMENT_SYNERGY_PAIRS.length; i++) {
+      const pair = ELEMENT_SYNERGY_PAIRS[i];
+      this.modifiers.activeElementPairs[pair.id] =
+        this.modifiers.aliveElements[pair.a] && this.modifiers.aliveElements[pair.b];
     }
 
     const fullAlive = playerWagon.hp > 0 && alivePlayerAllies === 4;

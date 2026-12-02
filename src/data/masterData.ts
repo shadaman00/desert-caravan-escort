@@ -295,6 +295,8 @@ export type AssetKey =
   | 'CHAR_SERA'
   | 'CHAR_ZARA'
   | 'CHAR_LILI'
+  | 'CHAR_NADIA'
+  | 'CHAR_AZIZ'
   | 'CHAR_JAFAR'
   | 'SANDWALKER_BODY'
   | 'TURRET_HARPOON'
@@ -329,6 +331,8 @@ export const ASSET_MANIFEST: readonly AssetManifestEntry[] = [
   { key: 'CHAR_SERA', path: 'assets/characters/sera.png', width: 67, height: 84, pivotX: 0.5, pivotY: 1.0 },
   { key: 'CHAR_ZARA', path: 'assets/characters/zara.png', width: 84, height: 84, pivotX: 0.5, pivotY: 1.0 },
   { key: 'CHAR_LILI', path: 'assets/characters/lili.png', width: 84, height: 84, pivotX: 0.5, pivotY: 1.0 },
+  { key: 'CHAR_NADIA', path: 'assets/characters/nadia.png', width: 78, height: 84, pivotX: 0.5, pivotY: 1.0 },
+  { key: 'CHAR_AZIZ', path: 'assets/characters/aziz.png', width: 78, height: 84, pivotX: 0.5, pivotY: 1.0 },
   { key: 'CHAR_JAFAR', path: 'assets/characters/jafar.png', width: 84, height: 84, pivotX: 0.5, pivotY: 1.0 },
   { key: 'SANDWALKER_BODY', path: 'assets/mech/sandwalker_body.png', width: 176, height: 110, pivotX: 0.5, pivotY: 1.0 },
   { key: 'TURRET_HARPOON', path: 'assets/mech/turret_harpoon.png', width: 72, height: 34, pivotX: 0.3, pivotY: 0.5 },

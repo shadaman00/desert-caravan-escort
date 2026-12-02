@@ -2,7 +2,14 @@ import { createStore } from 'zustand/vanilla';
 import type { ArenaMapId } from './arenaMapData';
 import type { TurretId } from './masterData';
 import type { MiniGameType } from './miniGameData';
-import type { CharacterId } from './rosterSynergyData';
+import {
+  ALL_MERCENARY_ORDER,
+  DECK_PRESETS,
+  SUPPORT_ORDER,
+  type CharacterId,
+  type DeckPresetSpec,
+  type SupportCharacterId,
+} from './rosterSynergyData';
 import { DEFAULT_AUDIO_SETTINGS, type AudioSettingsState } from './audioManifest';
 import type { MiniGameResultPayload } from '@/systems/MiniGameManager';
 import {
@@ -35,7 +42,7 @@ export const SAVE_BACKUP_KEY_V3 = 'sandwalker_arena_save_backup';
 export const CURRENT_SCHEMA_VERSION_V3 = '3.0.0';
 
 export type WagonTurretType = 'HARPOON' | 'LASER' | 'MORTAR';
-export type MercenaryKey = 'tarek' | 'sera' | 'zara' | 'lili';
+export type MercenaryKey = SupportCharacterId;
 
 export const WAGON_TURRET_ORDER: readonly WagonTurretType[] = ['HARPOON', 'LASER', 'MORTAR'];
 
@@ -89,6 +96,7 @@ export interface ArenaSaveStateV3 {
     turretLevels: Record<WagonTurretType, number>;
   };
   mercenaries: Record<MercenaryKey, { level: number; unlocked: boolean }>;
+  activeSquadIds: SupportCharacterId[];
   starTiers: Record<CharacterId, number>;
   squadGear: Record<CharacterId, SquadGearRecord>;
   matchStats: {
@@ -140,13 +148,20 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       sera: { level: 1, unlocked: true },
       zara: { level: 1, unlocked: true },
       lili: { level: 1, unlocked: true },
+      harun: { level: 1, unlocked: true },
+      nadia: { level: 1, unlocked: true },
+      aziz: { level: 1, unlocked: true },
     },
+    activeSquadIds: [...SUPPORT_ORDER],
     starTiers: {
       kasim: 1,
       tarek: 1,
       sera: 1,
       zara: 1,
       lili: 1,
+      harun: 1,
+      nadia: 1,
+      aziz: 1,
     },
     squadGear: {
       kasim: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
@@ -154,6 +169,9 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       sera: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
       zara: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
       lili: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
+      harun: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
+      nadia: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
+      aziz: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
     },
     matchStats: {
       currentStage: 1,
@@ -252,26 +270,30 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     return Math.min(1, Math.max(0, n));
   };
 
-  const sanitizedMercs = {
-    tarek: {
-      level: clampInt(mercs.tarek?.level, 1, 1),
-      unlocked: mercs.tarek?.unlocked !== false,
-    },
-    sera: {
-      level: clampInt(mercs.sera?.level, 1, 1),
-      unlocked: mercs.sera?.unlocked !== false,
-    },
-    zara: {
-      level: clampInt(mercs.zara?.level, 1, 1),
-      unlocked: mercs.zara?.unlocked !== false,
-    },
-    lili: {
-      level: clampInt(mercs.lili?.level, 1, 1),
-      unlocked: mercs.lili?.unlocked !== false,
-    },
-  };
+  const sanitizedMercs = {} as Record<MercenaryKey, { level: number; unlocked: boolean }>;
+  for (const m of ALL_MERCENARY_ORDER) {
+    sanitizedMercs[m] = {
+      level: clampInt(mercs[m]?.level, 1, 1),
+      unlocked: mercs[m]?.unlocked !== false,
+    };
+  }
+
+  const rawActive = Array.isArray(obj.activeSquadIds) ? obj.activeSquadIds : SUPPORT_ORDER;
+  const activeSet = new Set<SupportCharacterId>();
+  for (const item of rawActive) {
+    if (typeof item === 'string' && ALL_MERCENARY_ORDER.includes(item as SupportCharacterId)) {
+      activeSet.add(item as SupportCharacterId);
+      if (activeSet.size === 4) break;
+    }
+  }
+  for (const fallbackId of SUPPORT_ORDER) {
+    if (activeSet.size >= 4) break;
+    activeSet.add(fallbackId);
+  }
+  const activeSquadIds = Array.from(activeSet);
 
   const squadGear = {} as Record<CharacterId, SquadGearRecord>;
+  const sanitizedStars = {} as Record<CharacterId, number>;
   for (const ch of CHARACTER_ORDER) {
     const entry = gearRaw[ch] ?? {};
     const fallbackMercLv = ch === 'kasim' ? 1 : sanitizedMercs[ch].level;
@@ -280,6 +302,7 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
       weaponRarity: sanitizeGearRarity(entry.weaponRarity),
       trinketRarity: sanitizeGearRarity(entry.trinketRarity),
     };
+    sanitizedStars[ch] = Math.min(MAX_STAR_TIER, clampInt(stars[ch], 1, 1));
   }
 
   return {
@@ -308,13 +331,8 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
       },
     },
     mercenaries: sanitizedMercs,
-    starTiers: {
-      kasim: Math.min(MAX_STAR_TIER, clampInt(stars.kasim, 1, 1)),
-      tarek: Math.min(MAX_STAR_TIER, clampInt(stars.tarek, 1, 1)),
-      sera: Math.min(MAX_STAR_TIER, clampInt(stars.sera, 1, 1)),
-      zara: Math.min(MAX_STAR_TIER, clampInt(stars.zara, 1, 1)),
-      lili: Math.min(MAX_STAR_TIER, clampInt(stars.lili, 1, 1)),
-    },
+    activeSquadIds,
+    starTiers: sanitizedStars,
     squadGear,
     matchStats: {
       currentStage: clampInt(stats.currentStage, 1, 1),
@@ -404,6 +422,8 @@ export function persistArenaSaveStateV3(state: ArenaSaveStateV3): void {
 export interface ArenaStoreActions {
   cycleWagonTurret: () => WagonTurretType;
   equipWagonTurret: (turret: WagonTurretType) => boolean;
+  swapActiveSquadMember: (slotIndex: number, nextMerc: SupportCharacterId) => boolean;
+  applyDeckPreset: (presetId: DeckPresetSpec['id']) => void;
   setSelectedMapId: (mapId: ArenaMapId | 'AUTO') => void;
   setStageTier: (stage: number) => void;
   setCharacterStarTier: (id: CharacterId, star: number) => void;
@@ -491,6 +511,38 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           },
         }));
         return true;
+      },
+
+      swapActiveSquadMember: (slotIndex, nextMerc) => {
+        const cur = get();
+        if (slotIndex < 0 || slotIndex >= 4) return false;
+        if (!cur.mercenaries[nextMerc]?.unlocked) return false;
+        const nextList = [...cur.activeSquadIds];
+        const existingIdx = nextList.indexOf(nextMerc);
+        if (existingIdx === slotIndex) return true;
+        if (existingIdx >= 0) {
+          const prevAtTarget = nextList[slotIndex];
+          nextList[slotIndex] = nextMerc;
+          nextList[existingIdx] = prevAtTarget;
+        } else {
+          nextList[slotIndex] = nextMerc;
+        }
+        commit((s) => ({
+          ...s,
+          activeSquadIds: nextList,
+        }));
+        return true;
+      },
+
+      applyDeckPreset: (presetId) => {
+        const preset = DECK_PRESETS.find((p) => p.id === presetId);
+        if (!preset) return;
+        const cur = get();
+        if (preset.squad.some((id) => !cur.mercenaries[id]?.unlocked)) return;
+        commit((s) => ({
+          ...s,
+          activeSquadIds: [...preset.squad],
+        }));
       },
 
       setSelectedMapId: (mapId) => {

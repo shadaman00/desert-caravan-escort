@@ -36,6 +36,8 @@ export class InputManager {
   private joyVecX = 0;
   private joyVecY = 0;
   private activeJoyPointerId: number | null = null;
+  private logicalW = ARENA_CANVAS_W;
+  private logicalH = ARENA_CANVAS_H;
 
   public pointerX = ARENA_CANVAS_W * 0.5;
   public pointerY = ARENA_CANVAS_H * 0.5;
@@ -47,16 +49,23 @@ export class InputManager {
     this.bindEvents();
   }
 
+  public setLogicalSize(width: number, height: number): void {
+    if (width > 0 && height > 0) {
+      this.logicalW = width;
+      this.logicalH = height;
+    }
+  }
+
   private clientToBattlefield(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return { x: 0, y: 0 };
     }
-    const nx = ((clientX - rect.left) / rect.width) * ARENA_CANVAS_W;
-    const ny = ((clientY - rect.top) / rect.height) * ARENA_CANVAS_H;
+    const nx = ((clientX - rect.left) / rect.width) * this.logicalW;
+    const ny = ((clientY - rect.top) / rect.height) * this.logicalH;
     return {
-      x: Math.max(0, Math.min(ARENA_CANVAS_W, nx)),
-      y: Math.max(0, Math.min(ARENA_CANVAS_H, ny)),
+      x: Math.max(0, Math.min(this.logicalW, nx)),
+      y: Math.max(0, Math.min(this.logicalH, ny)),
     };
   }
 

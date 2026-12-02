@@ -6,6 +6,8 @@ import {
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
   computeSupportStats,
+  getStageEnemyScout,
+  type ElementType,
   type RoleArchetype,
   type SupportCharacterId,
   type TeamSide,
@@ -26,6 +28,7 @@ export interface SupportUnitState {
   name: string;
   role: string;
   archetype: RoleArchetype;
+  element: ElementType;
   x: number;
   y: number;
   vx: number;
@@ -71,6 +74,7 @@ export interface SquadResetConfig {
   enemyWagonY?: number;
   playerLevels: Record<MercenaryKey, { level: number; unlocked: boolean }>;
   playerGear?: Record<string, SquadGearEntry>;
+  activeSquadIds?: readonly SupportCharacterId[];
   stage: number;
 }
 
@@ -84,6 +88,7 @@ function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUni
     name: display.name,
     role: display.role,
     archetype: spec.archetype,
+    element: spec.element,
     x: 0,
     y: 0,
     vx: 0,
@@ -141,16 +146,40 @@ export class SquadAISystem {
     const ex = config.enemyWagonX ?? ENEMY_SPAWN.x;
     const ey = config.enemyWagonY ?? ENEMY_SPAWN.y;
     const enemyLv = Math.max(1, Math.floor(config.stage));
+    const playerRoster =
+      config.activeSquadIds && config.activeSquadIds.length === 4
+        ? config.activeSquadIds
+        : SUPPORT_ORDER;
+    const enemyScout = getStageEnemyScout(config.stage);
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
-      const spec = SUPPORT_UNIT_SPECS[u.charId];
-      const isPlayer = u.team === 'PLAYER';
-      const gear = isPlayer ? config.playerGear?.[u.charId] : undefined;
+      const isPlayer = i < 4;
+      const slotIdx = isPlayer ? i : i - 4;
+      const charId = isPlayer
+        ? playerRoster[slotIdx] ?? SUPPORT_ORDER[slotIdx]
+        : SUPPORT_ORDER[slotIdx];
+      const spec = SUPPORT_UNIT_SPECS[charId];
+      const display = isPlayer ? spec : ENEMY_UNIT_DISPLAY_SPECS[charId];
+
+      u.team = isPlayer ? 'PLAYER' : 'ENEMY';
+      u.charId = charId;
+      u.id = `${isPlayer ? 'player' : 'enemy'}_${charId}`;
+      u.name = display.name;
+      u.role = display.role;
+      u.archetype = spec.archetype;
+      u.element = isPlayer ? spec.element : enemyScout.squadElements[slotIdx] ?? spec.element;
+      u.radius = spec.radiusPx;
+      u.moveSpeed = spec.moveSpeed;
+      u.attackRangePx = spec.attackRangePx;
+      u.attackCooldownSec = spec.attackCooldownSec;
+      u.skillCooldownSec = spec.skillCooldownSec;
+
+      const gear = isPlayer ? config.playerGear?.[charId] : undefined;
       const lv = isPlayer
-        ? Math.max(1, gear?.level ?? config.playerLevels[u.charId]?.level ?? 1)
+        ? Math.max(1, gear?.level ?? config.playerLevels[charId]?.level ?? 1)
         : enemyLv;
-      const stats = computeSupportStats(u.charId, lv, u.team, config.stage);
+      const stats = computeSupportStats(charId, lv, u.team, config.stage);
       const weaponMult = isPlayer && gear ? getGearStatMultiplier(gear.weaponRarity) : 1.0;
       const trinketMult = isPlayer && gear ? getGearStatMultiplier(gear.trinketRarity) : 1.0;
       const finalHp = Math.round(stats.hp * trinketMult);
@@ -514,8 +543,8 @@ export class SquadAISystem {
       return;
     }
 
-    if (u.archetype === 'MAGE') {
-      // Zara: 1) Cluster >=2 enemies within 75px or enemy wagon 2) Escort 100px behind own wagon
+    if (u.archetype === 'MAGE' || u.archetype === 'CONTROLLER') {
+      // Zara / Aziz: 1) Cluster >=2 enemies within 75px or enemy wagon 2) Escort 100px behind own wagon
       let bestClusterCenter: SupportUnitState | null = null;
       let bestCount = 0;
       for (let i = 0; i < this.units.length; i++) {
@@ -552,6 +581,60 @@ export class SquadAISystem {
       u.targetId = foeWagonId;
       u.desiredX = ownWagon.x - 100 * signX;
       u.desiredY = ownWagon.y + 40;
+      return;
+    }
+
+    if (u.archetype === 'ASSASSIN') {
+      // Nadia: dives opposing backline (HEALER/MAGE/SNIPER/CONTROLLER), fallback nearest enemy or wagon
+      let priorityTarget: SupportUnitState | null = null;
+      let bestScore = -1;
+      for (let i = 0; i < this.units.length; i++) {
+        const cand = this.units[i];
+        if (!cand.alive || cand.team === u.team) continue;
+        const backlineWeight =
+          cand.archetype === 'HEALER'
+            ? 400
+            : cand.archetype === 'MAGE' || cand.archetype === 'SNIPER'
+              ? 300
+              : 100;
+        const dist = Math.hypot(cand.x - u.x, cand.y - u.y);
+        const score = backlineWeight - dist * 0.25;
+        if (score > bestScore) {
+          bestScore = score;
+          priorityTarget = cand;
+        }
+      }
+      if (priorityTarget) {
+        u.targetId = priorityTarget.id;
+        u.desiredX = priorityTarget.x;
+        u.desiredY = priorityTarget.y;
+        return;
+      }
+      u.targetId = foeWagonId;
+      this.setApproachPoint(u, foeWagon.x, foeWagon.y, 44);
+      return;
+    }
+
+    if (u.archetype === 'UTILITY') {
+      // Harun: mid-range caravan escort throwing supply bombs at nearest enemy unit or opposing wagon
+      let nearestEnemy: SupportUnitState | null = null;
+      let nearestDistSq = 280 * 280;
+      for (let i = 0; i < this.units.length; i++) {
+        const cand = this.units[i];
+        if (!cand.alive || cand.team === u.team) continue;
+        const dSq = (cand.x - u.x) ** 2 + (cand.y - u.y) ** 2;
+        if (dSq < nearestDistSq) {
+          nearestDistSq = dSq;
+          nearestEnemy = cand;
+        }
+      }
+      if (nearestEnemy) {
+        u.targetId = nearestEnemy.id;
+        this.setApproachPoint(u, nearestEnemy.x, nearestEnemy.y, 130);
+        return;
+      }
+      u.targetId = foeWagonId;
+      this.setApproachPoint(u, foeWagon.x, foeWagon.y, 135);
       return;
     }
 

@@ -1,4 +1,4 @@
-import type { CharacterId } from './rosterSynergyData';
+import type { CharacterId, ElementType } from './rosterSynergyData';
 
 export type GearRarity = 'COMMON' | 'RARE' | 'EPIC' | 'LEGEND';
 export type ChestTier = 'common' | 'rare' | 'legend';
@@ -20,17 +20,29 @@ export const GEAR_RARITY_META: Record<GearRarity, GearRarityMeta> = {
   LEGEND: { id: 'LEGEND', label: '전설', colorHex: '#facc15', statBonusPct: 0.38 },
 };
 
-export const CHARACTER_ORDER: readonly CharacterId[] = ['kasim', 'tarek', 'sera', 'zara', 'lili'];
+export const CHARACTER_ORDER: readonly CharacterId[] = [
+  'kasim',
+  'tarek',
+  'sera',
+  'zara',
+  'lili',
+  'harun',
+  'nadia',
+  'aziz',
+];
 
 export const CHARACTER_DISPLAY_META: Record<
   CharacterId,
-  { readonly name: string; readonly role: string }
+  { readonly name: string; readonly role: string; readonly element: ElementType }
 > = {
-  kasim: { name: '카심', role: '호위대장' },
-  tarek: { name: '타리크', role: '전사·탱커' },
-  sera: { name: '세라', role: '궁수·저격' },
-  zara: { name: '자라', role: '마법사·광역' },
-  lili: { name: '릴리', role: '치유사·버퍼' },
+  kasim: { name: '카심', role: '호위대장', element: 'SUN' },
+  tarek: { name: '타리크', role: '전사·탱커', element: 'SAND' },
+  sera: { name: '세라', role: '궁수·저격', element: 'STEEL' },
+  zara: { name: '자라', role: '마법사·광역', element: 'WIND' },
+  lili: { name: '릴리', role: '치유사·버퍼', element: 'OASIS' },
+  harun: { name: '하룬', role: '대상인·보급', element: 'SAND' },
+  nadia: { name: '나디아', role: '암살자·기습', element: 'WIND' },
+  aziz: { name: '아지즈', role: '결계술사·제어', element: 'OASIS' },
 };
 
 export const MAX_UPGRADE_LEVEL = 50;

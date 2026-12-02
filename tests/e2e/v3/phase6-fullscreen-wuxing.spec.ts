@@ -1,0 +1,48 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & Live Pentagon HUD', () => {
+  test('TC-V31-01: Main Lobby shows enemy scout, Formation swaps persist across reload, and battle renders live Pentagon Wheel', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/');
+
+    // Main Lobby shows 5-hero strip & Next Stage Enemy Scout
+    await expect(page.getByTestId('lobby-hero-strip')).toBeVisible();
+    await expect(page.getByTestId('lobby-enemy-scout')).toBeVisible();
+    await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('오행 5/5');
+
+    // Open Formation Tab directly from Main Lobby
+    await page.getByTestId('btn-open-formation').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+    await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
+    await expect(page.getByTestId('camp-wuxing-wheel')).toBeVisible();
+
+    // Toggle Sanggeuk (counter) mode & back
+    await page.getByTestId('btn-wheel-counter').click();
+    await expect(page.getByTestId('camp-wuxing-wheel')).toHaveClass(/is-mode-counter/);
+    await page.getByTestId('btn-wheel-synergy').click();
+    await expect(page.getByTestId('camp-wuxing-wheel')).toHaveClass(/is-mode-synergy/);
+
+    // Swap Harun into Slot 0 (replacing Tarek)
+    await page.getByTestId('formation-slot-0').click();
+    await page.getByTestId('formation-merc-harun').click();
+    await expect(page.getByTestId('formation-slot-0')).toContainText('하룬');
+
+    // Close camp & reload page to verify persistence in localStorage
+    await page.reload();
+    await expect(page.getByTestId('lobby-hero-strip')).toContainText('하룬');
+
+    // Launch Battle & verify live Pentagon Wheel + swapped Harun card + 5-hero portrait strip
+    await page.getByTestId('btn-start-match').click();
+    await expect(page.getByTestId('ally-card-kasim')).toBeVisible();
+    await expect(page.getByTestId('ally-card-harun')).toBeVisible();
+    await expect(page.getByTestId('hud-wuxing-wheel')).toBeVisible();
+    await expect(page.getByTestId('wuxing-tier-badge')).toContainText('오행 5/5');
+
+    await page.waitForTimeout(400);
+    expect(pageErrors).toEqual([]);
+  });
+});

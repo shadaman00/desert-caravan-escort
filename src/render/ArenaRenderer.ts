@@ -1,5 +1,4 @@
 import {
-  ARENA_CANVAS_H,
   ARENA_CANVAS_W,
   ARENA_WORLD_HEIGHT,
   ARENA_WORLD_WIDTH,
@@ -13,8 +12,12 @@ import { turretTypeToId, type WagonTurretType } from '@/data/saveStore';
 import type { AssetLoader } from '@/core/AssetLoader';
 import { ObjectPool } from '@/core/ObjectPool';
 import {
+  ELEMENT_META,
   ENEMY_UNIT_DISPLAY_SPECS,
   SUPPORT_UNIT_SPECS,
+  TURRET_ELEMENT_MAP,
+  computeElementCounterMult,
+  type ElementType,
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
@@ -91,6 +94,8 @@ export class ArenaRenderer {
   private readonly assets: AssetLoader;
   private readonly dustPool: ObjectPool<DustParticle>;
   private dpr = 1;
+  private logicalW = ARENA_CANVAS_W;
+  private logicalH = 540;
   private dustAccumSec = 0;
 
   constructor(canvas: HTMLCanvasElement, assets: AssetLoader) {
@@ -105,11 +110,19 @@ export class ArenaRenderer {
     this.resizeCanvas();
   }
 
+  public getLogicalSize(): { width: number; height: number } {
+    return { width: this.logicalW, height: this.logicalH };
+  }
+
   public resizeCanvas(): void {
     const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     this.dpr = Math.min(2, Math.max(1, rawDpr));
-    this.canvas.width = Math.round(ARENA_CANVAS_W * this.dpr);
-    this.canvas.height = Math.round(ARENA_CANVAS_H * this.dpr);
+    const rect = this.canvas.getBoundingClientRect();
+    const aspect = rect.width > 0 && rect.height > 0 ? rect.width / rect.height : 16 / 9;
+    this.logicalH = 540;
+    this.logicalW = Math.max(800, Math.min(1280, Math.round(this.logicalH * aspect)));
+    this.canvas.width = Math.round(this.logicalW * this.dpr);
+    this.canvas.height = Math.round(this.logicalH * this.dpr);
   }
 
   public clearParticles(): void {
@@ -164,10 +177,12 @@ export class ArenaRenderer {
 
     // 1. World Backdrop
     ctx.fillStyle = frame.mapSpec.palette.borderTint;
-    ctx.fillRect(0, 0, ARENA_CANVAS_W, ARENA_CANVAS_H);
+    ctx.fillRect(0, 0, this.logicalW, this.logicalH);
 
     ctx.save();
     ctx.translate(-frame.camX, -frame.camY);
+
+    const playerTurretEl: ElementType = TURRET_ELEMENT_MAP[frame.playerWagon.equippedTurret];
 
     this.drawArenaGround(ctx, frame.mapSpec);
     this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
@@ -184,7 +199,7 @@ export class ArenaRenderer {
     }
     for (let i = 0; i < frame.units.length; i++) {
       if (frame.units[i].alive) {
-        this.drawSupportUnit(ctx, frame.units[i]);
+        this.drawSupportUnit(ctx, frame.units[i], playerTurretEl);
       }
     }
 
@@ -212,7 +227,8 @@ export class ArenaRenderer {
       frame.enemyWagon.ultActiveSec > 0,
       frame.enemyWagon.hitFlashSec > 0,
       Boolean(frame.isBossStage),
-      frame.elapsedSec
+      frame.elapsedSec,
+      playerTurretEl
     );
 
     // Player Captain Wagon (West)
@@ -229,7 +245,8 @@ export class ArenaRenderer {
       frame.playerWagon.ultActiveSec > 0,
       frame.playerWagon.hitFlashSec > 0,
       false,
-      frame.elapsedSec
+      frame.elapsedSec,
+      playerTurretEl
     );
 
     this.drawManualLockReticle(ctx, frame);
@@ -246,7 +263,7 @@ export class ArenaRenderer {
       const pulse = 0.12 + 0.08 * Math.sin(frame.elapsedSec * 5);
       ctx.strokeStyle = `rgba(220, 38, 38, ${pulse.toFixed(2)})`;
       ctx.lineWidth = 10;
-      ctx.strokeRect(5, 5, ARENA_CANVAS_W - 10, ARENA_CANVAS_H - 10);
+      ctx.strokeRect(5, 5, this.logicalW - 10, this.logicalH - 10);
     }
 
     // 2. Top-Right 128x72 Real-Time Minimap
@@ -508,7 +525,8 @@ export class ArenaRenderer {
     ultActive: boolean,
     hitFlash: boolean,
     isBoss = false,
-    elapsedSec = 0
+    elapsedSec = 0,
+    playerTurretEl: ElementType = 'STEEL'
   ): void {
     const turretId = turretTypeToId(equippedTurret);
 
@@ -587,20 +605,27 @@ export class ArenaRenderer {
     ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : isBoss ? '#f43f5e' : '#ef4444';
     ctx.fillRect(bx, by, barW * hpRatio, barH);
 
-    // Captain / Boss tag
-    ctx.fillStyle = team === 'PLAYER' ? '#dbeafe' : isBoss ? '#fde047' : '#fee2e2';
+    // Captain / Boss tag + Wu Xing element indicator on enemy wagon
+    const baseTag =
+      team === 'PLAYER' ? '아군 대장 마차' : isBoss ? '☠ 아포피스 모래폭풍 군주' : '약탈단 대장 마차';
     ctx.font = isBoss ? 'bold 11px sans-serif' : 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(
-      team === 'PLAYER' ? '아군 대장 마차' : isBoss ? '☠ 아포피스 모래폭풍 군주' : '약탈단 대장 마차',
-      x,
-      by - 4
-    );
+    if (team === 'ENEMY') {
+      const targetEl: ElementType = isBoss ? 'SUN' : TURRET_ELEMENT_MAP[equippedTurret];
+      const mult = computeElementCounterMult(playerTurretEl, targetEl);
+      const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
+      const elIcon = ELEMENT_META[targetEl].icon;
+      ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#fee2e2';
+      ctx.fillText(`${elIcon} ${baseTag}${arrow}`, x, by - 4);
+    } else {
+      ctx.fillStyle = '#dbeafe';
+      ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} ${baseTag}`, x, by - 4);
+    }
   }
 
   private drawMinimap(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
-    const mmX = ARENA_CANVAS_W - MINIMAP_WIDTH - 10;
-    const mmY = 10;
+    const mmX = this.logicalW - MINIMAP_WIDTH - 12;
+    const mmY = 62;
     const scaleX = MINIMAP_WIDTH / ARENA_WORLD_WIDTH;
     const scaleY = MINIMAP_HEIGHT / ARENA_WORLD_HEIGHT;
 
@@ -637,8 +662,8 @@ export class ArenaRenderer {
     ctx.strokeRect(
       frame.camX * scaleX,
       frame.camY * scaleY,
-      ARENA_CANVAS_W * scaleX,
-      ARENA_CANVAS_H * scaleY
+      this.logicalW * scaleX,
+      this.logicalH * scaleY
     );
 
     // Support units on minimap (small team dots)
@@ -698,6 +723,19 @@ export class ArenaRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, aoe.radius * 0.65, 0, Math.PI * 1.2);
         ctx.stroke();
+      } else if (aoe.kind === 'AZIZ_BARRIER') {
+        ctx.rotate(-elapsedSec * 2.4);
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(0, 0, aoe.radius * 0.72, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (aoe.kind === 'HARUN_MINE') {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(5, aoe.radius * 0.25), 0, Math.PI * 2);
+        ctx.fill();
       } else if (aoe.kind === 'BOSS_SHOCKWAVE') {
         const expandRatio = 1 - ratio;
         ctx.strokeStyle = '#fde047';
@@ -732,7 +770,11 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawSupportUnit(ctx: CanvasRenderingContext2D, u: SupportUnitState): void {
+  private drawSupportUnit(
+    ctx: CanvasRenderingContext2D,
+    u: SupportUnitState,
+    playerTurretEl: ElementType = 'STEEL'
+  ): void {
     const spec = SUPPORT_UNIT_SPECS[u.charId];
     drawFootRing(ctx, u.x, u.y, 20, u.team, false, u.facingRad);
 
@@ -792,10 +834,18 @@ export class ArenaRenderer {
     ctx.fillStyle = u.team === 'PLAYER' ? '#3b82f6' : '#ef4444';
     ctx.fillRect(bx, by, barW * ratio, barH);
 
-    ctx.fillStyle = u.team === 'PLAYER' ? '#e0f2fe' : '#fee2e2';
     ctx.font = 'bold 9.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(u.name, u.x, by - 3);
+    const elMeta = ELEMENT_META[u.element];
+    if (u.team === 'ENEMY') {
+      const mult = computeElementCounterMult(playerTurretEl, u.element);
+      const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
+      ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : '#fee2e2';
+      ctx.fillText(`${elMeta.icon}${u.name}${arrow}`, u.x, by - 3);
+    } else {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(`${elMeta.icon}${u.name}`, u.x, by - 3);
+    }
   }
 
   private drawManualLockReticle(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {

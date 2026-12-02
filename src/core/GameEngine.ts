@@ -53,6 +53,7 @@ import {
   type EngineScene,
   type HudSnapshot,
 } from '@/ui/ArenaHudOverlay';
+import type { CampTabId } from '@/ui/CampUpgradeModal';
 
 const MAP_BGM_ID: Record<ArenaMapId, BgmId> = {
   ARENA_OASIS: 'bgm_zone1_dunes',
@@ -206,7 +207,8 @@ export class GameEngine {
               ? this.lastPlayedStage + 1
               : this.lastPlayedStage
           ),
-        onOpenCamp: () => this.openCamp(),
+        onOpenCamp: () => this.openCamp('WAGON'),
+        onOpenFormation: () => this.openCamp('FORMATION'),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),
         onSelectMap: (mapId) => {
@@ -230,6 +232,15 @@ export class GameEngine {
           onUpgradeEngine: () => this.handleUpgradeAction(() => this.saveStore.getState().upgradeWagonEngine()),
           onUpgradeTurret: (type) =>
             this.handleUpgradeAction(() => this.saveStore.getState().upgradeWagonTurret(type)),
+          onEquipTurret: (type) =>
+            this.handleUpgradeAction(() => {
+              const ok = this.saveStore.getState().equipWagonTurret(type);
+              if (ok) {
+                this.playerWagon.setEquippedTurret(type);
+                this.audioManager.playSfx('sfx_turret_switch');
+              }
+              return ok;
+            }),
           onUpgradeHeroLevel: (id) =>
             this.handleUpgradeAction(() => this.saveStore.getState().upgradeCharacterLevel(id)),
           onPromoteHeroStar: (id) =>
@@ -249,6 +260,15 @@ export class GameEngine {
             if (ok) this.audioManager.playSfx('sfx_jafar_mirage');
             this.syncHudSnapshot();
             return ok;
+          },
+          onSwapSquadMember: (slotIndex, mercId) =>
+            this.handleUpgradeAction(() =>
+              this.saveStore.getState().swapActiveSquadMember(slotIndex, mercId)
+            ),
+          onApplyDeckPreset: (presetId) => {
+            this.saveStore.getState().applyDeckPreset(presetId);
+            this.audioManager.playSfx('sfx_manual_lockon');
+            this.syncHudSnapshot();
           },
         },
         miniGame: {
@@ -297,12 +317,14 @@ export class GameEngine {
 
     this.audioManager.applySettings(initialSave.audioSettings);
     this.renderer = new ArenaRenderer(this.hud.canvas, this.assetLoader);
+    const initViewSize = this.renderer.getLogicalSize();
     this.input = new InputManager(this.hud.canvas, {
       onPauseToggle: () => this.togglePause(),
       onFullscreenToggle: () => {
         void toggleFullscreen();
       },
     });
+    this.input.setLogicalSize(initViewSize.width, initViewSize.height);
     this.input.bindJoystick(this.hud.joystickBase, this.hud.joystickKnob);
 
     const mapSpec = this.resolveSelectedMapSpec();
@@ -315,15 +337,22 @@ export class GameEngine {
       playerLevels: initialSave.mercenaries,
       playerGear: initialSave.squadGear,
       stage: initialSave.matchStats.currentStage,
+      activeSquadIds: initialSave.activeSquadIds,
     });
-    this.synergySystem.reset(initialSave.starTiers);
+    this.synergySystem.reset(initialSave.starTiers, initialSave.activeSquadIds);
     this.synergySystem.update(
       0,
       this.playerWagon.getState(),
       this.squadAI.getUnits(),
       1.0
     );
-    ArenaMapSystem.clampCamera(PLAYER_SPAWN.x, PLAYER_SPAWN.y, this.targetCamBuf);
+    ArenaMapSystem.clampCamera(
+      PLAYER_SPAWN.x,
+      PLAYER_SPAWN.y,
+      this.targetCamBuf,
+      initViewSize.width,
+      initViewSize.height
+    );
     this.camX = this.targetCamBuf.x;
     this.camY = this.targetCamBuf.y;
 
@@ -371,6 +400,11 @@ export class GameEngine {
       allies: this.allyCardsBuf,
       fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
       activeSynergyLinks: this.synergySystem.getLinkActiveMap(),
+      wuXingResonanceTier: this.synergySystem.getModifiers().wuXingResonanceTier,
+      activeElementPairs: this.synergySystem.getModifiers().activeElementPairs,
+      aliveElements: this.synergySystem.getModifiers().aliveElements,
+      brokenElements: this.synergySystem.getModifiers().brokenElements,
+      activeSquadIds: initialSave.activeSquadIds,
       victoryReward: {
         visible: false,
         won: false,
@@ -410,13 +444,25 @@ export class GameEngine {
     this.syncHudSnapshot();
   }
 
+  private syncViewportDimensions(): void {
+    this.renderer.resizeCanvas();
+    const sz = this.renderer.getLogicalSize();
+    this.input.setLogicalSize(sz.width, sz.height);
+    this.hud.updateViewportScale();
+  }
+
   private bindGlobalEvents(): void {
     const unsubFs = subscribeFullscreenChange((active) => {
       this.fullscreenActive = active;
-      this.renderer.resizeCanvas();
-      this.hud.updateViewportScale();
+      this.syncViewportDimensions();
     });
     this.cleanups.push(unsubFs);
+
+    if (typeof window !== 'undefined') {
+      const onResize = () => this.syncViewportDimensions();
+      window.addEventListener('resize', onResize);
+      this.cleanups.push(() => window.removeEventListener('resize', onResize));
+    }
 
     if (typeof document !== 'undefined') {
       const unlockOnce = () => {
@@ -536,8 +582,9 @@ export class GameEngine {
     this.syncHudSnapshot();
   }
 
-  public openCamp(): void {
+  public openCamp(initialTab: CampTabId = 'WAGON'): void {
     void this.audioManager.unlockOnUserGesture();
+    this.hud.setCampTab(initialTab);
     this.transitionScene('CAMP');
   }
 
@@ -602,8 +649,9 @@ export class GameEngine {
       playerLevels: save.mercenaries,
       playerGear: save.squadGear,
       stage,
+      activeSquadIds: save.activeSquadIds,
     });
-    this.synergySystem.reset(save.starTiers);
+    this.synergySystem.reset(save.starTiers, save.activeSquadIds);
     this.synergySystem.update(0, this.playerWagon.getState(), this.squadAI.getUnits(), 1.0);
 
     this.matchElapsedSec = 0;
@@ -625,12 +673,20 @@ export class GameEngine {
       this.hookBannerVariant = null;
       this.hookBannerText = null;
     }
-    ArenaMapSystem.clampCamera(mapSpec.playerSpawn.x, mapSpec.playerSpawn.y, this.targetCamBuf);
+    const matchView = this.renderer.getLogicalSize();
+    ArenaMapSystem.clampCamera(
+      mapSpec.playerSpawn.x,
+      mapSpec.playerSpawn.y,
+      this.targetCamBuf,
+      matchView.width,
+      matchView.height
+    );
     this.camX = this.targetCamBuf.x;
     this.camY = this.targetCamBuf.y;
 
     this.audioManager.playSfx('sfx_event_popup');
     this.transitionScene('MATCH');
+    this.syncViewportDimensions();
   }
 
   public togglePause(forcePause?: boolean): void {
@@ -764,7 +820,8 @@ export class GameEngine {
     }
 
     // 1. Update Player & Enemy Wagons
-    this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, synMods.teamSpeedMult);
+    const effTeamSpeedMult = Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult);
+    this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
     this.squadAI.computeEnemyWagonInput(
       this.enemyWagon.getState(),
       this.playerWagon.getState(),
@@ -781,7 +838,7 @@ export class GameEngine {
       wState,
       ewState,
       this.mapSystem,
-      synMods.teamSpeedMult,
+      effTeamSpeedMult,
       synMods.liliCooldownReduction
     );
 
@@ -853,15 +910,28 @@ export class GameEngine {
     }
 
     // 5. Smooth clamped camera toward player wagon
-    ArenaMapSystem.clampCamera(wState.x, wState.y, this.targetCamBuf);
+    const viewSize = this.renderer.getLogicalSize();
+    ArenaMapSystem.clampCamera(
+      wState.x,
+      wState.y,
+      this.targetCamBuf,
+      viewSize.width,
+      viewSize.height
+    );
     const camAlpha = 1 - Math.exp(-CAMERA_LERP_LAMBDA * dt);
     this.camX = Math.max(
       0,
-      Math.min(ArenaMapSystem.getMaxCameraX(), this.camX + (this.targetCamBuf.x - this.camX) * camAlpha)
+      Math.min(
+        ArenaMapSystem.getMaxCameraX(viewSize.width),
+        this.camX + (this.targetCamBuf.x - this.camX) * camAlpha
+      )
     );
     this.camY = Math.max(
       0,
-      Math.min(ArenaMapSystem.getMaxCameraY(), this.camY + (this.targetCamBuf.y - this.camY) * camAlpha)
+      Math.min(
+        ArenaMapSystem.getMaxCameraY(viewSize.height),
+        this.camY + (this.targetCamBuf.y - this.camY) * camAlpha
+      )
     );
 
     this.renderer.updateParticles(dt, wState);
@@ -874,9 +944,11 @@ export class GameEngine {
     );
     if (outcome !== 'ONGOING') {
       const won = outcome === 'MATCH_VICTORY';
+      const harunBonusMult =
+        won && this.saveStore.getState().activeSquadIds.includes('harun') ? 1.15 : 1.0;
       const reward = this.saveStore
         .getState()
-        .settleMatchReward(won, 1.0, this.lastPlayedStage);
+        .settleMatchReward(won, harunBonusMult, this.lastPlayedStage);
       this.lastMatchReward = reward;
       this.totalGoldEarned = reward.gold;
       this.totalGearsEarned = reward.gears;
@@ -952,6 +1024,8 @@ export class GameEngine {
       const u = units[i];
       if (u.team !== 'PLAYER') continue;
       const card = this.allyCardsBuf[cardIdx];
+      card.id = u.charId;
+      card.name = u.name;
       card.hp = u.hp;
       card.maxHp = u.maxHp;
       card.alive = u.alive;
@@ -989,8 +1063,14 @@ export class GameEngine {
     this.hudSnapshot.hookBannerText = this.hookBannerText;
     this.hudSnapshot.hookBannerVariant = this.hookBannerVariant;
     this.hudSnapshot.fullscreenActive = this.fullscreenActive;
-    this.hudSnapshot.fullSynergyActive = this.synergySystem.getModifiers().fullSynergyActive;
+    const synModsNow = this.synergySystem.getModifiers();
+    this.hudSnapshot.fullSynergyActive = synModsNow.fullSynergyActive;
     this.hudSnapshot.activeSynergyLinks = this.synergySystem.getLinkActiveMap();
+    this.hudSnapshot.wuXingResonanceTier = synModsNow.wuXingResonanceTier;
+    this.hudSnapshot.activeElementPairs = synModsNow.activeElementPairs;
+    this.hudSnapshot.aliveElements = synModsNow.aliveElements;
+    this.hudSnapshot.brokenElements = synModsNow.brokenElements;
+    this.hudSnapshot.activeSquadIds = save.activeSquadIds;
     this.hudSnapshot.victoryReward = {
       visible: this.scene === 'MATCH_VICTORY' || this.scene === 'MATCH_DEFEAT',
       won: this.scene === 'MATCH_VICTORY',
