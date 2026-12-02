@@ -104,6 +104,7 @@ export interface ArenaHudCallbacks {
   onCaptainUltimate: () => void;
   onPauseToggle: () => void;
   onQuitToTitle: () => void;
+  onFullscreenToggle: () => void;
   onAudioChange: (next: AudioSettingsState) => void;
   camp: CampUpgradeCallbacks;
   miniGame: MiniGameModalCallbacks;
@@ -157,6 +158,7 @@ export class ArenaHudOverlay {
   private readonly lobbyPairsRow: HTMLElement;
   private readonly lobbyScoutEl: HTMLElement;
   private readonly openCampBtn: HTMLButtonElement;
+  private readonly titleFullscreenBtn: HTMLButtonElement;
   private lastLobbyRenderKey = '';
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly hookBannerEl: HTMLElement;
@@ -476,7 +478,18 @@ export class ArenaHudOverlay {
     openCampBtn.addEventListener('click', onOpenCampClick);
     this.cleanups.push(() => openCampBtn.removeEventListener('click', onOpenCampClick));
 
-    titleActions.append(startBtn, openFormationBtn, openCampBtn);
+    const titleFsBtn = document.createElement('button');
+    titleFsBtn.type = 'button';
+    titleFsBtn.className = 'arena-secondary-btn arena-fullscreen-btn';
+    titleFsBtn.dataset.testid = 'btn-title-fullscreen';
+    titleFsBtn.title = '전체화면 전환 (V)';
+    titleFsBtn.textContent = '⛶ 전체화면';
+    this.titleFullscreenBtn = titleFsBtn;
+    const onTitleFsClick = () => this.callbacks.onFullscreenToggle();
+    titleFsBtn.addEventListener('click', onTitleFsClick);
+    this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
+
+    titleActions.append(startBtn, openFormationBtn, openCampBtn, titleFsBtn);
     lobbyRight.append(scoutCard, mapRow, titleActions);
     titleCard.append(lobbyLeft, lobbyRight);
     titleOverlay.appendChild(titleCard);
@@ -859,6 +872,8 @@ export class ArenaHudOverlay {
       ? `서든데스 ${formatTimer(snap.remainingMatchSec)}`
       : formatTimer(snap.remainingMatchSec);
     this.matchTimerEl.classList.toggle('is-sudden-death', snap.suddenDeathActive);
+    this.titleFullscreenBtn.textContent = snap.fullscreenActive ? '⤢ 창모드' : '⛶ 전체화면';
+    this.titleFullscreenBtn.classList.toggle('is-active', snap.fullscreenActive);
 
     // Zone 3 Status, Live Wu Xing Pentagon Wheel & Synergy Chips
     this.synergyFullBadgeEl.textContent = snap.fullSynergyActive

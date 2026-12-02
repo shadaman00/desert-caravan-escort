@@ -9,10 +9,12 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
 
     await page.goto('/');
 
-    // Main Lobby shows 5-hero strip & Next Stage Enemy Scout; no fullscreen toggle buttons exist in UI
+    // Main Lobby shows 5-hero strip, Next Stage Enemy Scout, and title fullscreen toggle button
     await expect(page.getByTestId('lobby-hero-strip')).toBeVisible();
     await expect(page.getByTestId('lobby-enemy-scout')).toBeVisible();
     await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('오행 5/5');
+    await expect(page.getByTestId('btn-title-fullscreen')).toBeVisible();
+    await page.getByTestId('btn-title-fullscreen').click();
     await expect(page.getByTestId('btn-global-fullscreen')).toHaveCount(0);
 
     // Open Formation Tab directly from Main Lobby

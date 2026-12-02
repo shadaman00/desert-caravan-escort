@@ -223,6 +223,7 @@ export class GameEngine {
         onCaptainUltimate: () => this.input.bufferAction('CAPTAIN_ULTIMATE'),
         onPauseToggle: () => this.togglePause(),
         onQuitToTitle: () => this.quitToTitle(),
+        onFullscreenToggle: () => this.handleFullscreenToggle(),
         onAudioChange: (next) => this.handleAudioSettingsChange(next),
         camp: {
           onDepartMatch: () => this.startNewMatch(),
@@ -442,6 +443,7 @@ export class GameEngine {
   }
 
   private handleFullscreenToggle(): void {
+    this.autoFullscreenAttempted = true;
     void toggleFullscreen().then((active) => {
       this.fullscreenActive = active;
       this.syncViewportDimensions();
@@ -471,8 +473,13 @@ export class GameEngine {
     }
 
     if (typeof document !== 'undefined') {
-      const unlockOnce = () => {
+      const unlockOnce = (e?: Event) => {
         void this.audioManager.unlockOnUserGesture();
+        const target = e?.target as HTMLElement | null;
+        if (target?.closest?.('[data-testid="btn-title-fullscreen"]')) {
+          this.autoFullscreenAttempted = true;
+          return;
+        }
         if (!this.autoFullscreenAttempted) {
           this.autoFullscreenAttempted = true;
           void enterFullscreen().then((active) => {
