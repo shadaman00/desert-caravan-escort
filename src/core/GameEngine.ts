@@ -27,6 +27,7 @@ import { AssetLoader } from './AssetLoader';
 import { AudioManager } from './AudioManager';
 import { InputManager } from './InputManager';
 import {
+  enterFullscreen,
   isFullscreenActive,
   subscribeFullscreenChange,
   toggleFullscreen,
@@ -174,6 +175,7 @@ export class GameEngine {
     bonusText: string;
   } | null = null;
   private fullscreenActive = isFullscreenActive();
+  private autoFullscreenAttempted = false;
 
   private camX = 0;
   private camY = 0;
@@ -221,9 +223,6 @@ export class GameEngine {
         onCaptainUltimate: () => this.input.bufferAction('CAPTAIN_ULTIMATE'),
         onPauseToggle: () => this.togglePause(),
         onQuitToTitle: () => this.quitToTitle(),
-        onFullscreenToggle: () => {
-          void toggleFullscreen();
-        },
         onAudioChange: (next) => this.handleAudioSettingsChange(next),
         camp: {
           onDepartMatch: () => this.startNewMatch(),
@@ -320,9 +319,7 @@ export class GameEngine {
     const initViewSize = this.renderer.getLogicalSize();
     this.input = new InputManager(this.hud.canvas, {
       onPauseToggle: () => this.togglePause(),
-      onFullscreenToggle: () => {
-        void toggleFullscreen();
-      },
+      onFullscreenToggle: () => this.handleFullscreenToggle(),
     });
     this.input.setLogicalSize(initViewSize.width, initViewSize.height);
     this.input.bindJoystick(this.hud.joystickBase, this.hud.joystickKnob);
@@ -444,6 +441,14 @@ export class GameEngine {
     this.syncHudSnapshot();
   }
 
+  private handleFullscreenToggle(): void {
+    void toggleFullscreen().then((active) => {
+      this.fullscreenActive = active;
+      this.syncViewportDimensions();
+      this.syncHudSnapshot();
+    });
+  }
+
   private syncViewportDimensions(): void {
     this.renderer.resizeCanvas();
     const sz = this.renderer.getLogicalSize();
@@ -455,6 +460,7 @@ export class GameEngine {
     const unsubFs = subscribeFullscreenChange((active) => {
       this.fullscreenActive = active;
       this.syncViewportDimensions();
+      this.syncHudSnapshot();
     });
     this.cleanups.push(unsubFs);
 
@@ -467,6 +473,16 @@ export class GameEngine {
     if (typeof document !== 'undefined') {
       const unlockOnce = () => {
         void this.audioManager.unlockOnUserGesture();
+        if (!this.autoFullscreenAttempted) {
+          this.autoFullscreenAttempted = true;
+          void enterFullscreen().then((active) => {
+            if (active) {
+              this.fullscreenActive = true;
+              this.syncViewportDimensions();
+              this.syncHudSnapshot();
+            }
+          });
+        }
       };
       document.addEventListener('pointerdown', unlockOnce, { passive: true });
       document.addEventListener('keydown', unlockOnce, { passive: true });
@@ -544,6 +560,16 @@ export class GameEngine {
   public async boot(): Promise<void> {
     this.transitionScene('TITLE');
     this.startLoop();
+
+    // Attempt immediate fullscreen on entry (browsers blocking pre-gesture calls enter on 1st gesture).
+    void enterFullscreen().then((active) => {
+      if (active) {
+        this.autoFullscreenAttempted = true;
+        this.fullscreenActive = true;
+        this.syncViewportDimensions();
+        this.syncHudSnapshot();
+      }
+    });
 
     // Non-blocking asset preload so title & gameplay remain immediately responsive.
     void this.assetLoader.preloadAll().catch(() => undefined);

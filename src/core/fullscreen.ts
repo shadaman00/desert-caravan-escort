@@ -43,28 +43,18 @@ export function isFullscreenActive(doc?: Document): boolean {
 }
 
 /**
- * Toggles document fullscreen state and returns the resulting active state without throwing.
+ * Requests document fullscreen without throwing in restricted environments (e.g., before user gesture).
  */
-export async function toggleFullscreen(doc?: Document): Promise<boolean> {
+export async function enterFullscreen(doc?: Document): Promise<boolean> {
   const d = getDoc(doc);
   if (!d || !isFullscreenSupported(d)) {
     return false;
   }
-
-  const el = d.documentElement as FullscreenElement;
-
   if (isFullscreenActive(d)) {
-    try {
-      const exitFn = d.exitFullscreen ?? d.webkitExitFullscreen;
-      if (typeof exitFn === 'function') {
-        await exitFn.call(d);
-      }
-      return false;
-    } catch {
-      return isFullscreenActive(d);
-    }
+    return true;
   }
 
+  const el = d.documentElement as FullscreenElement;
   try {
     const requestFn = el.requestFullscreen ?? el.webkitRequestFullscreen;
     if (typeof requestFn !== 'function') {
@@ -83,6 +73,30 @@ export async function toggleFullscreen(doc?: Document): Promise<boolean> {
   } catch {
     return isFullscreenActive(d);
   }
+}
+
+/**
+ * Toggles document fullscreen state and returns the resulting active state without throwing.
+ */
+export async function toggleFullscreen(doc?: Document): Promise<boolean> {
+  const d = getDoc(doc);
+  if (!d || !isFullscreenSupported(d)) {
+    return false;
+  }
+
+  if (isFullscreenActive(d)) {
+    try {
+      const exitFn = d.exitFullscreen ?? d.webkitExitFullscreen;
+      if (typeof exitFn === 'function') {
+        await exitFn.call(d);
+      }
+      return false;
+    } catch {
+      return isFullscreenActive(d);
+    }
+  }
+
+  return enterFullscreen(d);
 }
 
 /**

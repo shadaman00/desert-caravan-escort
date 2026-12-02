@@ -104,7 +104,6 @@ export interface ArenaHudCallbacks {
   onCaptainUltimate: () => void;
   onPauseToggle: () => void;
   onQuitToTitle: () => void;
-  onFullscreenToggle: () => void;
   onAudioChange: (next: AudioSettingsState) => void;
   camp: CampUpgradeCallbacks;
   miniGame: MiniGameModalCallbacks;
@@ -148,7 +147,6 @@ export class ArenaHudOverlay {
   private readonly enemyHpText: HTMLElement;
   private readonly mapBadgeEl: HTMLElement;
   private readonly matchTimerEl: HTMLElement;
-  private readonly btnFullscreen: HTMLButtonElement;
   private readonly btnPause: HTMLButtonElement;
 
   private readonly titleOverlay: HTMLElement;
@@ -260,13 +258,6 @@ export class ArenaHudOverlay {
     eTrack.appendChild(eFill);
     eHpGroup.append(eText, eTrack, eLabel);
 
-    const btnFs = document.createElement('button');
-    btnFs.type = 'button';
-    btnFs.className = 'hud-icon-btn';
-    btnFs.dataset.testid = 'btn-fullscreen';
-    btnFs.title = '전체화면 (V)';
-    btnFs.textContent = '전체';
-
     const btnPause = document.createElement('button');
     btnPause.type = 'button';
     btnPause.className = 'hud-icon-btn';
@@ -274,7 +265,7 @@ export class ArenaHudOverlay {
     btnPause.title = '일시정지 (P)';
     btnPause.textContent = '일시정지';
 
-    rightGroup.append(eHpGroup, btnFs, btnPause);
+    rightGroup.append(eHpGroup, btnPause);
     layer1.append(pHpGroup, centerGroup, rightGroup);
 
     // ------------------------------------------------------------------
@@ -647,20 +638,17 @@ export class ArenaHudOverlay {
     const onTurretClick = () => this.callbacks.onCycleTurret();
     const onDashClick = () => this.callbacks.onWagonDash();
     const onUltClick = () => this.callbacks.onCaptainUltimate();
-    const onFsClick = () => this.callbacks.onFullscreenToggle();
     const onPauseClick = () => this.callbacks.onPauseToggle();
 
     turretCtl.btn.addEventListener('click', onTurretClick);
     dashCtl.btn.addEventListener('click', onDashClick);
     ultCtl.btn.addEventListener('click', onUltClick);
-    btnFs.addEventListener('click', onFsClick);
     btnPause.addEventListener('click', onPauseClick);
 
     this.cleanups.push(() => {
       turretCtl.btn.removeEventListener('click', onTurretClick);
       dashCtl.btn.removeEventListener('click', onDashClick);
       ultCtl.btn.removeEventListener('click', onUltClick);
-      btnFs.removeEventListener('click', onFsClick);
       btnPause.removeEventListener('click', onPauseClick);
     });
 
@@ -680,7 +668,6 @@ export class ArenaHudOverlay {
     this.enemyHpText = eText;
     this.mapBadgeEl = mapBadge;
     this.matchTimerEl = timerEl;
-    this.btnFullscreen = btnFs;
     this.btnPause = btnPause;
 
     this.titleOverlay = titleOverlay;
@@ -872,7 +859,6 @@ export class ArenaHudOverlay {
       ? `서든데스 ${formatTimer(snap.remainingMatchSec)}`
       : formatTimer(snap.remainingMatchSec);
     this.matchTimerEl.classList.toggle('is-sudden-death', snap.suddenDeathActive);
-    this.btnFullscreen.textContent = snap.fullscreenActive ? '창모드' : '전체';
 
     // Zone 3 Status, Live Wu Xing Pentagon Wheel & Synergy Chips
     this.synergyFullBadgeEl.textContent = snap.fullSynergyActive

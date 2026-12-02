@@ -9,14 +9,16 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
 
     await page.goto('/');
 
-    // Main Lobby shows 5-hero strip & Next Stage Enemy Scout
+    // Main Lobby shows 5-hero strip & Next Stage Enemy Scout; no fullscreen toggle buttons exist in UI
     await expect(page.getByTestId('lobby-hero-strip')).toBeVisible();
     await expect(page.getByTestId('lobby-enemy-scout')).toBeVisible();
     await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('오행 5/5');
+    await expect(page.getByTestId('btn-global-fullscreen')).toHaveCount(0);
 
     // Open Formation Tab directly from Main Lobby
     await page.getByTestId('btn-open-formation').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+    await expect(page.getByTestId('btn-camp-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
     await expect(page.getByTestId('camp-wuxing-wheel')).toBeVisible();
 
@@ -35,8 +37,9 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await page.reload();
     await expect(page.getByTestId('lobby-hero-strip')).toContainText('하룬');
 
-    // Launch Battle & verify live Pentagon Wheel + swapped Harun card + 5-hero portrait strip
+    // Launch Battle & verify live Pentagon Wheel + swapped Harun card + 5-hero portrait strip (no fullscreen button)
     await page.getByTestId('btn-start-match').click();
+    await expect(page.getByTestId('btn-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('ally-card-kasim')).toBeVisible();
     await expect(page.getByTestId('ally-card-harun')).toBeVisible();
     await expect(page.getByTestId('hud-wuxing-wheel')).toBeVisible();
