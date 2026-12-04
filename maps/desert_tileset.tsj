@@ -1,0 +1,15 @@
+{
+  "columns": 8,
+  "image": "../public/assets/maps/desert_tileset.png",
+  "imageheight": 160,
+  "imagewidth": 320,
+  "margin": 0,
+  "name": "desert_tileset",
+  "spacing": 0,
+  "tilecount": 32,
+  "tiledversion": "1.12.2",
+  "tileheight": 40,
+  "tilewidth": 40,
+  "type": "tileset",
+  "version": "1.10"
+}

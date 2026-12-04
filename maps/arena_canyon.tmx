@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="32" height="18" tilewidth="40" tileheight="40" infinite="0" backgroundcolor="#5d2b18" nextlayerid="6" nextobjectid="16">
+ <tileset firstgid="1" source="desert_tileset.tsx"/>
+ <layer id="1" name="ground" width="32" height="18">
+  <data encoding="csv">
+16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,
+16,9,9,11,9,9,10,9,9,9,9,9,9,9,11,15,15,11,9,9,9,9,9,9,9,10,9,9,11,9,9,16,
+16,10,9,9,9,9,9,9,9,11,9,9,10,9,9,15,15,9,9,10,9,9,11,9,9,9,9,9,9,9,10,16,
+16,9,9,9,11,9,9,10,9,9,9,9,9,9,9,15,15,9,9,9,9,9,9,9,10,9,9,11,9,9,9,16,
+16,9,10,9,9,9,9,9,9,9,11,9,9,10,9,15,15,9,10,9,9,11,9,9,9,9,9,9,9,10,9,16,
+16,9,9,9,9,11,9,9,10,9,9,9,9,14,14,15,15,14,14,9,9,9,9,10,9,9,11,9,9,9,9,16,
+16,9,9,10,9,9,9,9,9,9,9,11,9,14,14,15,15,14,14,9,11,9,9,9,9,9,9,9,10,9,9,16,
+16,9,9,9,9,9,11,9,9,10,9,9,9,9,9,15,15,9,9,9,9,9,10,9,9,11,9,9,9,9,9,16,
+16,12,12,12,12,12,12,12,12,12,12,12,12,12,12,15,15,12,12,12,12,12,12,12,12,12,12,12,12,12,12,16,
+16,12,12,12,12,12,12,12,12,12,12,12,12,12,12,15,15,12,12,12,12,12,12,12,12,12,12,12,12,12,12,16,
+16,9,11,9,9,10,9,9,9,9,9,9,9,11,9,15,15,9,11,9,9,9,9,9,9,9,10,9,9,11,9,16,
+16,9,9,9,9,9,9,9,11,9,9,10,9,14,14,15,15,14,14,9,10,9,9,11,9,9,9,9,9,9,9,16,
+16,9,9,11,9,9,10,9,9,9,9,9,9,14,14,15,15,14,14,9,9,9,9,9,9,10,9,9,11,9,9,16,
+16,10,9,9,9,9,9,9,9,11,9,9,10,9,9,15,15,9,9,10,9,9,11,9,9,9,9,9,9,9,10,16,
+16,9,9,9,11,9,9,10,9,9,9,9,9,9,9,15,15,9,9,9,9,9,9,9,10,9,9,11,9,9,9,16,
+16,9,10,9,9,9,9,9,9,9,11,9,9,10,9,15,15,9,10,9,9,11,9,9,9,9,9,9,9,10,9,16,
+16,9,9,9,9,11,9,9,10,9,9,9,9,9,9,15,15,9,9,9,9,9,9,10,9,9,11,9,9,9,9,16,
+16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16
+</data>
+ </layer>
+ <objectgroup id="2" name="terrainZones">
+  <object id="1" name="canyon_quick_n1" type="QUICKSAND" x="520" y="196" width="90" height="68">
+   <properties>
+     <property name="id" value="canyon_quick_n1"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="2" name="canyon_quick_n2" type="QUICKSAND" x="670" y="196" width="90" height="68">
+   <properties>
+     <property name="id" value="canyon_quick_n2"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="3" name="canyon_quick_s1" type="QUICKSAND" x="520" y="456" width="90" height="68">
+   <properties>
+     <property name="id" value="canyon_quick_s1"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="4" name="canyon_quick_s2" type="QUICKSAND" x="670" y="456" width="90" height="68">
+   <properties>
+     <property name="id" value="canyon_quick_s2"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <layer id="3" name="props_decor" width="32" height="18">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,29,0,0,0,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,26,0,0,26,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,25,0,0,0,0,0,0,25,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,30,0,0,0,0,0,0,0,0,0,0,0,0,30,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,29,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,26,0,0,0,0,0,0,0,0,0,0,0,0,26,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,30,0,0,0,0,30,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <objectgroup id="4" name="obstacles">
+  <object id="5" name="canyon_wall_nw" type="CANYON_ROCK" x="420" y="156" width="60" height="112">
+   <properties>
+     <property name="id" value="canyon_wall_nw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="6" name="canyon_wall_ne" type="CANYON_ROCK" x="800" y="156" width="60" height="112">
+   <properties>
+     <property name="id" value="canyon_wall_ne"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="7" name="canyon_wall_sw" type="CANYON_ROCK" x="420" y="452" width="60" height="112">
+   <properties>
+     <property name="id" value="canyon_wall_sw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="8" name="canyon_wall_se" type="CANYON_ROCK" x="800" y="452" width="60" height="112">
+   <properties>
+     <property name="id" value="canyon_wall_se"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="9" name="canyon_boulder_nw" type="CANYON_ROCK" x="268" y="96" width="56" height="56">
+   <properties>
+     <property name="id" value="canyon_boulder_nw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="10" name="canyon_boulder_ne" type="CANYON_ROCK" x="956" y="96" width="56" height="56">
+   <properties>
+     <property name="id" value="canyon_boulder_ne"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="11" name="canyon_boulder_sw" type="CANYON_ROCK" x="268" y="568" width="56" height="56">
+   <properties>
+     <property name="id" value="canyon_boulder_sw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="12" name="canyon_boulder_se" type="CANYON_ROCK" x="956" y="568" width="56" height="56">
+   <properties>
+     <property name="id" value="canyon_boulder_se"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <objectgroup id="5" name="spawns">
+  <object id="13" name="playerSpawn" type="SPAWN" x="180" y="360">
+   <properties>
+     <property name="team" value="player"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="14" name="enemySpawn" type="SPAWN" x="1100" y="360">
+   <properties>
+     <property name="team" value="enemy"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="15" name="centralObjective" type="SOLAR_CORE" x="640" y="360">
+   <properties>
+     <property name="kind" value="SOLAR_CORE"/>
+     <property name="radius" type="int" value="65"/>
+     <property name="label" value="태양 코어"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+</map>

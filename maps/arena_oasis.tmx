@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="32" height="18" tilewidth="40" tileheight="40" infinite="0" backgroundcolor="#78502a" nextlayerid="6" nextobjectid="17">
+ <tileset firstgid="1" source="desert_tileset.tsx"/>
+ <layer id="1" name="ground" width="32" height="18">
+  <data encoding="csv">
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,
+8,1,1,3,1,1,2,1,1,1,1,1,1,1,3,7,7,3,1,1,1,1,1,1,1,2,1,1,3,1,1,8,
+8,2,1,1,1,1,1,1,1,3,1,1,2,1,1,7,7,1,1,2,1,1,3,1,1,1,1,1,1,1,2,8,
+8,1,1,1,3,1,1,2,1,1,1,1,1,1,5,7,7,5,1,1,1,1,1,1,2,1,1,3,1,1,1,8,
+8,1,2,1,1,1,1,1,1,1,3,1,1,2,5,7,7,5,2,1,1,3,1,1,1,1,1,1,1,2,1,8,
+8,1,1,1,1,3,1,1,2,1,1,1,1,1,5,7,7,5,1,1,1,1,1,2,1,1,3,1,1,1,1,8,
+8,1,1,2,1,1,1,1,1,1,6,6,1,1,5,7,7,5,1,1,6,6,1,1,1,1,1,1,2,1,1,8,
+8,1,1,1,1,1,3,1,1,2,6,6,1,1,5,7,7,5,1,1,6,6,2,1,1,3,1,1,1,1,1,8,
+8,4,4,4,4,4,4,4,4,4,4,4,4,4,5,7,7,5,4,4,4,4,4,4,4,4,4,4,4,4,4,8,
+8,4,4,4,4,4,4,4,4,4,4,4,4,4,5,7,7,5,4,4,4,4,4,4,4,4,4,4,4,4,4,8,
+8,1,3,1,1,2,1,1,1,1,6,6,1,3,5,7,7,5,3,1,6,6,1,1,1,1,2,1,1,3,1,8,
+8,1,1,1,1,1,1,1,3,1,6,6,1,1,5,7,7,5,1,1,6,6,1,3,1,1,1,1,1,1,1,8,
+8,1,1,3,1,1,2,1,1,1,1,1,1,1,5,7,7,5,1,1,1,1,1,1,1,2,1,1,3,1,1,8,
+8,2,1,1,1,1,1,1,1,3,1,1,2,1,5,7,7,5,1,2,1,1,3,1,1,1,1,1,1,1,2,8,
+8,1,1,1,3,1,1,2,1,1,1,1,1,1,5,7,7,5,1,1,1,1,1,1,2,1,1,3,1,1,1,8,
+8,1,2,1,1,1,1,1,1,1,3,1,1,2,1,7,7,1,2,1,1,3,1,1,1,1,1,1,1,2,1,8,
+8,1,1,1,1,3,1,1,2,1,1,1,1,1,1,7,7,1,1,1,1,1,1,2,1,1,3,1,1,1,1,8,
+8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8
+</data>
+ </layer>
+ <objectgroup id="2" name="terrainZones">
+  <object id="1" name="oasis_stream_center" type="WATER_STREAM" x="560" y="120" width="160" height="480">
+   <properties>
+     <property name="id" value="oasis_stream_center"/>
+     <property name="kind" value="WATER_STREAM"/>
+     <property name="speedMult" type="float" value="1.15"/>
+   </properties>
+  </object>
+  <object id="2" name="oasis_sand_nw" type="QUICKSAND" x="390" y="250" width="84" height="76">
+   <properties>
+     <property name="id" value="oasis_sand_nw"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="3" name="oasis_sand_ne" type="QUICKSAND" x="806" y="250" width="84" height="76">
+   <properties>
+     <property name="id" value="oasis_sand_ne"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="4" name="oasis_sand_sw" type="QUICKSAND" x="390" y="394" width="84" height="76">
+   <properties>
+     <property name="id" value="oasis_sand_sw"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+  <object id="5" name="oasis_sand_se" type="QUICKSAND" x="806" y="394" width="84" height="76">
+   <properties>
+     <property name="id" value="oasis_sand_se"/>
+     <property name="kind" value="QUICKSAND"/>
+     <property name="speedMult" type="float" value="0.65"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <layer id="3" name="props_decor" width="32" height="18">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,27,0,0,0,27,0,0,0,0,0,0,27,0,0,0,27,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,26,0,0,0,0,0,0,0,0,0,0,26,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,27,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,27,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,26,0,0,0,0,26,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,25,0,0,0,0,0,0,0,0,25,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <objectgroup id="4" name="obstacles">
+  <object id="6" name="oasis_palm_nw" type="PALM_CLUSTER" x="320" y="170" width="64" height="64">
+   <properties>
+     <property name="id" value="oasis_palm_nw"/>
+     <property name="kind" value="PALM_CLUSTER"/>
+   </properties>
+  </object>
+  <object id="7" name="oasis_palm_ne" type="PALM_CLUSTER" x="896" y="170" width="64" height="64">
+   <properties>
+     <property name="id" value="oasis_palm_ne"/>
+     <property name="kind" value="PALM_CLUSTER"/>
+   </properties>
+  </object>
+  <object id="8" name="oasis_palm_sw" type="PALM_CLUSTER" x="320" y="486" width="64" height="64">
+   <properties>
+     <property name="id" value="oasis_palm_sw"/>
+     <property name="kind" value="PALM_CLUSTER"/>
+   </properties>
+  </object>
+  <object id="9" name="oasis_palm_se" type="PALM_CLUSTER" x="896" y="486" width="64" height="64">
+   <properties>
+     <property name="id" value="oasis_palm_se"/>
+     <property name="kind" value="PALM_CLUSTER"/>
+   </properties>
+  </object>
+  <object id="10" name="oasis_rock_nw" type="CANYON_ROCK" x="500" y="130" width="48" height="48">
+   <properties>
+     <property name="id" value="oasis_rock_nw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="11" name="oasis_rock_ne" type="CANYON_ROCK" x="732" y="130" width="48" height="48">
+   <properties>
+     <property name="id" value="oasis_rock_ne"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="12" name="oasis_rock_sw" type="CANYON_ROCK" x="500" y="542" width="48" height="48">
+   <properties>
+     <property name="id" value="oasis_rock_sw"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+  <object id="13" name="oasis_rock_se" type="CANYON_ROCK" x="732" y="542" width="48" height="48">
+   <properties>
+     <property name="id" value="oasis_rock_se"/>
+     <property name="kind" value="CANYON_ROCK"/>
+   </properties>
+  </object>
+ </objectgroup>
+ <objectgroup id="5" name="spawns">
+  <object id="14" name="playerSpawn" type="SPAWN" x="180" y="360">
+   <properties>
+     <property name="team" value="player"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="15" name="enemySpawn" type="SPAWN" x="1100" y="360">
+   <properties>
+     <property name="team" value="enemy"/>
+   </properties>
+   <point/>
+  </object>
+  <object id="16" name="centralObjective" type="MIRAGE_SPRING" x="640" y="360">
+   <properties>
+     <property name="kind" value="MIRAGE_SPRING"/>
+     <property name="radius" type="int" value="70"/>
+     <property name="label" value="신기루 샘물"/>
+   </properties>
+   <point/>
+  </object>
+ </objectgroup>
+</map>

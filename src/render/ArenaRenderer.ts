@@ -4,12 +4,14 @@ import {
   ARENA_WORLD_WIDTH,
   MINIMAP_HEIGHT,
   MINIMAP_WIDTH,
+  type ArenaMapId,
   type ArenaMapSpec,
   type ArenaObstacle,
 } from '@/data/arenaMapData';
 import type { AssetKey, TurretId } from '@/data/masterData';
 import { turretTypeToId, type WagonTurretType } from '@/data/saveStore';
-import type { AssetLoader } from '@/core/AssetLoader';
+import type { TiledMapData, TiledTileLayer } from '@/data/tiledMapTypes';
+import type { AssetLoader, FacingDir4 } from '@/core/AssetLoader';
 import { ObjectPool } from '@/core/ObjectPool';
 import {
   ELEMENT_META,
@@ -60,6 +62,24 @@ export interface ArenaRenderFrame {
   isBossStage?: boolean;
 }
 
+type SortableEntityKind = 'OBSTACLE' | 'UNIT' | 'PLAYER_WAGON' | 'ENEMY_WAGON';
+
+interface RenderableSortItem {
+  kind: SortableEntityKind;
+  sortY: number;
+  obstacle: ArenaObstacle | null;
+  unit: SupportUnitState | null;
+}
+
+export function radToFacingDir4(rad: number): FacingDir4 {
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+  if (dx >= 0 && dy >= 0) return 'se';
+  if (dx < 0 && dy >= 0) return 'sw';
+  if (dx >= 0 && dy < 0) return 'ne';
+  return 'nw';
+}
+
 function createDustParticle(): DustParticle {
   return {
     active: false,
@@ -85,14 +105,21 @@ const TURRET_ASSET_BY_ID: Record<TurretId, AssetKey> = {
   TUR_03: 'TURRET_MORTAR',
 };
 
+const TILED_FLIP_MASK = 0x1fffffff;
+
 /**
- * Top-Down 2D Fixed-Arena Renderer (960 x 396 viewport over 1280 x 720 world + 128 x 72 minimap).
+ * Top-Down 2D Fixed-Arena Renderer (responsive wide viewport over 1280 x 720 world + 128 x 72 minimap).
+ * Supports 4-direction cel-shaded unit sprites, independent 360-degree turret rotation,
+ * preallocated Y-sorting, and cached Tiled arena ground rendering with automatic fallbacks.
  */
 export class ArenaRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly assets: AssetLoader;
   private readonly dustPool: ObjectPool<DustParticle>;
+  private readonly ySortQueue: RenderableSortItem[] = [];
+  private readonly ySortPool: RenderableSortItem[] = [];
+  private readonly tiledGroundCache = new Map<ArenaMapId, HTMLCanvasElement>();
   private dpr = 1;
   private logicalW = ARENA_CANVAS_W;
   private logicalH = 540;
@@ -171,6 +198,67 @@ export class ArenaRenderer {
     });
   }
 
+  private pushSortItem(
+    kind: SortableEntityKind,
+    sortY: number,
+    obstacle: ArenaObstacle | null,
+    unit: SupportUnitState | null
+  ): void {
+    const idx = this.ySortQueue.length;
+    let item = this.ySortPool[idx];
+    if (!item) {
+      item = { kind, sortY, obstacle, unit };
+      this.ySortPool[idx] = item;
+    } else {
+      item.kind = kind;
+      item.sortY = sortY;
+      item.obstacle = obstacle;
+      item.unit = unit;
+    }
+    this.ySortQueue.push(item);
+  }
+
+  private resolveWagonAimRad(frame: ArenaRenderFrame, team: TeamAffiliation): number {
+    const wagon = team === 'PLAYER' ? frame.playerWagon : frame.enemyWagon;
+    const foeWagon = team === 'PLAYER' ? frame.enemyWagon : frame.playerWagon;
+
+    if (team === 'PLAYER' && frame.manualLockTargetId) {
+      if (frame.manualLockTargetId === ENEMY_WAGON_TARGET_ID && foeWagon.hp > 0) {
+        return Math.atan2(foeWagon.y - wagon.y, foeWagon.x - wagon.x);
+      }
+      for (let i = 0; i < frame.units.length; i++) {
+        const u = frame.units[i];
+        if (u.id === frame.manualLockTargetId && u.alive) {
+          return Math.atan2(u.y - wagon.y, u.x - wagon.x);
+        }
+      }
+    }
+
+    let bestDistSq = Infinity;
+    let bestRad = wagon.headingRad;
+
+    if (foeWagon.hp > 0) {
+      const dx = foeWagon.x - wagon.x;
+      const dy = foeWagon.y - wagon.y;
+      bestDistSq = dx * dx + dy * dy;
+      bestRad = Math.atan2(dy, dx);
+    }
+
+    for (let i = 0; i < frame.units.length; i++) {
+      const u = frame.units[i];
+      if (!u.alive || u.team === team) continue;
+      const dx = u.x - wagon.x;
+      const dy = u.y - wagon.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestRad = Math.atan2(dy, dx);
+      }
+    }
+
+    return bestRad;
+  }
+
   public render(frame: ArenaRenderFrame): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -184,26 +272,21 @@ export class ArenaRenderer {
 
     const playerTurretEl: ElementType = TURRET_ELEMENT_MAP[frame.playerWagon.equippedTurret];
 
+    // 2. Ground Plane & Terrain Overlays
     this.drawArenaGround(ctx, frame.mapSpec);
     this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
     this.drawCentralObjective(ctx, frame.mapSpec, frame.objective, frame.elapsedSec);
-    this.drawObstacles(ctx, frame.mapSpec);
     this.drawAoeEffects(ctx, frame.combat, frame.elapsedSec);
     this.drawDustParticles(ctx);
 
-    // Draw dead respawn countdown rings first, then alive support units
+    // Draw dead respawn countdown rings on ground plane
     for (let i = 0; i < frame.units.length; i++) {
       if (!frame.units[i].alive) {
         this.drawRespawnGhost(ctx, frame.units[i]);
       }
     }
-    for (let i = 0; i < frame.units.length; i++) {
-      if (frame.units[i].alive) {
-        this.drawSupportUnit(ctx, frame.units[i], playerTurretEl);
-      }
-    }
 
-    // Full-Team 5-Member Solar Survival Aura around Player Wagon
+    // Full-Team 5-Member Solar Survival Aura under Player Wagon
     if (frame.synergy?.getModifiers().fullSynergyActive) {
       this.drawFullSynergySolarAura(
         ctx,
@@ -213,42 +296,73 @@ export class ArenaRenderer {
       );
     }
 
-    // Enemy Captain Wagon (East) or Stage 6 Apophis Boss
-    this.drawWagonEntity(
-      ctx,
-      frame.enemyWagon.x,
-      frame.enemyWagon.y,
-      frame.enemyWagon.headingRad,
-      'ENEMY',
-      frame.enemyWagon.equippedTurret,
-      frame.enemyWagon.hp,
-      frame.enemyWagon.maxHp,
-      frame.enemyWagon.dashRemainSec > 0,
-      frame.enemyWagon.ultActiveSec > 0,
-      frame.enemyWagon.hitFlashSec > 0,
-      Boolean(frame.isBossStage),
-      frame.elapsedSec,
-      playerTurretEl
-    );
+    // 3. Y-Sorted Obstacles, Support Units, Player Wagon & Enemy Wagon (zero-GC preallocated queue)
+    const playerAimRad = this.resolveWagonAimRad(frame, 'PLAYER');
+    const enemyAimRad = this.resolveWagonAimRad(frame, 'ENEMY');
 
-    // Player Captain Wagon (West)
-    this.drawWagonEntity(
-      ctx,
-      frame.playerWagon.x,
-      frame.playerWagon.y,
-      frame.playerWagon.headingRad,
-      'PLAYER',
-      frame.playerWagon.equippedTurret,
-      frame.playerWagon.hp,
-      frame.playerWagon.maxHp,
-      frame.playerWagon.dashRemainSec > 0,
-      frame.playerWagon.ultActiveSec > 0,
-      frame.playerWagon.hitFlashSec > 0,
-      false,
-      frame.elapsedSec,
-      playerTurretEl
-    );
+    this.ySortQueue.length = 0;
+    const obstacles = frame.mapSpec.obstacles;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      this.pushSortItem('OBSTACLE', obs.y + obs.height, obs, null);
+    }
+    for (let i = 0; i < frame.units.length; i++) {
+      const u = frame.units[i];
+      if (u.alive) {
+        this.pushSortItem('UNIT', u.y, null, u);
+      }
+    }
+    this.pushSortItem('ENEMY_WAGON', frame.enemyWagon.y, null, null);
+    this.pushSortItem('PLAYER_WAGON', frame.playerWagon.y, null, null);
 
+    this.ySortQueue.sort((a, b) => a.sortY - b.sortY);
+
+    for (let i = 0; i < this.ySortQueue.length; i++) {
+      const item = this.ySortQueue[i];
+      if (item.kind === 'OBSTACLE' && item.obstacle) {
+        this.drawSingleObstacle(ctx, item.obstacle, frame.mapSpec);
+      } else if (item.kind === 'UNIT' && item.unit) {
+        this.drawSupportUnit(ctx, item.unit, playerTurretEl);
+      } else if (item.kind === 'ENEMY_WAGON') {
+        this.drawWagonEntity(
+          ctx,
+          frame.enemyWagon.x,
+          frame.enemyWagon.y,
+          frame.enemyWagon.headingRad,
+          enemyAimRad,
+          'ENEMY',
+          frame.enemyWagon.equippedTurret,
+          frame.enemyWagon.hp,
+          frame.enemyWagon.maxHp,
+          frame.enemyWagon.dashRemainSec > 0,
+          frame.enemyWagon.ultActiveSec > 0,
+          frame.enemyWagon.hitFlashSec > 0,
+          Boolean(frame.isBossStage),
+          frame.elapsedSec,
+          playerTurretEl
+        );
+      } else if (item.kind === 'PLAYER_WAGON') {
+        this.drawWagonEntity(
+          ctx,
+          frame.playerWagon.x,
+          frame.playerWagon.y,
+          frame.playerWagon.headingRad,
+          playerAimRad,
+          'PLAYER',
+          frame.playerWagon.equippedTurret,
+          frame.playerWagon.hp,
+          frame.playerWagon.maxHp,
+          frame.playerWagon.dashRemainSec > 0,
+          frame.playerWagon.ultActiveSec > 0,
+          frame.playerWagon.hitFlashSec > 0,
+          false,
+          frame.elapsedSec,
+          playerTurretEl
+        );
+      }
+    }
+
+    // 4. Foreground Combat Overlays
     this.drawManualLockReticle(ctx, frame);
     if (frame.synergy) {
       this.drawSynergyBeams(ctx, frame.synergy);
@@ -258,7 +372,7 @@ export class ArenaRenderer {
 
     ctx.restore();
 
-    // Sudden Death screen vignette
+    // 5. Screen-Space Overlays
     if (frame.suddenDeathActive) {
       const pulse = 0.12 + 0.08 * Math.sin(frame.elapsedSec * 5);
       ctx.strokeStyle = `rgba(220, 38, 38, ${pulse.toFixed(2)})`;
@@ -266,11 +380,110 @@ export class ArenaRenderer {
       ctx.strokeRect(5, 5, this.logicalW - 10, this.logicalH - 10);
     }
 
-    // 2. Top-Right 128x72 Real-Time Minimap
+    this.drawOffscreenEnemyIndicator(ctx, frame);
     this.drawMinimap(ctx, frame);
   }
 
+  private renderTiledTileLayer(
+    targetCtx: CanvasRenderingContext2D,
+    layer: TiledTileLayer,
+    tiledMap: TiledMapData,
+    tilesetImg: HTMLImageElement
+  ): void {
+    const tileset = tiledMap.tilesets[0];
+    const firstgid = tileset?.firstgid ?? 1;
+    const tw = tileset?.tilewidth ?? tiledMap.tilewidth;
+    const th = tileset?.tileheight ?? tiledMap.tileheight;
+    const cols = tileset?.columns && tileset.columns > 0
+      ? tileset.columns
+      : Math.max(1, Math.floor(tilesetImg.naturalWidth / tw));
+    const margin = tileset?.margin ?? 0;
+    const spacing = tileset?.spacing ?? 0;
+
+    targetCtx.save();
+    targetCtx.globalAlpha = layer.opacity;
+    const mapW = layer.width;
+    const data = layer.data;
+    for (let i = 0; i < data.length; i++) {
+      const rawGid = data[i] & TILED_FLIP_MASK;
+      if (rawGid < firstgid) continue;
+      const localId = rawGid - firstgid;
+      const sx = margin + (localId % cols) * (tw + spacing);
+      const sy = margin + Math.floor(localId / cols) * (th + spacing);
+      const dx = (i % mapW) * tiledMap.tilewidth;
+      const dy = Math.floor(i / mapW) * tiledMap.tileheight;
+      targetCtx.drawImage(tilesetImg, sx, sy, tw, th, dx, dy, tiledMap.tilewidth, tiledMap.tileheight);
+    }
+    targetCtx.restore();
+  }
+
+  private drawTiledLayersToContext(
+    targetCtx: CanvasRenderingContext2D,
+    tiledMap: TiledMapData,
+    tilesetImg: HTMLImageElement
+  ): void {
+    targetCtx.fillStyle = tiledMap.backgroundcolor ?? '#78502a';
+    targetCtx.fillRect(0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
+
+    for (let i = 0; i < tiledMap.layers.length; i++) {
+      const layer = tiledMap.layers[i];
+      if (!layer.visible || layer.type !== 'tilelayer') continue;
+      if (layer.name === 'ground' || layer.name === 'props_decor') {
+        this.renderTiledTileLayer(targetCtx, layer, tiledMap, tilesetImg);
+      }
+    }
+  }
+
+  private getOrBuildTiledGroundCanvas(
+    mapSpec: ArenaMapSpec,
+    tiledMap: TiledMapData,
+    tilesetImg: HTMLImageElement
+  ): HTMLCanvasElement | null {
+    const cached = this.tiledGroundCache.get(mapSpec.id);
+    if (cached) return cached;
+    if (typeof document === 'undefined') return null;
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = ARENA_WORLD_WIDTH;
+    offscreen.height = ARENA_WORLD_HEIGHT;
+    const offCtx = offscreen.getContext('2d');
+    if (!offCtx) return null;
+
+    this.drawTiledLayersToContext(offCtx, tiledMap, tilesetImg);
+    this.tiledGroundCache.set(mapSpec.id, offscreen);
+    return offscreen;
+  }
+
   private drawArenaGround(ctx: CanvasRenderingContext2D, mapSpec: ArenaMapSpec): void {
+    const tiledMap = this.assets.getTiledMap(mapSpec.id);
+    const tilesetImg = this.assets.getTiledTilesetImage();
+
+    if (tiledMap && tilesetImg) {
+      const cachedCanvas = this.getOrBuildTiledGroundCanvas(mapSpec, tiledMap, tilesetImg);
+      if (cachedCanvas) {
+        ctx.drawImage(cachedCanvas, 0, 0);
+      } else {
+        this.drawTiledLayersToContext(ctx, tiledMap, tilesetImg);
+      }
+
+      // Center symmetry line X=640
+      ctx.save();
+      ctx.setLineDash([8, 8]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ARENA_WORLD_WIDTH * 0.5, 16);
+      ctx.lineTo(ARENA_WORLD_WIDTH * 0.5, ARENA_WORLD_HEIGHT - 16);
+      ctx.stroke();
+      ctx.restore();
+
+      // Arena Boundary Wall
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, ARENA_WORLD_WIDTH - 4, ARENA_WORLD_HEIGHT - 4);
+      return;
+    }
+
     const grad = ctx.createLinearGradient(0, 0, ARENA_WORLD_WIDTH, 0);
     grad.addColorStop(0, mapSpec.palette.groundAccent);
     grad.addColorStop(0.5, mapSpec.palette.groundBase);
@@ -442,12 +655,6 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawObstacles(ctx: CanvasRenderingContext2D, mapSpec: ArenaMapSpec): void {
-    for (const obs of mapSpec.obstacles) {
-      this.drawSingleObstacle(ctx, obs, mapSpec);
-    }
-  }
-
   private drawSingleObstacle(
     ctx: CanvasRenderingContext2D,
     obs: ArenaObstacle,
@@ -517,6 +724,7 @@ export class ArenaRenderer {
     x: number,
     y: number,
     headingRad: number,
+    aimRad: number,
     team: TeamAffiliation,
     equippedTurret: WagonTurretType,
     hp: number,
@@ -554,10 +762,15 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // 3. Wagon Sprite (or Stage 6 Apophis Sandworm Boss sprite)
+    // 3. Wagon Sprite (Stage 6 Boss keeps BOSS_SANDWORM; normal wagons use 4-direction cel-shaded sheet + independent rotating turret)
     const bossAsset = isBoss ? this.assets.getImage('BOSS_SANDWORM') : null;
-    const bodyAsset = this.assets.getImage('SANDWALKER_BODY');
-    const turretAsset = this.assets.getImage(TURRET_ASSET_BY_ID[turretId]);
+    const facingDir = radToFacingDir4(headingRad);
+    const dirBodyAsset = !isBoss
+      ? this.assets.getDirectionalImage(team === 'PLAYER' ? 'sandwalker' : 'enemy_carriage', facingDir)
+      : null;
+
+    let hpBarOffsetY = isBoss ? 62 : 48;
+
     if (bossAsset) {
       ctx.save();
       ctx.translate(x, y);
@@ -569,10 +782,10 @@ export class ArenaRenderer {
       ctx.scale(-1, 1);
       ctx.drawImage(bossAsset, -58, -58, 116, 112);
       ctx.restore();
-    } else if (bodyAsset) {
+    } else if (dirBodyAsset) {
+      hpBarOffsetY = 68;
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(headingRad);
       if (dashActive) {
         ctx.shadowColor = '#fbbf24';
         ctx.shadowBlur = 16;
@@ -580,24 +793,57 @@ export class ArenaRenderer {
       if (hitFlash) {
         ctx.globalAlpha = 0.72;
       }
-      // Mirror horizontally if Enemy wagon uses same sprite
-      if (team === 'ENEMY') {
-        ctx.scale(1, -1);
-      }
-      ctx.drawImage(bodyAsset, -46, -34, 92, 68);
-      if (turretAsset) {
-        ctx.drawImage(turretAsset, -12, -16, 44, 32);
+      // Draw upright 4-direction carriage aligned to bottom-center pivot (0.5, 1.0) at (x, y + 26)
+      ctx.drawImage(dirBodyAsset, -52, -78, 104, 104);
+
+      const turretModule = this.assets.getTurretModuleImage(turretId);
+      if (turretModule) {
+        ctx.save();
+        ctx.translate(0, -16);
+        ctx.rotate(aimRad);
+        const turretSize = 52;
+        ctx.drawImage(
+          turretModule,
+          -turretSize * 0.3,
+          -turretSize * 0.5,
+          turretSize,
+          turretSize
+        );
+        ctx.restore();
       }
       ctx.restore();
     } else {
-      drawTopDownWagonFallback(ctx, x, y, headingRad, team, turretId, dashActive, hitFlash);
+      const legacyBodyAsset = this.assets.getImage('SANDWALKER_BODY');
+      const legacyTurretAsset = this.assets.getImage(TURRET_ASSET_BY_ID[turretId]);
+      if (legacyBodyAsset) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(headingRad);
+        if (dashActive) {
+          ctx.shadowColor = '#fbbf24';
+          ctx.shadowBlur = 16;
+        }
+        if (hitFlash) {
+          ctx.globalAlpha = 0.72;
+        }
+        if (team === 'ENEMY') {
+          ctx.scale(1, -1);
+        }
+        ctx.drawImage(legacyBodyAsset, -46, -34, 92, 68);
+        if (legacyTurretAsset) {
+          ctx.drawImage(legacyTurretAsset, -12, -16, 44, 32);
+        }
+        ctx.restore();
+      } else {
+        drawTopDownWagonFallback(ctx, x, y, headingRad, team, turretId, dashActive, hitFlash);
+      }
     }
 
     // 4. World-space crisp HP Bar above Wagon / Boss
     const barW = isBoss ? 92 : 72;
     const barH = isBoss ? 8 : 7;
     const bx = x - barW * 0.5;
-    const by = y - (isBoss ? 62 : 48);
+    const by = y - hpBarOffsetY;
     const hpRatio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
@@ -621,6 +867,69 @@ export class ArenaRenderer {
       ctx.fillStyle = '#dbeafe';
       ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} ${baseTag}`, x, by - 4);
     }
+  }
+
+  private drawOffscreenEnemyIndicator(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
+    const ew = frame.enemyWagon;
+    if (ew.hp <= 0) return;
+
+    const sx = ew.x - frame.camX;
+    const sy = ew.y - frame.camY;
+    if (sx >= 0 && sx <= this.logicalW && sy >= 0 && sy <= this.logicalH) {
+      return;
+    }
+
+    const cx = this.logicalW * 0.5;
+    const cy = this.logicalH * 0.5;
+    const angle = Math.atan2(sy - cy, sx - cx);
+
+    const padX = 34;
+    const minY = 74;
+    const maxY = this.logicalH - 102;
+    const minX = padX;
+    const maxX = this.logicalW - padX;
+
+    let ix = Math.max(minX, Math.min(maxX, sx));
+    let iy = Math.max(minY, Math.min(maxY, sy));
+
+    // Avoid overlapping the top-right minimap (width 128, height 72 at x = logicalW - 140, y = 62)
+    const minimapLeft = this.logicalW - MINIMAP_WIDTH - 24;
+    const minimapBottom = 62 + MINIMAP_HEIGHT + 16;
+    if (ix >= minimapLeft && iy < minimapBottom) {
+      iy = minimapBottom;
+    }
+
+    const pulse = 0.78 + 0.22 * Math.sin(frame.elapsedSec * 7);
+
+    ctx.save();
+    ctx.translate(ix, iy);
+
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#ef4444';
+    ctx.strokeStyle = '#7f1d1d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-9, -9);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-9, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    const tag = frame.isBossStage ? '보스' : '적 마차';
+    const labelY = iy < 100 ? 22 : -15;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(tag, 0, labelY);
+    ctx.fillStyle = '#fecaca';
+    ctx.fillText(tag, 0, labelY);
+    ctx.restore();
   }
 
   private drawMinimap(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
@@ -788,28 +1097,54 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    const assetKey =
-      u.team === 'ENEMY' ? ENEMY_UNIT_DISPLAY_SPECS[u.charId].assetKey : spec.assetKey;
-    const img = this.assets.getImage(assetKey);
-    if (img) {
+    const dirRad = Math.hypot(u.vx, u.vy) > 5 ? Math.atan2(u.vy, u.vx) : u.facingRad;
+    const facingDir = radToFacingDir4(dirRad);
+
+    const enemyDisplaySpec = ENEMY_UNIT_DISPLAY_SPECS[u.charId];
+    const dirImg =
+      u.team === 'PLAYER'
+        ? this.assets.getDirectionalImage(u.charId, facingDir)
+        : enemyDisplaySpec.assetKey === 'ENEMY_RAIDER'
+          ? this.assets.getDirectionalImage('sand_raider', facingDir)
+          : null;
+
+    let hpOffsetY = 29;
+
+    if (dirImg) {
+      hpOffsetY = 46;
       ctx.save();
       ctx.translate(u.x, u.y);
       if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
       if (u.team === 'ENEMY') {
         ctx.shadowColor = 'rgba(239, 68, 68, 0.75)';
         ctx.shadowBlur = 8;
-        ctx.scale(-1, 1);
       }
-      ctx.drawImage(img, -20, -24, 40, 44);
+      // 4-direction sprite with bottom-center pivot (0.5, 1.0) at (u.x, u.y + 10) — no horizontal flip
+      ctx.drawImage(dirImg, -26, -42, 52, 52);
       ctx.restore();
     } else {
-      drawTopDownUnitFallback(
-        ctx,
-        u.x,
-        u.y,
-        u.hitFlashSec > 0 ? '#ffffff' : u.team === 'ENEMY' ? '#dc2626' : spec.colorHex,
-        u.radius
-      );
+      const assetKey = u.team === 'ENEMY' ? enemyDisplaySpec.assetKey : spec.assetKey;
+      const legacyImg = this.assets.getImage(assetKey);
+      if (legacyImg) {
+        ctx.save();
+        ctx.translate(u.x, u.y);
+        if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
+        if (u.team === 'ENEMY') {
+          ctx.shadowColor = 'rgba(239, 68, 68, 0.75)';
+          ctx.shadowBlur = 8;
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(legacyImg, -20, -24, 40, 44);
+        ctx.restore();
+      } else {
+        drawTopDownUnitFallback(
+          ctx,
+          u.x,
+          u.y,
+          u.hitFlashSec > 0 ? '#ffffff' : u.team === 'ENEMY' ? '#dc2626' : spec.colorHex,
+          u.radius
+        );
+      }
     }
 
     if (u.weakMarkRemainSec > 0) {
@@ -826,7 +1161,7 @@ export class ArenaRenderer {
     const barW = 36;
     const barH = 4;
     const bx = u.x - barW * 0.5;
-    const by = u.y - 29;
+    const by = u.y - hpOffsetY;
     const ratio = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 0;
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
