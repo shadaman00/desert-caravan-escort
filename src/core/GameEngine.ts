@@ -225,7 +225,7 @@ export class GameEngine {
               ? this.lastPlayedStage + 1
               : this.lastPlayedStage
           ),
-        onOpenCamp: () => this.openCamp('WAGON'),
+        onOpenCamp: () => this.openCamp('FORMATION'),
         onOpenFormation: () => this.openCamp('FORMATION'),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),
@@ -663,7 +663,7 @@ export class GameEngine {
     this.syncHudSnapshot();
   }
 
-  public openCamp(initialTab: CampTabId = 'WAGON'): void {
+  public openCamp(initialTab: CampTabId = 'FORMATION'): void {
     void this.audioManager.unlockOnUserGesture();
     this.hud.setCampTab(initialTab);
     this.transitionScene('CAMP');

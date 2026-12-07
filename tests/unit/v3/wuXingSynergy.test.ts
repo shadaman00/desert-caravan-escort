@@ -327,16 +327,18 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     const initSave = createInitialArenaSaveStateV3();
     const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
     const oasisSpec: EnemyStageSynergySpec = getEnemyStageSynergySpec('ARENA_OASIS', 1);
-    expect(oasisSpec.coreElement).toBe('OASIS');
+    // SSOT: Stage 1 enemy leader is STEEL -> counter is SUN (LASER)
+    expect(oasisSpec.coreElement).toBe('STEEL');
+    expect(oasisSpec.counterElement).toBe('SUN');
 
     const playerWagon = new WagonController({
       spawnX: PLAYER_SPAWN.x,
       spawnY: PLAYER_SPAWN.y,
       engineLv: 1,
       armorLv: 1,
-      equippedTurret: 'MORTAR',
+      equippedTurret: 'LASER',
     });
-    // Put enemy wagon well within MORTAR range
+    // Put enemy wagon well within LASER range
     const enemyWagon = new WagonController({
       spawnX: PLAYER_SPAWN.x + 220,
       spawnY: PLAYER_SPAWN.y,
@@ -361,16 +363,29 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
 
     let mods = synergy.getModifiers();
-    expect(mods.enemyCoreElement).toBe('OASIS');
+    expect(mods.enemyCoreElement).toBe('STEEL');
     const coreUnitId = mods.enemyCoreSupportUnitId;
     expect(coreUnitId).toBeTruthy();
     expect(mods.enemyLinkActive).toBe(true);
     expect(mods.enemyLinkBroken).toBe(false);
     expect(mods.enemyWagonDmgReduction).toBeGreaterThan(0);
 
-    // MORTAR is SAND element, which counters OASIS (+30% Armor Break)
+    // Move enemy escorts slightly off the direct firing line so LASER hits enemyWagon directly
+    for (const u of squadAI.getMutableUnits()) {
+      if (u.team === 'ENEMY') {
+        u.y = PLAYER_SPAWN.y - 110;
+      }
+    }
+
+    // LASER is SUN element, which counters STEEL (+30% Armor Break)
     const combat = new ArenaCombatSystem();
     combat.reset();
+    combat.selectManualTargetAtWorld(
+      enemyWagon.getState().x,
+      enemyWagon.getState().y,
+      enemyWagon.getState(),
+      squadAI.getUnits()
+    );
     let sawArmorBreak = false;
     for (let i = 0; i < 60; i++) {
       synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
@@ -412,5 +427,28 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     expect(detail.formation.name).toBe(FORMATION_COMBO_SPEC.name);
     expect(detail.strongAgainst).toBe(ELEMENT_COUNTER_MAP[CHARACTER_ELEMENT_MAP.sera]);
     expect(detail.weakAgainst).toBeDefined();
+  });
+
+  it('keeps getStageEnemyScout and getEnemyStageSynergySpec synchronized via SSOT across stages 1-8', () => {
+    const mapByStage = (s: number) =>
+      s <= 2 ? 'ARENA_OASIS' : s <= 5 ? 'ARENA_CANYON' : 'ARENA_TEMPLE';
+
+    for (let s = 1; s <= 8; s++) {
+      const scout = getStageEnemyScout(s);
+      const spec = getEnemyStageSynergySpec(mapByStage(s), s);
+      expect(spec.coreElement).toBe(scout.leaderElement);
+      expect(spec.counterElement).toBe(scout.recommendedCounter);
+      expect(spec.counterTurret).toBe(scout.recommendedTurret);
+      expect(ELEMENT_COUNTER_MAP[spec.counterElement]).toBe(spec.coreElement);
+    }
+
+    // Stage 4: Canyon WIND core -> only STEEL (sera / HARPOON) counters it, not OASIS (aziz)
+    const stage4Scout = getStageEnemyScout(4);
+    const stage4Spec = getEnemyStageSynergySpec('ARENA_CANYON', 4);
+    expect(stage4Spec.coreElement).toBe('WIND');
+    expect(stage4Spec.counterElement).toBe('STEEL');
+    expect(stage4Spec.counterTurret).toBe('HARPOON');
+    expect(CHARACTER_ELEMENT_MAP.sera).toBe(stage4Scout.recommendedCounter);
+    expect(CHARACTER_ELEMENT_MAP.aziz).not.toBe(stage4Scout.recommendedCounter);
   });
 });

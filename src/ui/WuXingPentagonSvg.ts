@@ -51,6 +51,9 @@ export function createWuXingPentagonWidget(options: {
   const svg = createSvgEl('svg');
   svg.setAttribute('viewBox', compact ? '-4 -4 108 108' : '-12 -12 124 124');
   svg.setAttribute('class', compact ? 'wuxing-svg is-compact' : 'wuxing-svg is-full');
+  if (!compact) {
+    svg.setAttribute('aria-label', '오행 상생·상극도');
+  }
   if (options.testId) {
     svg.dataset.testid = options.testId;
   }
@@ -187,6 +190,7 @@ export function createWuXingPentagonWidget(options: {
         const isBroken = !active && (aBroken || bBroken);
         entry.line.classList.toggle('is-active', active);
         entry.line.classList.toggle('is-broken', isBroken);
+        entry.line.classList.toggle('is-inactive', !active && !isBroken);
         entry.line.setAttribute(
           'stroke',
           active ? entry.colorHex : isBroken ? '#ef4444' : 'rgba(148,163,184,0.28)'

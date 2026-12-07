@@ -173,6 +173,7 @@ export class ArenaHudOverlay {
   private readonly lobbyPairsRow: HTMLElement;
   private readonly lobbyScoutEl: HTMLElement;
   private readonly openCampBtn: HTMLButtonElement;
+  private readonly campSupplyBadgeEl: HTMLElement;
   private readonly titleFullscreenBtn: HTMLButtonElement;
   private lastLobbyRenderKey = '';
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
@@ -424,8 +425,32 @@ export class ArenaHudOverlay {
     `;
 
     const heroStrip = document.createElement('div');
-    heroStrip.className = 'arena-title-hero-strip';
+    heroStrip.className = 'arena-title-hero-strip is-clickable';
     heroStrip.dataset.testid = 'lobby-hero-strip';
+    heroStrip.setAttribute('role', 'button');
+    heroStrip.tabIndex = 0;
+    heroStrip.title = '클릭하여 원정대 정비소 > 출전 편성으로 이동';
+
+    const stripHeader = document.createElement('div');
+    stripHeader.className = 'arena-lobby-strip-header';
+    stripHeader.innerHTML = `
+      <span class="arena-lobby-strip-title">현재 출전 5인 편성</span>
+      <span class="arena-lobby-edit-link" data-testid="btn-lobby-edit-formation">편성 변경 &gt;</span>
+    `;
+    const onHeroStripClick = () => this.callbacks.onOpenFormation();
+    const onHeroStripKey = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.callbacks.onOpenFormation();
+      }
+    };
+    heroStrip.addEventListener('click', onHeroStripClick);
+    heroStrip.addEventListener('keydown', onHeroStripKey);
+    this.cleanups.push(() => {
+      heroStrip.removeEventListener('click', onHeroStripClick);
+      heroStrip.removeEventListener('keydown', onHeroStripKey);
+    });
+
     const avatarsRow = document.createElement('div');
     avatarsRow.className = 'arena-title-avatars';
     this.lobbyAvatarsRow = avatarsRow;
@@ -453,7 +478,7 @@ export class ArenaHudOverlay {
     pairsRow.className = 'arena-lobby-pairs';
     this.lobbyPairsRow = pairsRow;
 
-    heroStrip.append(avatarsRow, lobbyStatsRow, pairsRow);
+    heroStrip.append(stripHeader, avatarsRow, lobbyStatsRow, pairsRow);
     lobbyLeft.appendChild(heroStrip);
 
     const lobbyRight = document.createElement('div');
@@ -468,18 +493,19 @@ export class ArenaHudOverlay {
     mapRow.className = 'arena-map-selector';
     mapRow.dataset.testid = 'title-map-selector';
 
-    const MAP_TIER_LABELS: Record<ArenaMapId, string> = {
-      ARENA_OASIS: '사막 오아시스 (S1-2)',
-      ARENA_CANYON: '붉은 협곡 (S3-5)',
-      ARENA_TEMPLE: '모래폭풍 신전 (S6 보스)',
+    const MAP_SEGMENT_LABELS: Record<ArenaMapId, { short: string; title: string }> = {
+      ARENA_OASIS: { short: '오아시스', title: '사막 오아시스 (Stage 1-2)' },
+      ARENA_CANYON: { short: '붉은 협곡', title: '붉은 협곡 (Stage 3-5)' },
+      ARENA_TEMPLE: { short: '모래폭풍 신전', title: '모래폭풍 신전 (Stage 6 보스)' },
     };
 
-    const addMapBtn = (id: ArenaMapId | 'AUTO', label: string) => {
+    const addMapBtn = (id: ArenaMapId | 'AUTO', label: string, tip: string) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'arena-map-btn';
       b.dataset.testid = `btn-map-${id}`;
       b.textContent = label;
+      b.title = tip;
       const onClick = () => this.callbacks.onSelectMap(id);
       b.addEventListener('click', onClick);
       this.cleanups.push(() => b.removeEventListener('click', onClick));
@@ -487,9 +513,10 @@ export class ArenaHudOverlay {
       mapRow.appendChild(b);
     };
 
-    addMapBtn('AUTO', '스테이지 자동');
+    addMapBtn('AUTO', '자동', '현재 스테이지에 맞는 아레나 자동 선택');
     for (const mapId of ARENA_MAP_ORDER) {
-      addMapBtn(mapId, MAP_TIER_LABELS[mapId] ?? ARENA_MAP_SPECS[mapId].name);
+      const seg = MAP_SEGMENT_LABELS[mapId];
+      addMapBtn(mapId, seg?.short ?? ARENA_MAP_SPECS[mapId].name, seg?.title ?? ARENA_MAP_SPECS[mapId].name);
     }
 
     const titleActions = document.createElement('div');
@@ -497,27 +524,25 @@ export class ArenaHudOverlay {
 
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
-    startBtn.className = 'arena-primary-btn';
+    startBtn.className = 'arena-primary-btn arena-start-match-btn';
     startBtn.dataset.testid = 'btn-start-match';
     startBtn.textContent = '전장 출전 시작';
     const onStartClick = () => this.callbacks.onStartMatch();
     startBtn.addEventListener('click', onStartClick);
     this.cleanups.push(() => startBtn.removeEventListener('click', onStartClick));
 
-    const openFormationBtn = document.createElement('button');
-    openFormationBtn.type = 'button';
-    openFormationBtn.className = 'arena-secondary-btn arena-formation-btn';
-    openFormationBtn.dataset.testid = 'btn-open-formation';
-    openFormationBtn.textContent = '출전 편성 · 오행도';
-    const onOpenFormationClick = () => this.callbacks.onOpenFormation();
-    openFormationBtn.addEventListener('click', onOpenFormationClick);
-    this.cleanups.push(() => openFormationBtn.removeEventListener('click', onOpenFormationClick));
-
     const openCampBtn = document.createElement('button');
     openCampBtn.type = 'button';
-    openCampBtn.className = 'arena-secondary-btn';
+    openCampBtn.className = 'arena-secondary-btn arena-open-camp-btn';
     openCampBtn.dataset.testid = 'btn-open-camp';
-    openCampBtn.textContent = '원정대 정비소';
+    const openCampLabel = document.createElement('span');
+    openCampLabel.className = 'arena-open-camp-label';
+    openCampLabel.textContent = '원정대 정비소';
+    const campSupplyBadge = document.createElement('span');
+    campSupplyBadge.className = 'arena-supply-badge hidden';
+    campSupplyBadge.dataset.testid = 'camp-supply-badge';
+    this.campSupplyBadgeEl = campSupplyBadge;
+    openCampBtn.append(openCampLabel, campSupplyBadge);
     this.openCampBtn = openCampBtn;
     const onOpenCampClick = () => this.callbacks.onOpenCamp();
     openCampBtn.addEventListener('click', onOpenCampClick);
@@ -525,18 +550,19 @@ export class ArenaHudOverlay {
 
     const titleFsBtn = document.createElement('button');
     titleFsBtn.type = 'button';
-    titleFsBtn.className = 'arena-secondary-btn arena-fullscreen-btn';
+    titleFsBtn.className = 'arena-fullscreen-corner-btn';
     titleFsBtn.dataset.testid = 'btn-title-fullscreen';
     titleFsBtn.title = '전체화면 전환 (V)';
-    titleFsBtn.textContent = '⛶ 전체화면';
+    titleFsBtn.setAttribute('aria-label', '전체화면 전환');
+    titleFsBtn.textContent = '⛶';
     this.titleFullscreenBtn = titleFsBtn;
     const onTitleFsClick = () => this.callbacks.onFullscreenToggle();
     titleFsBtn.addEventListener('click', onTitleFsClick);
     this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
 
-    titleActions.append(startBtn, openFormationBtn, openCampBtn, titleFsBtn);
+    titleActions.append(startBtn, openCampBtn);
     lobbyRight.append(scoutCard, mapRow, titleActions);
-    titleCard.append(lobbyLeft, lobbyRight);
+    titleCard.append(titleFsBtn, lobbyLeft, lobbyRight);
     titleOverlay.appendChild(titleCard);
     layer2.appendChild(titleOverlay);
 
@@ -960,8 +986,10 @@ export class ArenaHudOverlay {
     const chests = snap.saveState.currencies.unopenedChests;
     const totalChests = chests.common + chests.rare + chests.legend + st.dailyFreeChestsRemaining;
     this.openCampBtn.classList.toggle('has-chest-alert', totalChests > 0);
-    this.openCampBtn.textContent =
-      totalChests > 0 ? `원정대 정비소 · 보급 ${totalChests}` : '원정대 정비소';
+    this.campSupplyBadgeEl.classList.toggle('hidden', totalChests <= 0);
+    if (totalChests > 0) {
+      this.campSupplyBadgeEl.textContent = `보급 ${totalChests}`;
+    }
 
     // Non-blocking 2s Tactical Briefing & Top-Center Hook Banner
     const showBriefing = snap.scene === 'MATCH' && Boolean(snap.tacticalBriefingText);
@@ -1000,7 +1028,8 @@ export class ArenaHudOverlay {
       ? `서든데스 ${formatTimer(snap.remainingMatchSec)}`
       : formatTimer(snap.remainingMatchSec);
     this.matchTimerEl.classList.toggle('is-sudden-death', snap.suddenDeathActive);
-    this.titleFullscreenBtn.textContent = snap.fullscreenActive ? '⤢ 창모드' : '⛶ 전체화면';
+    this.titleFullscreenBtn.textContent = snap.fullscreenActive ? '⤢' : '⛶';
+    this.titleFullscreenBtn.title = snap.fullscreenActive ? '창모드 전환 (V)' : '전체화면 전환 (V)';
     this.titleFullscreenBtn.classList.toggle('is-active', snap.fullscreenActive);
 
     // Zone 3 Status, Live Wu Xing Pentagon Wheel & Synergy Chips

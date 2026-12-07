@@ -34,6 +34,7 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
 
     await page.goto('/');
     await page.getByTestId('btn-open-camp').click();
+    await page.getByTestId('camp-tab-wagon').click();
 
     // Activate 30% discount ad & upgrade Armor (90G -> 63G, leaving 237G from 300G)
     await page.getByTestId('btn-ad-discount').click();

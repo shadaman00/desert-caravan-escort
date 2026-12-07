@@ -302,7 +302,7 @@ export class SynergySystem {
     comboActiveRemainSec: 0,
     comboAllyAtkSpeedMult: 1.0,
     comboEnemyDefReduction: 0,
-    enemyCoreElement: 'OASIS',
+    enemyCoreElement: 'STEEL',
     enemyLinkName: '신기루 수막 링크',
     enemyLinkActive: false,
     enemyLinkBroken: false,
@@ -359,7 +359,7 @@ export class SynergySystem {
     this.modifiers.comboActiveRemainSec = 0;
     this.modifiers.comboAllyAtkSpeedMult = 1.0;
     this.modifiers.comboEnemyDefReduction = 0;
-    this.modifiers.enemyCoreElement = 'OASIS';
+    this.modifiers.enemyCoreElement = 'STEEL';
     this.modifiers.enemyLinkName = '신기루 수막 링크';
     this.modifiers.enemyLinkActive = false;
     this.modifiers.enemyLinkBroken = false;

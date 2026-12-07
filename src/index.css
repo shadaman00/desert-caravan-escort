@@ -232,6 +232,7 @@ body,
 
 /* Full-Viewport Main Lobby Card */
 .arena-lobby-card {
+  position: relative;
   width: min(1080px, 95vw);
   max-height: calc(100dvh - 28px);
   padding: 18px 22px;
@@ -243,6 +244,36 @@ body,
   grid-template-columns: 1.12fr 1fr;
   gap: 18px;
   overflow-y: auto;
+}
+
+.arena-fullscreen-corner-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(250, 204, 21, 0.42);
+  background: rgba(15, 23, 42, 0.88);
+  color: #fde68a;
+  font-size: 16px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.arena-fullscreen-corner-btn:hover {
+  border-color: #facc15;
+  background: rgba(30, 41, 59, 0.96);
+}
+
+.arena-fullscreen-corner-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.48);
+  color: #bae6fd;
 }
 
 .arena-lobby-left,
@@ -260,6 +291,7 @@ body,
 .arena-lobby-right {
   text-align: left;
   padding-left: 14px;
+  padding-top: 26px;
   border-left: 1px solid rgba(250, 204, 21, 0.22);
 }
 
@@ -274,6 +306,35 @@ body,
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.arena-title-hero-strip.is-clickable {
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.arena-title-hero-strip.is-clickable:hover {
+  border-color: #facc15;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.24);
+}
+
+.arena-lobby-strip-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arena-lobby-strip-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+.arena-lobby-edit-link {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #5eead4;
 }
 
 .arena-title-avatars {
@@ -384,25 +445,37 @@ body,
 }
 
 .arena-title-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 10px;
 }
 
-.arena-formation-btn {
-  border-color: rgba(45, 212, 191, 0.65);
-  color: #99f6e4;
+.arena-start-match-btn {
+  min-height: 46px;
 }
 
-.arena-fullscreen-btn {
-  border-color: rgba(250, 204, 21, 0.45);
-  color: #fde68a;
+.arena-open-camp-btn {
+  position: relative;
+  min-height: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.arena-fullscreen-btn.is-active {
-  border-color: #38bdf8;
-  background: rgba(14, 116, 144, 0.42);
-  color: #bae6fd;
+.arena-supply-badge {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #dc2626;
+  border: 1.5px solid #fef2f2;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.65);
+  white-space: nowrap;
 }
 
 .arena-title-avatar {
@@ -566,26 +639,32 @@ body,
 }
 
 .arena-map-selector {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.28);
 }
 
 .arena-map-btn {
-  padding: 6px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  background: rgba(30, 41, 59, 0.85);
-  color: #e2e8f0;
+  padding: 6px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 800;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .arena-map-btn.is-active {
   border-color: #facc15;
-  background: rgba(217, 119, 6, 0.35);
+  background: rgba(217, 119, 6, 0.38);
   color: #fef08a;
 }
 
@@ -743,8 +822,8 @@ body,
 }
 
 .wuxing-svg.is-full {
-  width: 196px;
-  height: 196px;
+  width: 156px;
+  height: 156px;
   flex-shrink: 0;
 }
 
@@ -771,9 +850,15 @@ body,
   transition: stroke 160ms ease, opacity 160ms ease;
 }
 
+.wuxing-pair-edge.is-inactive {
+  opacity: 0.22;
+  stroke-width: 1.5;
+}
+
 .wuxing-pair-edge.is-active {
-  stroke-width: 3.2;
-  filter: drop-shadow(0 0 3px var(--pair-color, #facc15));
+  stroke-width: 3.4;
+  opacity: 1;
+  filter: drop-shadow(0 0 4px var(--pair-color, #facc15));
 }
 
 @keyframes wuxingBrokenPulse {
@@ -1236,13 +1321,7 @@ body,
   color: #cbd5e1;
 }
 
-/* Phase 4: Title Actions, Result Rewards & CampUpgradeModal */
-.arena-title-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
+/* Phase 4 + v3.5 Zero-Scroll Consolidated 3-Tab CampUpgradeModal */
 .arena-result-rewards {
   font-size: 12.5px;
   font-weight: 800;
@@ -1254,25 +1333,26 @@ body,
 }
 
 .camp-modal-shell {
+  position: relative;
   width: min(1140px, 95vw);
-  height: min(610px, calc(100dvh - 20px));
-  padding: 12px 16px;
+  height: min(650px, calc(100dvh - 18px));
+  padding: 10px 14px;
   border-radius: 16px;
   background: linear-gradient(180deg, rgba(28, 22, 16, 0.98) 0%, rgba(15, 23, 42, 0.98) 100%);
   border: 1px solid rgba(250, 204, 21, 0.48);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .camp-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   border-bottom: 1px solid rgba(250, 204, 21, 0.24);
-  padding-bottom: 6px;
+  padding-bottom: 5px;
 }
 
 .camp-title-group {
@@ -1282,7 +1362,7 @@ body,
 }
 
 .camp-heading {
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 900;
   color: #fef08a;
 }
@@ -1314,7 +1394,7 @@ body,
 }
 
 .camp-res-pill {
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: 8px;
   background: rgba(30, 41, 59, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.35);
@@ -1337,7 +1417,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .camp-tabs {
@@ -1346,6 +1426,7 @@ body,
 }
 
 .camp-tab-btn {
+  position: relative;
   padding: 5px 12px;
   border-radius: 8px;
   border: 1px solid rgba(148, 163, 184, 0.4);
@@ -1354,12 +1435,25 @@ body,
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .camp-tab-btn.is-active {
   border-color: #facc15;
   background: rgba(217, 119, 6, 0.34);
   color: #fef08a;
+}
+
+.camp-tab-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1.25;
 }
 
 .camp-feedback {
@@ -1383,30 +1477,41 @@ body,
   min-height: 0;
 }
 
-/* Formation + Interactive Wu Xing Tab */
+/* Formation + Interactive Wu Xing Tab (Zero-Scroll + Progressive Disclosure) */
 .camp-formation-layout {
   display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 12px;
+  grid-template-columns: 256px 1fr;
+  gap: 10px;
   align-items: start;
 }
 
 .camp-formation-wheel-col {
-  padding: 10px 12px;
+  padding: 8px 10px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(250, 204, 21, 0.3);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .camp-wheel-mode-bar {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   justify-content: center;
+}
+
+.camp-wheel-mode-bar .camp-mini-btn {
+  padding: 4px 8px;
+  min-height: 30px;
+  font-size: 11px;
+}
+
+.camp-codex-trigger-btn {
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #bae6fd;
 }
 
 .camp-mini-btn.is-active {
@@ -1416,14 +1521,14 @@ body,
 }
 
 .camp-formation-summary {
-  font-size: 11px;
-  color: #cbd5e1;
+  font-size: 11.5px;
+  color: #e2e8f0;
   text-align: center;
 }
 
 .camp-formation-scout {
   width: 100%;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 8px;
   background: rgba(30, 41, 59, 0.86);
   border: 1px solid rgba(248, 113, 113, 0.35);
@@ -1442,32 +1547,32 @@ body,
 .camp-formation-roster-col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .camp-active-slots {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
+  gap: 5px;
 }
 
 .camp-slot-card {
-  padding: 7px 6px;
-  border-radius: 10px;
+  padding: 5px 5px;
+  border-radius: 9px;
   border: 1px solid rgba(148, 163, 184, 0.42);
   background: rgba(30, 41, 59, 0.88);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
 }
 
 .camp-slot-card.is-fixed {
   border-color: rgba(250, 204, 21, 0.55);
   background: rgba(180, 83, 9, 0.22);
-  cursor: default;
+  cursor: pointer;
 }
 
 .camp-slot-card.is-selected {
@@ -1486,13 +1591,13 @@ body,
 .camp-slot-hero {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 4px;
+  font-size: 11px;
 }
 
 .camp-slot-hero img {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   object-fit: cover;
   object-position: top center;
@@ -1501,25 +1606,31 @@ body,
 
 .camp-preset-row {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
+}
+
+.camp-preset-row .camp-mini-btn {
+  padding: 4px 9px;
+  min-height: 28px;
+  font-size: 11px;
 }
 
 .camp-bench-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
 }
 
 .camp-bench-card {
-  padding: 7px 9px;
-  border-radius: 10px;
+  padding: 5px 7px;
+  border-radius: 9px;
   border: 1px solid rgba(148, 163, 184, 0.36);
   background: rgba(15, 23, 42, 0.85);
   color: #f8fafc;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   text-align: left;
   cursor: pointer;
 }
@@ -1538,27 +1649,140 @@ body,
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .camp-bench-name {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .camp-bench-role {
-  font-size: 9.5px;
+  font-size: 9px;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .camp-bench-badge {
-  padding: 2px 6px;
+  padding: 2px 5px;
   border-radius: 999px;
   background: rgba(30, 41, 59, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.35);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   color: #bae6fd;
+  flex-shrink: 0;
+}
+
+/* Progressive Disclosure 1-Line Summary Bar + Popover */
+.camp-synergy-progressive {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.camp-synergy-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid var(--el-color, rgba(250, 204, 21, 0.5));
+  cursor: pointer;
+}
+
+.camp-summary-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.camp-summary-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 1.5px solid var(--el-color, #facc15);
+}
+
+.camp-summary-hero {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #fef08a;
+  white-space: nowrap;
+}
+
+.camp-counter-hit-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.38);
+  border: 1px solid #fbbf24;
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.camp-summary-toggle {
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.camp-codex-popover-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  border-radius: 16px;
+  background: rgba(8, 12, 22, 0.84);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.camp-codex-popover-card {
+  width: min(1020px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(28, 22, 16, 0.98) 0%, rgba(15, 23, 42, 0.98) 100%);
+  border: 1.5px solid #facc15;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.camp-codex-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.camp-codex-popover-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: #fef08a;
+}
+
+.camp-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
 .camp-el-pill {
@@ -1570,6 +1794,16 @@ body,
   font-weight: 800;
 }
 
+.camp-recommend-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.35);
+  border: 1px solid #fbbf24;
+  color: #fef08a;
+  font-size: 10px;
+  font-weight: 900;
+}
+
 .camp-card-actions {
   display: flex;
   flex-direction: column;
@@ -1577,22 +1811,55 @@ body,
 }
 
 .camp-panel-wagon {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camp-wagon-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+}
+
+.camp-wagon-strategy-banner {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.camp-wagon-rec-text {
+  font-weight: 900;
+  color: #fde047;
+}
+
+.camp-wagon-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   align-content: start;
-  padding-top: 6px;
 }
 
 .camp-item-card {
-  padding: 12px 10px;
+  padding: 10px 10px;
   border-radius: 10px;
   background: rgba(30, 41, 59, 0.85);
   border: 1px solid rgba(250, 204, 21, 0.3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 160px;
+  gap: 6px;
+  min-height: 148px;
+}
+
+.camp-item-card.is-recommended {
+  border: 1.5px solid #fbbf24;
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.22), rgba(30, 41, 59, 0.92));
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.22);
 }
 
 .camp-card-title {
@@ -1634,28 +1901,39 @@ body,
 .camp-panel-squad {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .camp-hero-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 
 .camp-hero-card.is-deployed {
-  border-color: rgba(250, 204, 21, 0.55);
+  border-color: rgba(250, 204, 21, 0.65);
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.16), rgba(30, 41, 59, 0.92));
 }
 
 .camp-hero-card {
-  padding: 8px 9px;
-  border-radius: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
   background: rgba(30, 41, 59, 0.88);
   border: 1px solid rgba(96, 165, 250, 0.4);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
+}
+
+.camp-deployed-badge {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid #34d399;
+  color: #6ee7b7;
+  font-size: 9.5px;
+  font-weight: 900;
+  white-space: nowrap;
 }
 
 .camp-hero-head {
@@ -1718,10 +1996,23 @@ body,
 }
 
 .camp-hero-actions {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 4px;
   margin-top: 2px;
+}
+
+.camp-hero-actions .camp-mini-btn {
+  padding: 5px 6px;
+  min-height: 30px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.camp-mini-btn.is-chest-ready {
+  border-color: #fbbf24;
+  color: #fef08a;
+  background: rgba(217, 119, 6, 0.28);
 }
 
 .camp-mini-btn {
@@ -2229,7 +2520,7 @@ body,
     grid-template-columns: 1fr;
   }
 
-  .camp-panel-wagon {
+  .camp-wagon-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 
@@ -2243,6 +2534,13 @@ body,
 }
 
 @media (max-width: 600px) {
+  .arena-map-selector {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .arena-title-actions {
+    grid-template-columns: 1fr;
+  }
   .layer-1-hud.arena-hud-top {
     flex-wrap: wrap;
     height: auto;
@@ -2359,14 +2657,19 @@ body,
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .camp-panel-wagon,
+  .camp-wagon-grid,
   .camp-hero-grid,
   .camp-synergy-grid {
     grid-template-columns: 1fr;
   }
+
+  .camp-wagon-top-bar,
+  .camp-squad-top-bar {
+    flex-wrap: wrap;
+  }
 }
 
-@media (max-height: 520px) and (orientation: landscape) {
+@media (max-height: 580px) and (orientation: landscape) {
   .arena-lobby-card {
     padding: 12px 16px;
   }
@@ -2374,5 +2677,17 @@ body,
   .camp-modal-shell {
     height: calc(100dvh - 12px);
     padding: 8px 12px;
+    gap: 5px;
+  }
+
+  .wuxing-svg.is-full {
+    width: 132px;
+    height: 132px;
+  }
+
+  .camp-item-card {
+    min-height: 128px;
+    padding: 8px;
+    gap: 4px;
   }
 }

@@ -36,7 +36,8 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
 
-    // 1. Upgrade Wagon Armor Lv.1 -> Lv.2
+    // 1. Switch to Wagon Tab -> Upgrade Wagon Armor Lv.1 -> Lv.2
+    await page.getByTestId('camp-tab-wagon').click();
     await page.getByTestId('btn-upgrade-armor').click();
     await expect(page.getByTestId('camp-gold')).toContainText('210');
 
@@ -51,11 +52,12 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-open-chest-common').click();
     await expect(page.getByTestId('btn-open-chest-common')).toContainText('(0)');
 
-    // 3. Switch to Synergy Codex Tab -> verify Guardian Blessing (tarek -> lili) stays Tier 1 until lili promoted
-    // and verify Iron Escort is rendered cleanly
-    await page.getByTestId('camp-tab-synergy').click();
+    // 3. Switch to Formation Tab -> Open Full Codex Popover -> verify Tier 1 Iron Escort
+    await page.getByTestId('camp-tab-formation').click();
+    await page.getByTestId('btn-open-codex-popover').click();
     await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');
+    await page.getByTestId('btn-close-codex-popover').click();
 
     // 4. Reload browser page and verify persistence
     await page.reload();
@@ -77,6 +79,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
   }) => {
     await page.goto('/');
     await page.getByTestId('btn-open-camp').click();
+    await page.getByTestId('camp-tab-wagon').click();
     await page.getByTestId('btn-upgrade-armor').click();
 
     await page.getByTestId('btn-camp-depart').click();

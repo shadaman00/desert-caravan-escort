@@ -474,7 +474,9 @@ export function getStageEnemyScout(stage: number): StageEnemyScoutInfo {
       ? 'LASER'
       : recommendedCounter === 'SAND'
         ? 'MORTAR'
-        : 'HARPOON';
+        : recommendedCounter === 'OASIS'
+          ? 'MORTAR'
+          : 'HARPOON';
   const counterMeta = ELEMENT_META[recommendedCounter];
   const leaderMeta = ELEMENT_META[leaderElement];
 
@@ -888,44 +890,57 @@ export interface EnemyStageSynergySpec {
   readonly wagonAtkBonusMult: number;
 }
 
+export const ELEMENT_CORE_LABEL_MAP: Record<ElementType, string> = {
+  SUN: '화(火) 코어',
+  SAND: '토(土) 코어',
+  STEEL: '금(金) 코어',
+  OASIS: '수(水) 코어',
+  WIND: '풍(風) 코어',
+};
+
 export function getEnemyStageSynergySpec(
   mapId: ArenaMapId,
   stage = 1
 ): EnemyStageSynergySpec {
   const safeStage = Math.max(1, Math.floor(stage));
   const stageScale = Math.min(0.06, (safeStage - 1) * 0.01);
+  const scout = getStageEnemyScout(safeStage);
+  const coreElement = scout.leaderElement;
+  const coreLabel = ELEMENT_CORE_LABEL_MAP[coreElement];
+  const counterElement = scout.recommendedCounter;
+  const counterTurret = scout.recommendedTurret;
 
   if (mapId === 'ARENA_CANYON') {
     return {
-      coreElement: 'SUN',
-      coreLabel: '화(火) 코어',
-      counterElement: 'OASIS',
-      counterTurret: 'MORTAR',
+      coreElement,
+      coreLabel,
+      counterElement,
+      counterTurret,
       coreSupportSlotIdx: 2,
       coreSupportLabel: '신기루 술사',
-      linkName: '태양 화염 링크',
+      linkName: '협곡 공명 링크',
       wagonDmgReduction: 0.16 + stageScale,
       wagonAtkBonusMult: 1.18,
     };
   }
   if (mapId === 'ARENA_TEMPLE') {
     return {
-      coreElement: 'STEEL',
-      coreLabel: '금(金) 코어',
-      counterElement: 'SUN',
-      counterTurret: 'LASER',
+      coreElement,
+      coreLabel,
+      counterElement,
+      counterTurret,
       coreSupportSlotIdx: 2,
       coreSupportLabel: '신기루 술사',
-      linkName: '고대 강철 링크',
+      linkName: '고대 신전 링크',
       wagonDmgReduction: 0.18 + stageScale,
       wagonAtkBonusMult: 1.2,
     };
   }
   return {
-    coreElement: 'OASIS',
-    coreLabel: '수(水) 코어',
-    counterElement: 'SAND',
-    counterTurret: 'MORTAR',
+    coreElement,
+    coreLabel,
+    counterElement,
+    counterTurret,
     coreSupportSlotIdx: 3,
     coreSupportLabel: '전갈 주술사',
     linkName: '신기루 수막 링크',

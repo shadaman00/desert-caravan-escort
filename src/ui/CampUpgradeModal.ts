@@ -1,8 +1,8 @@
-import { getArenaMapByStage } from '@/data/arenaMapData';
 import {
   ALL_MERCENARY_ORDER,
   CHARACTER_ELEMENT_MAP,
   DECK_PRESETS,
+  ELEMENT_CORE_LABEL_MAP,
   ELEMENT_COUNTER_MAP,
   ELEMENT_META,
   ELEMENT_ORDER,
@@ -12,7 +12,6 @@ import {
   TURRET_ELEMENT_MAP,
   computeSynergyLinkTier,
   computeSynergyScale,
-  getEnemyStageSynergySpec,
   getHeroSynergyCodexDetail,
   getStageEnemyScout,
   type CharacterId,
@@ -39,7 +38,7 @@ import {
 import { computeWagonMaxHp, computeWagonSpeed } from '@/systems/WagonController';
 import { createWuXingPentagonWidget, type WuXingWheelViewMode } from './WuXingPentagonSvg';
 
-export type CampTabId = 'FORMATION' | 'WAGON' | 'SQUAD' | 'SYNERGY';
+export type CampTabId = 'FORMATION' | 'SQUAD' | 'WAGON';
 
 export interface CampUpgradeCallbacks {
   onDepartMatch: () => void;
@@ -59,23 +58,24 @@ export interface CampUpgradeCallbacks {
 }
 
 /**
- * Full-Viewport 4-Tab Camp & Expedition Hub:
- * 1) FORMATION (4-slot roster swap + presets + interactive Wu Xing Pentagon)
- * 2) WAGON (Armor, Engine, 3 Element Turrets + Equip)
- * 3) SQUAD (8-Hero level/star/gear + Chests)
- * 4) SYNERGY (Bidirectional Sangsaeng + Star Counter Matrix + Link Codex)
+ * Full-Viewport Zero-Scroll 3-Tab Camp & Expedition Hub:
+ * 1) FORMATION (5-slot roster swap + presets + interactive Wu Xing Pentagon + 3-tier disclosure + Codex Popover)
+ * 2) SQUAD (Top Supply Chests + Ad Discount + Deployed-First 8-Hero Upgrade Cards)
+ * 3) WAGON (Enemy Core Weakness Recommended Turret + Ad Discount + 5 Parts)
  */
 export class CampUpgradeModal {
   private readonly overlayEl: HTMLElement;
   private readonly callbacks: CampUpgradeCallbacks;
   private readonly cleanups: Array<() => void> = [];
 
-  private activeTab: CampTabId = 'WAGON';
+  private activeTab: CampTabId = 'FORMATION';
   private selectedSlotIdx = 0;
   private wheelViewMode: WuXingWheelViewMode = 'SYNERGY';
   private selectedWheelElement: ElementType | null = null;
   private selectedCodexChar: CharacterId = 'kasim';
-  private feedbackText = '마차와 8인 원정대를 강화하고 5원소 오행 상생·상극 조합을 맞춰보세요!';
+  private detailExpanded = false;
+  private codexPopoverOpen = false;
+  private feedbackText = '출전 편성과 오행 공명을 확인하고 대원·마차를 정비하세요.';
 
   private readonly goldEl: HTMLElement;
   private readonly gearsEl: HTMLElement;
@@ -86,16 +86,19 @@ export class CampUpgradeModal {
   private readonly feedbackEl: HTMLElement;
 
   private readonly tabButtons = new Map<CampTabId, HTMLButtonElement>();
-  private readonly btnAdDiscount: HTMLButtonElement;
+  private readonly squadTabBadgeEl: HTMLElement;
   private readonly panelFormation: HTMLElement;
-  private readonly panelWagon: HTMLElement;
   private readonly panelSquad: HTMLElement;
-  private readonly panelSynergy: HTMLElement;
+  private readonly panelWagon: HTMLElement;
+  private readonly codexPopoverEl: HTMLElement;
 
   private lastState: ArenaSaveStateV3 | null = null;
   private lastRenderedState: ArenaSaveStateV3 | null = null;
   private lastRenderedTab: CampTabId | null = null;
   private lastRenderedFeedback: string | null = null;
+  private lastRenderedDetailExpanded: boolean | null = null;
+  private lastRenderedPopoverOpen: boolean | null = null;
+  private lastRenderedCodexChar: CharacterId | null = null;
 
   constructor(containerEl: HTMLElement, callbacks: CampUpgradeCallbacks) {
     this.callbacks = callbacks;
@@ -108,7 +111,7 @@ export class CampUpgradeModal {
     const modal = document.createElement('div');
     modal.className = 'camp-modal-shell';
 
-    // Top Header: Currencies + Stage + Depart / Close
+    // Top Header: Currencies + Stage + Depart / Close (Ad Discount moved inside SQUAD/WAGON tabs)
     const header = document.createElement('div');
     header.className = 'camp-header';
 
@@ -147,22 +150,6 @@ export class CampUpgradeModal {
     const headerActions = document.createElement('div');
     headerActions.className = 'camp-header-actions';
 
-    const discountBtn = document.createElement('button');
-    discountBtn.type = 'button';
-    discountBtn.className = 'camp-mini-btn camp-ad-btn';
-    discountBtn.dataset.testid = 'btn-ad-discount';
-    discountBtn.textContent = '30% 할인 (광고)';
-    const onDiscount = () => {
-      const ok = this.callbacks.onActivateDiscount();
-      this.feedbackText = ok
-        ? '다음 강화 금화 30% 할인 활성화!'
-        : '이미 강화 30% 할인이 적용 중입니다.';
-      if (this.lastState) this.renderCurrentState();
-    };
-    discountBtn.addEventListener('click', onDiscount);
-    this.cleanups.push(() => discountBtn.removeEventListener('click', onDiscount));
-    this.btnAdDiscount = discountBtn;
-
     const departBtn = document.createElement('button');
     departBtn.type = 'button';
     departBtn.className = 'arena-primary-btn camp-small-btn';
@@ -184,16 +171,16 @@ export class CampUpgradeModal {
       closeBtn.removeEventListener('click', onClose);
     });
 
-    headerActions.append(discountBtn, departBtn, closeBtn);
+    headerActions.append(departBtn, closeBtn);
     header.append(titleGroup, resourceRow, headerActions);
 
-    // Tab Strip + Feedback
+    // Role-Based 3-Tab Strip + Feedback
     const navBar = document.createElement('div');
     navBar.className = 'camp-nav-bar';
     const tabGroup = document.createElement('div');
     tabGroup.className = 'camp-tabs';
 
-    const addTab = (id: CampTabId, testId: string, label: string) => {
+    const addTab = (id: CampTabId, testId: string, label: string): HTMLButtonElement => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'camp-tab-btn';
@@ -201,18 +188,24 @@ export class CampUpgradeModal {
       btn.textContent = label;
       const onClick = () => {
         this.activeTab = id;
+        this.codexPopoverOpen = false;
         this.renderCurrentState();
       };
       btn.addEventListener('click', onClick);
       this.cleanups.push(() => btn.removeEventListener('click', onClick));
       this.tabButtons.set(id, btn);
       tabGroup.appendChild(btn);
+      return btn;
     };
 
-    addTab('FORMATION', 'camp-tab-formation', '출전 편성 · 오행도');
-    addTab('WAGON', 'camp-tab-wagon', '마차 3파츠');
-    addTab('SQUAD', 'camp-tab-squad', '8인 대원 · 상자');
-    addTab('SYNERGY', 'camp-tab-synergy', '오행 상생·상극 도감');
+    addTab('FORMATION', 'camp-tab-formation', '1. 출전 편성');
+    const squadTabBtn = addTab('SQUAD', 'camp-tab-squad', '2. 대원 강화 · 보급');
+    const squadBadge = document.createElement('span');
+    squadBadge.className = 'camp-tab-badge hidden';
+    squadBadge.dataset.testid = 'camp-tab-squad-badge';
+    this.squadTabBadgeEl = squadBadge;
+    squadTabBtn.appendChild(squadBadge);
+    addTab('WAGON', 'camp-tab-wagon', '3. 마차 정비');
 
     const feedback = document.createElement('span');
     feedback.className = 'camp-feedback';
@@ -221,28 +214,40 @@ export class CampUpgradeModal {
 
     navBar.append(tabGroup, feedback);
 
-    // Body Panels
+    // Body Panels (3 Tabs)
     const body = document.createElement('div');
     body.className = 'camp-body';
+    body.dataset.testid = 'camp-body';
 
     this.panelFormation = document.createElement('div');
-    this.panelFormation.className = 'camp-panel camp-panel-formation hidden';
+    this.panelFormation.className = 'camp-panel camp-panel-formation';
     this.panelFormation.dataset.testid = 'camp-formation-panel';
-
-    this.panelWagon = document.createElement('div');
-    this.panelWagon.className = 'camp-panel camp-panel-wagon';
-    this.panelWagon.dataset.testid = 'camp-panel-wagon';
 
     this.panelSquad = document.createElement('div');
     this.panelSquad.className = 'camp-panel camp-panel-squad hidden';
     this.panelSquad.dataset.testid = 'camp-panel-squad';
 
-    this.panelSynergy = document.createElement('div');
-    this.panelSynergy.className = 'camp-panel camp-panel-synergy hidden';
-    this.panelSynergy.dataset.testid = 'camp-panel-synergy';
+    this.panelWagon = document.createElement('div');
+    this.panelWagon.className = 'camp-panel camp-panel-wagon hidden';
+    this.panelWagon.dataset.testid = 'camp-panel-wagon';
 
-    body.append(this.panelFormation, this.panelWagon, this.panelSquad, this.panelSynergy);
-    modal.append(header, navBar, body);
+    body.append(this.panelFormation, this.panelSquad, this.panelWagon);
+
+    // Popover Overlay for Full Wu Xing Codex (absorbed from legacy Tab 4)
+    const codexPopover = document.createElement('div');
+    codexPopover.className = 'camp-codex-popover-backdrop hidden';
+    codexPopover.dataset.testid = 'camp-codex-popover';
+    const onBackdropClick = (e: MouseEvent) => {
+      if (e.target === codexPopover) {
+        this.codexPopoverOpen = false;
+        this.renderCurrentState();
+      }
+    };
+    codexPopover.addEventListener('click', onBackdropClick);
+    this.cleanups.push(() => codexPopover.removeEventListener('click', onBackdropClick));
+    this.codexPopoverEl = codexPopover;
+
+    modal.append(header, navBar, body, codexPopover);
     overlay.appendChild(modal);
     containerEl.appendChild(overlay);
   }
@@ -250,6 +255,7 @@ export class CampUpgradeModal {
   public setActiveTab(tab: CampTabId): void {
     this.activeTab = tab;
     this.lastRenderedTab = null;
+    this.codexPopoverOpen = false;
     if (this.lastState && !this.overlayEl.classList.contains('hidden')) {
       this.renderCurrentState();
     }
@@ -258,7 +264,13 @@ export class CampUpgradeModal {
   public setVisible(visible: boolean, state?: ArenaSaveStateV3): void {
     const wasHidden = this.overlayEl.classList.contains('hidden');
     this.overlayEl.classList.toggle('hidden', !visible);
-    if (visible && state) {
+    if (!visible) {
+      this.detailExpanded = false;
+      this.codexPopoverOpen = false;
+      this.codexPopoverEl.classList.add('hidden');
+      return;
+    }
+    if (state) {
       if (wasHidden) {
         this.lastRenderedState = null;
       }
@@ -272,7 +284,10 @@ export class CampUpgradeModal {
     if (
       this.lastRenderedState === state &&
       this.lastRenderedTab === this.activeTab &&
-      this.lastRenderedFeedback === this.feedbackText
+      this.lastRenderedFeedback === this.feedbackText &&
+      this.lastRenderedDetailExpanded === this.detailExpanded &&
+      this.lastRenderedPopoverOpen === this.codexPopoverOpen &&
+      this.lastRenderedCodexChar === this.selectedCodexChar
     ) {
       return;
     }
@@ -286,6 +301,9 @@ export class CampUpgradeModal {
     this.lastRenderedState = s;
     this.lastRenderedTab = this.activeTab;
     this.lastRenderedFeedback = this.feedbackText;
+    this.lastRenderedDetailExpanded = this.detailExpanded;
+    this.lastRenderedPopoverOpen = this.codexPopoverOpen;
+    this.lastRenderedCodexChar = this.selectedCodexChar;
 
     this.stageBadgeEl.textContent = `Stage ${s.matchStats.currentStage} (${s.matchStats.winsCount}승)`;
     this.cpBadgeEl.textContent = `전투력 ${computeSquadCombatPower(s)}`;
@@ -294,23 +312,47 @@ export class CampUpgradeModal {
     this.platesEl.textContent = `강철판 ${s.currencies.steelPlates}`;
     this.tomesEl.textContent = `교본 ${s.currencies.trainingTomes}`;
     this.feedbackEl.textContent = this.feedbackText;
-    this.btnAdDiscount.disabled = s.matchStats.discountActive;
-    this.btnAdDiscount.textContent = s.matchStats.discountActive
-      ? '30% 할인 적용중'
-      : '30% 할인 (광고)';
+
+    const chests = s.currencies.unopenedChests;
+    const totalChests = chests.common + chests.rare + chests.legend + s.matchStats.dailyFreeChestsRemaining;
+    this.squadTabBadgeEl.classList.toggle('hidden', totalChests <= 0);
+    if (totalChests > 0) {
+      this.squadTabBadgeEl.textContent = String(totalChests);
+    }
 
     this.tabButtons.forEach((btn, id) => {
       btn.classList.toggle('is-active', id === this.activeTab);
     });
     this.panelFormation.classList.toggle('hidden', this.activeTab !== 'FORMATION');
-    this.panelWagon.classList.toggle('hidden', this.activeTab !== 'WAGON');
     this.panelSquad.classList.toggle('hidden', this.activeTab !== 'SQUAD');
-    this.panelSynergy.classList.toggle('hidden', this.activeTab !== 'SYNERGY');
+    this.panelWagon.classList.toggle('hidden', this.activeTab !== 'WAGON');
+
+    if (this.activeTab !== 'FORMATION') this.panelFormation.innerHTML = '';
+    if (this.activeTab !== 'SQUAD') this.panelSquad.innerHTML = '';
+    if (this.activeTab !== 'WAGON') this.panelWagon.innerHTML = '';
 
     if (this.activeTab === 'FORMATION') this.renderFormationTab(s);
-    else if (this.activeTab === 'WAGON') this.renderWagonTab(s);
     else if (this.activeTab === 'SQUAD') this.renderSquadTab(s);
-    else this.renderSynergyTab(s);
+    else this.renderWagonTab(s);
+
+    this.renderCodexPopover(s);
+  }
+
+  private createAdDiscountButton(s: ArenaSaveStateV3): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'camp-mini-btn camp-ad-btn';
+    btn.dataset.testid = 'btn-ad-discount';
+    btn.disabled = s.matchStats.discountActive;
+    btn.textContent = s.matchStats.discountActive ? '30% 할인 적용중' : '30% 할인 (광고)';
+    btn.addEventListener('click', () => {
+      const ok = this.callbacks.onActivateDiscount();
+      this.feedbackText = ok
+        ? '다음 강화 금화 30% 할인 활성화!'
+        : '이미 강화 30% 할인이 적용 중입니다.';
+      if (this.lastState) this.renderCurrentState();
+    });
+    return btn;
   }
 
   private pickHeroForElement(
@@ -327,23 +369,74 @@ export class CampUpgradeModal {
     return 'kasim';
   }
 
-  private buildInteractiveSynergyDrawer(s: ArenaSaveStateV3, testId: string): HTMLElement {
+  private buildSynergyDisclosureSection(s: ArenaSaveStateV3): HTMLElement {
     const detail = getHeroSynergyCodexDetail(
       this.selectedCodexChar,
       s.activeSquadIds,
       s.wagon.equippedTurret
     );
-    const nextMap = getArenaMapByStage(s.matchStats.currentStage);
-    const nextEnemySpec = getEnemyStageSynergySpec(nextMap.id, s.matchStats.currentStage);
+    const scout = getStageEnemyScout(s.matchStats.currentStage);
 
     const elMeta = ELEMENT_META[detail.element];
     const strongMeta = ELEMENT_META[detail.strongAgainst];
     const weakMeta = ELEMENT_META[detail.weakAgainst];
-    const enemyCoreMeta = ELEMENT_META[nextEnemySpec.coreElement];
+    const enemyLeaderMeta = ELEMENT_META[scout.leaderElement];
+    const enemyCoreLabel = ELEMENT_CORE_LABEL_MAP[scout.leaderElement];
+    const isCounterMatch = detail.element === scout.recommendedCounter;
 
+    const activePairCount = detail.pairs.filter((p) => p.fulfilled).length;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'camp-synergy-progressive';
+
+    // Step 2 (Default): Single-line Summary Bar (Zero-Scroll)
+    const summaryBar = document.createElement('div');
+    summaryBar.className = 'camp-synergy-summary-bar';
+    summaryBar.dataset.testid = 'camp-synergy-summary-bar';
+    summaryBar.style.setProperty('--el-color', elMeta.colorHex);
+
+    const summaryLeft = document.createElement('div');
+    summaryLeft.className = 'camp-summary-left';
+    summaryLeft.innerHTML = `
+      <img class="camp-summary-avatar" src="./assets/characters/${detail.charId}.png" alt="${detail.charName}" />
+      <strong class="camp-summary-hero">${elMeta.icon} ${detail.charName}</strong>
+      <span class="camp-codex-status ${detail.soloFulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">1인기 ${detail.soloFulfilled ? '충족' : '대기'}</span>
+      <span class="camp-codex-status ${activePairCount > 0 ? 'is-fulfilled' : 'is-unfulfilled'}">2인기 ${activePairCount}/${detail.pairs.length}</span>
+      <span class="camp-codex-status ${detail.formationFulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">오행진 ${detail.formationFulfilled ? '충족' : '대기'}</span>
+      ${
+        isCounterMatch
+          ? `<span class="camp-counter-hit-badge" data-testid="camp-hero-counter-badge">Stage ${scout.stage} 카운터 +30%</span>`
+          : ''
+      }
+    `;
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'camp-mini-btn camp-summary-toggle';
+    toggleBtn.dataset.testid = 'btn-toggle-synergy-detail';
+    toggleBtn.textContent = this.detailExpanded ? '상세 접기 ▴' : '상세 보기 ▾';
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.detailExpanded = !this.detailExpanded;
+      if (this.lastState) this.renderCurrentState();
+    });
+
+    summaryBar.addEventListener('click', () => {
+      this.detailExpanded = !this.detailExpanded;
+      if (this.lastState) this.renderCurrentState();
+    });
+
+    summaryBar.append(summaryLeft, toggleBtn);
+    wrap.appendChild(summaryBar);
+
+    if (!this.detailExpanded) {
+      return wrap;
+    }
+
+    // Step 2 (Expanded on Hero / Pentagon Node Click): 3-Tier Synergy Detail Drawer
     const drawer = document.createElement('div');
     drawer.className = 'camp-synergy-detail-drawer';
-    drawer.dataset.testid = testId;
+    drawer.dataset.testid = 'camp-synergy-detail';
     drawer.style.setProperty('--el-color', elMeta.colorHex);
 
     const head = document.createElement('div');
@@ -359,18 +452,15 @@ export class CampUpgradeModal {
           <span class="camp-drawer-matchup is-strong">유리: ${strongMeta.icon}${strongMeta.name} (+30%)</span>
           <span class="camp-drawer-matchup is-weak">불리: ${weakMeta.icon}${weakMeta.name} (-15%)</span>
           ${
-            detail.element === nextEnemySpec.counterElement
-              ? `<span class="camp-drawer-matchup is-core-counter">다음 Stage 적 ${enemyCoreMeta.icon}코어 카운터! +30%</span>`
-              : `<span class="camp-drawer-matchup">다음 적 코어: ${enemyCoreMeta.icon}${nextEnemySpec.coreLabel}</span>`
+            isCounterMatch
+              ? `<span class="camp-drawer-matchup is-core-counter" data-testid="camp-drawer-counter-badge">Stage ${scout.stage} 적 ${enemyLeaderMeta.icon}카운터! +30%</span>`
+              : `<span class="camp-drawer-matchup">현재 Stage 적: ${enemyLeaderMeta.icon}${enemyCoreLabel}</span>`
           }
         </div>
       </div>
     `;
 
-    const chipPool: CharacterId[] =
-      testId === 'camp-codex-detail'
-        ? ['kasim', ...ALL_MERCENARY_ORDER]
-        : CHARACTER_ORDER.filter((id) => CHARACTER_ELEMENT_MAP[id] === detail.element);
+    const chipPool = CHARACTER_ORDER.filter((id) => CHARACTER_ELEMENT_MAP[id] === detail.element);
     const selectorRow = document.createElement('div');
     selectorRow.className = 'camp-drawer-hero-chips';
     for (const cid of chipPool) {
@@ -380,7 +470,7 @@ export class CampUpgradeModal {
       chip.type = 'button';
       chip.className =
         cid === this.selectedCodexChar ? 'camp-mini-btn is-active' : 'camp-mini-btn';
-      chip.dataset.testid = `${testId}-hero-${cid}`;
+      chip.dataset.testid = `camp-synergy-detail-hero-${cid}`;
       chip.textContent = `${cMeta.icon} ${cName}`;
       chip.addEventListener('click', () => {
         this.selectedCodexChar = cid;
@@ -395,7 +485,6 @@ export class CampUpgradeModal {
     const tiersGrid = document.createElement('div');
     tiersGrid.className = 'camp-drawer-tiers';
 
-    // Tier 1: Solo Resonance
     const tier1 = document.createElement('div');
     tier1.className = 'camp-drawer-tier-card';
     tier1.innerHTML = `
@@ -407,7 +496,6 @@ export class CampUpgradeModal {
       <div class="camp-drawer-tier-eff">${detail.solo.effectDesc}</div>
     `;
 
-    // Tier 2: Pair Links
     const tier2 = document.createElement('div');
     tier2.className = 'camp-drawer-tier-card';
     const anyPairFulfilled = detail.pairs.some((p) => p.fulfilled);
@@ -431,7 +519,6 @@ export class CampUpgradeModal {
       ${pairsHtml}
     `;
 
-    // Tier 3: Formation Combo [태양 오행진]
     const tier3 = document.createElement('div');
     tier3.className = 'camp-drawer-tier-card';
     tier3.innerHTML = `
@@ -445,20 +532,19 @@ export class CampUpgradeModal {
 
     tiersGrid.append(tier1, tier2, tier3);
     drawer.append(head, tiersGrid);
-    return drawer;
+    wrap.appendChild(drawer);
+    return wrap;
   }
 
   private renderFormationTab(s: ArenaSaveStateV3): void {
     this.panelFormation.innerHTML = '';
     const preview = computeWuXingDeckPreview(s.activeSquadIds);
     const scout = getStageEnemyScout(s.matchStats.currentStage);
-    const nextMap = getArenaMapByStage(s.matchStats.currentStage);
-    const nextEnemySpec = getEnemyStageSynergySpec(nextMap.id, s.matchStats.currentStage);
 
     const layout = document.createElement('div');
     layout.className = 'camp-formation-layout';
 
-    // Left Column: Interactive SVG Wu Xing Pentagon + Resonance Summary + Enemy Scout
+    // Left Column: Mode Bar (+ Codex Popover Button) + Wu Xing Pentagon + 1-Line Summary + Scout
     const wheelCol = document.createElement('div');
     wheelCol.className = 'camp-formation-wheel-col';
 
@@ -488,15 +574,27 @@ export class CampUpgradeModal {
       this.selectedWheelElement = null;
       this.renderFormationTab(s);
     });
-    modeBar.append(btnSynergyMode, btnCounterMode);
+
+    const btnCodexPopover = document.createElement('button');
+    btnCodexPopover.type = 'button';
+    btnCodexPopover.className = 'camp-mini-btn camp-codex-trigger-btn';
+    btnCodexPopover.dataset.testid = 'btn-open-codex-popover';
+    btnCodexPopover.textContent = '전체 도감';
+    btnCodexPopover.addEventListener('click', () => {
+      this.codexPopoverOpen = true;
+      if (this.lastState) this.renderCurrentState();
+    });
+
+    modeBar.append(btnSynergyMode, btnCounterMode, btnCodexPopover);
 
     const wheelWidget = createWuXingPentagonWidget({
       compact: false,
       testId: 'camp-wuxing-wheel',
       onSelectElement: (el) => {
-        this.selectedWheelElement = this.selectedWheelElement === el ? null : el;
+        this.selectedWheelElement = el;
         this.selectedCodexChar = this.pickHeroForElement(el, s.activeSquadIds);
-        this.renderFormationTab(s);
+        this.detailExpanded = true;
+        if (this.lastState) this.renderCurrentState();
       },
     });
     wheelWidget.sync({
@@ -504,37 +602,37 @@ export class CampUpgradeModal {
       presentElements: preview.presentElements,
       viewMode: this.wheelViewMode,
       selectedElement: this.selectedWheelElement,
-      enemyCoreElement: nextEnemySpec.coreElement,
+      enemyCoreElement: scout.leaderElement,
     });
 
+    // Step 1 (Always Visible): 1-Line Active Resonance Summary
+    const activePairTotal = ELEMENT_SYNERGY_PAIRS.filter((p) => preview.activePairs[p.id]).length;
     const summaryEl = document.createElement('div');
     summaryEl.className = 'camp-formation-summary';
+    summaryEl.dataset.testid = 'camp-wheel-summary';
     const atkPct = Math.round((preview.atkBonusMult - 1) * 100);
-    const spdPct = Math.round((preview.speedBonusMult - 1) * 100);
-    const drPct = Math.round(preview.dmgReduction * 100);
     if (this.selectedWheelElement) {
       const m = ELEMENT_META[this.selectedWheelElement];
       const beats = ELEMENT_META[ELEMENT_COUNTER_MAP[this.selectedWheelElement]];
-      summaryEl.innerHTML = `<strong>${m.icon} ${m.name}(${m.hanja}) 선택</strong> · 상극 우위: <b>${beats.icon} ${beats.name}</b> (+30% 피해)`;
+      summaryEl.innerHTML = `<strong>${m.icon} ${m.name} 선택</strong> · 상극 우위 <b>${beats.icon} ${beats.name}</b> (+30%)`;
     } else {
-      summaryEl.innerHTML = `<strong>오행 ${preview.uniqueElementCount}/5 공명</strong> · ATK +${atkPct}% · SPD +${spdPct}% · 피해감소 ${drPct}%`;
+      summaryEl.innerHTML = `<strong>활성 상생: ${preview.uniqueElementCount}/5 (ATK +${atkPct}%)</strong> · 2인 링크 ${activePairTotal}개 활성`;
     }
 
     const scoutMini = document.createElement('div');
     scoutMini.className = 'camp-formation-scout';
     const leaderMeta = ELEMENT_META[scout.leaderElement];
     scoutMini.innerHTML = `
-      <div><strong>다음 Stage ${scout.stage} 정찰:</strong> ${scout.leaderName} (${leaderMeta.icon} ${leaderMeta.name})</div>
+      <div><strong>Stage ${scout.stage} 정찰:</strong> ${scout.leaderName} (${leaderMeta.icon} ${leaderMeta.name})</div>
       <div class="camp-scout-tip">${scout.hint}</div>
     `;
 
     wheelCol.append(modeBar, wheelWidget.svg, summaryEl, scoutMini);
 
-    // Right Column: 4 Active Slots + Presets + 7-Mercenary Pool Bench + Interactive 3-Tier Codex Drawer
+    // Right Column: 5 Active Slots + Presets + 7-Mercenary Pool + Progressive Synergy Disclosure
     const rosterCol = document.createElement('div');
     rosterCol.className = 'camp-formation-roster-col';
 
-    // Active 5-Hero Bar (Kasim fixed + 4 selectable slots)
     const activeSlotsRow = document.createElement('div');
     activeSlotsRow.className = 'camp-active-slots';
 
@@ -545,7 +643,7 @@ export class CampUpgradeModal {
         ? 'camp-slot-card is-fixed is-codex-focus'
         : 'camp-slot-card is-fixed';
     kasimChip.innerHTML = `
-      <span class="camp-slot-tag">대장 고정 · ☀태양</span>
+      <span class="camp-slot-tag">대장 · ☀태양</span>
       <div class="camp-slot-hero">
         <img src="./assets/characters/kasim.png" alt="카심" />
         <strong>카심</strong>
@@ -554,7 +652,8 @@ export class CampUpgradeModal {
     kasimChip.addEventListener('click', () => {
       this.selectedCodexChar = 'kasim';
       this.selectedWheelElement = 'SUN';
-      this.renderFormationTab(s);
+      this.detailExpanded = true;
+      if (this.lastState) this.renderCurrentState();
     });
     activeSlotsRow.appendChild(kasimChip);
 
@@ -580,12 +679,11 @@ export class CampUpgradeModal {
         this.selectedCodexChar = mercId;
         this.selectedWheelElement = spec.element;
         this.feedbackText = `슬롯 ${idx + 1} (${spec.name}) 교체 대상 대기 중 — 아래 대원을 선택하세요.`;
-        this.renderFormationTab(s);
+        if (this.lastState) this.renderCurrentState();
       });
       activeSlotsRow.appendChild(slotBtn);
     }
 
-    // Presets Bar
     const presetRow = document.createElement('div');
     presetRow.className = 'camp-preset-row';
     for (const preset of DECK_PRESETS) {
@@ -603,7 +701,6 @@ export class CampUpgradeModal {
       presetRow.appendChild(pBtn);
     }
 
-    // 7-Mercenary Pool Grid
     const benchGrid = document.createElement('div');
     benchGrid.className = 'camp-bench-grid';
     for (const mercId of ALL_MERCENARY_ORDER) {
@@ -637,9 +734,9 @@ export class CampUpgradeModal {
       benchGrid.appendChild(btn);
     }
 
-    const detailDrawer = this.buildInteractiveSynergyDrawer(s, 'camp-synergy-detail');
+    const synergyDisclosure = this.buildSynergyDisclosureSection(s);
 
-    rosterCol.append(activeSlotsRow, presetRow, benchGrid, detailDrawer);
+    rosterCol.append(activeSlotsRow, presetRow, benchGrid, synergyDisclosure);
     layout.append(wheelCol, rosterCol);
     this.panelFormation.appendChild(layout);
   }
@@ -647,6 +744,29 @@ export class CampUpgradeModal {
   private renderWagonTab(s: ArenaSaveStateV3): void {
     this.panelWagon.innerHTML = '';
     const discount = s.matchStats.discountActive;
+    const scout = getStageEnemyScout(s.matchStats.currentStage);
+    const leaderMeta = ELEMENT_META[scout.leaderElement];
+    const counterMeta = ELEMENT_META[scout.recommendedCounter];
+
+    const TURRET_NAMES: Record<WagonTurretType, string> = {
+      HARPOON: '고대 작살포',
+      LASER: '열선 레이저',
+      MORTAR: '화염 박격포',
+    };
+
+    // Top Strategy Banner + Ad Discount Button inside Wagon Tab
+    const topBar = document.createElement('div');
+    topBar.className = 'camp-wagon-top-bar';
+    const stratInfo = document.createElement('div');
+    stratInfo.className = 'camp-wagon-strategy-banner';
+    stratInfo.innerHTML = `
+      <span>🔭 <strong>Stage ${scout.stage} 적 약점:</strong> ${leaderMeta.icon}${scout.leaderName} (${leaderMeta.name}) → </span>
+      <span class="camp-wagon-rec-text">${counterMeta.icon} ${TURRET_NAMES[scout.recommendedTurret]} 추천 (+30% 피해)</span>
+    `;
+    topBar.append(stratInfo, this.createAdDiscountButton(s));
+
+    const wagonGrid = document.createElement('div');
+    wagonGrid.className = 'camp-wagon-grid';
 
     const makeCard = (
       title: string,
@@ -661,12 +781,17 @@ export class CampUpgradeModal {
         !cost.maxed &&
         s.currencies.gold >= cost.gold &&
         s.currencies.steelPlates >= cost.steelPlates;
+      const isRecommended = Boolean(turretType && turretType === scout.recommendedTurret);
 
       const card = document.createElement('div');
-      card.className = 'camp-item-card';
+      card.className = isRecommended ? 'camp-item-card is-recommended' : 'camp-item-card';
       const elMeta = turretType ? ELEMENT_META[TURRET_ELEMENT_MAP[turretType]] : null;
       const elBadgeHtml = elMeta
-        ? `<span class="camp-el-pill" style="border-color:${elMeta.colorHex};color:${elMeta.colorHex}">${elMeta.icon} ${elMeta.name}</span>`
+        ? `<div class="camp-card-badges"><span class="camp-el-pill" style="border-color:${elMeta.colorHex};color:${elMeta.colorHex}">${elMeta.icon} ${elMeta.name}</span>${
+            isRecommended
+              ? `<span class="camp-recommend-pill" data-testid="wagon-recommended-turret">추천 포탑</span>`
+              : ''
+          }</div>`
         : '';
 
       card.innerHTML = `
@@ -714,7 +839,7 @@ export class CampUpgradeModal {
       }
 
       card.appendChild(actions);
-      this.panelWagon.appendChild(card);
+      wagonGrid.appendChild(card);
     };
 
     const curHp = computeWagonMaxHp(s.wagon.armorLv);
@@ -753,16 +878,96 @@ export class CampUpgradeModal {
         t.type
       );
     }
+
+    this.panelWagon.append(topBar, wagonGrid);
   }
 
   private renderSquadTab(s: ArenaSaveStateV3): void {
     this.panelSquad.innerHTML = '';
     const discount = s.matchStats.discountActive;
 
+    // Top One-Touch Supply Chests & Ad Discount Bar
+    const chestBar = document.createElement('div');
+    chestBar.className = 'camp-chest-bar camp-squad-top-bar';
+
+    const addChestBtn = (tier: ChestTier, label: string) => {
+      const count = s.currencies.unopenedChests[tier];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = count > 0 ? 'camp-mini-btn is-chest-ready' : 'camp-mini-btn';
+      btn.dataset.testid = `btn-open-chest-${tier}`;
+      btn.disabled = count <= 0;
+      btn.textContent = `${label} (${count})`;
+      btn.addEventListener('click', () => {
+        const res = this.callbacks.onOpenChest(tier);
+        if (res.opened && res.targetChar && res.rarity) {
+          const heroName = CHARACTER_DISPLAY_META[res.targetChar].name;
+          const slotLabel = res.slot === 'weapon' ? '무기' : '장신구';
+          const rarLabel = GEAR_RARITY_META[res.rarity].label;
+          this.feedbackText = res.upgraded
+            ? `${heroName} ${rarLabel} ${slotLabel} 장착 완료!`
+            : `중복 장비(${heroName} ${rarLabel}) → 금화 +${res.refundGold}G 환급`;
+        }
+        if (this.lastState) this.renderCurrentState();
+      });
+      chestBar.appendChild(btn);
+    };
+
+    addChestBtn('common', '일반 상자');
+    addChestBtn('rare', '희귀 상자');
+    addChestBtn('legend', '전설 상자');
+
+    const promoteFrom: 'common' | 'rare' | null =
+      s.currencies.unopenedChests.common > 0
+        ? 'common'
+        : s.currencies.unopenedChests.rare > 0
+          ? 'rare'
+          : null;
+    const adPromoteBtn = document.createElement('button');
+    adPromoteBtn.type = 'button';
+    adPromoteBtn.className = 'camp-mini-btn camp-ad-btn';
+    adPromoteBtn.dataset.testid = 'btn-ad-promote-chest';
+    adPromoteBtn.disabled = promoteFrom === null;
+    adPromoteBtn.textContent =
+      promoteFrom === 'common'
+        ? '상자 승격: 일반→희귀'
+        : promoteFrom === 'rare'
+          ? '상자 승격: 희귀→전설'
+          : '상자 승격 (없음)';
+    adPromoteBtn.addEventListener('click', () => {
+      if (!promoteFrom) return;
+      const ok = this.callbacks.onPromoteChestViaAd(promoteFrom);
+      this.feedbackText = ok
+        ? promoteFrom === 'common'
+          ? '일반 상자 1개 → 희귀 상자로 즉시 승격!'
+          : '희귀 상자 1개 → 전설 상자로 즉시 승격!'
+        : '승격 가능한 상자가 없습니다.';
+      if (this.lastState) this.renderCurrentState();
+    });
+    chestBar.appendChild(adPromoteBtn);
+
+    const freeBtn = document.createElement('button');
+    freeBtn.type = 'button';
+    freeBtn.className = 'camp-mini-btn camp-free-btn';
+    freeBtn.dataset.testid = 'btn-free-supply-chest';
+    freeBtn.disabled = s.matchStats.dailyFreeChestsRemaining <= 0;
+    freeBtn.textContent = `무료 보급 (${s.matchStats.dailyFreeChestsRemaining}/3)`;
+    freeBtn.addEventListener('click', () => {
+      const ok = this.callbacks.onClaimFreeChest();
+      this.feedbackText = ok ? '일일 무료 일반 상자 1개 수령!' : '오늘 무료 보급을 모두 수령했습니다.';
+      if (this.lastState) this.renderCurrentState();
+    });
+    chestBar.append(freeBtn, this.createAdDiscountButton(s));
+
+    // Deployed-First 8-Hero Upgrade Grid
+    const deployedOrder: CharacterId[] = ['kasim', ...s.activeSquadIds];
+    const benchOrder = CHARACTER_ORDER.filter((id) => !deployedOrder.includes(id));
+    const orderedHeroes: CharacterId[] = [...deployedOrder, ...benchOrder];
+
     const heroGrid = document.createElement('div');
     heroGrid.className = 'camp-hero-grid';
 
-    for (const id of CHARACTER_ORDER) {
+    for (const id of orderedHeroes) {
       const meta = CHARACTER_DISPLAY_META[id];
       const elMeta = ELEMENT_META[CHARACTER_ELEMENT_MAP[id]];
       const isDeployed = id === 'kasim' || s.activeSquadIds.includes(id);
@@ -790,6 +995,7 @@ export class CampUpgradeModal {
           <span class="camp-hero-identity">
             <img class="camp-hero-portrait" src="./assets/characters/${id}.png" alt="${meta.name}" />
             <strong>${meta.name}</strong>
+            ${isDeployed ? '<span class="camp-deployed-badge">출전 중</span>' : ''}
           </span>
           <span class="camp-star-badge" data-testid="hero-star-${id}">${'★'.repeat(star)}</span>
         </div>
@@ -838,84 +1044,33 @@ export class CampUpgradeModal {
       heroGrid.appendChild(card);
     }
 
-    // Chests Bar
-    const chestBar = document.createElement('div');
-    chestBar.className = 'camp-chest-bar';
-
-    const addChestBtn = (tier: ChestTier, label: string) => {
-      const count = s.currencies.unopenedChests[tier];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'camp-mini-btn';
-      btn.dataset.testid = `btn-open-chest-${tier}`;
-      btn.disabled = count <= 0;
-      btn.textContent = `${label} (${count})`;
-      btn.addEventListener('click', () => {
-        const res = this.callbacks.onOpenChest(tier);
-        if (res.opened && res.targetChar && res.rarity) {
-          const heroName = CHARACTER_DISPLAY_META[res.targetChar].name;
-          const slotLabel = res.slot === 'weapon' ? '무기' : '장신구';
-          const rarLabel = GEAR_RARITY_META[res.rarity].label;
-          this.feedbackText = res.upgraded
-            ? `${heroName} ${rarLabel} ${slotLabel} 장착 완료!`
-            : `중복 장비(${heroName} ${rarLabel}) → 금화 +${res.refundGold}G 환급`;
-        }
-        if (this.lastState) this.renderCurrentState();
-      });
-      chestBar.appendChild(btn);
-    };
-
-    addChestBtn('common', '일반 상자');
-    addChestBtn('rare', '희귀 상자');
-    addChestBtn('legend', '전설 상자');
-
-    const promoteFrom: 'common' | 'rare' | null =
-      s.currencies.unopenedChests.common > 0
-        ? 'common'
-        : s.currencies.unopenedChests.rare > 0
-          ? 'rare'
-          : null;
-    const adPromoteBtn = document.createElement('button');
-    adPromoteBtn.type = 'button';
-    adPromoteBtn.className = 'camp-mini-btn camp-ad-btn';
-    adPromoteBtn.dataset.testid = 'btn-ad-promote-chest';
-    adPromoteBtn.disabled = promoteFrom === null;
-    adPromoteBtn.textContent =
-      promoteFrom === 'common'
-        ? '상자 승격: 일반→희귀 (광고)'
-        : promoteFrom === 'rare'
-          ? '상자 승격: 희귀→전설 (광고)'
-          : '상자 승격 (상자 없음)';
-    adPromoteBtn.addEventListener('click', () => {
-      if (!promoteFrom) return;
-      const ok = this.callbacks.onPromoteChestViaAd(promoteFrom);
-      this.feedbackText = ok
-        ? promoteFrom === 'common'
-          ? '일반 상자 1개 → 희귀 상자로 즉시 승격!'
-          : '희귀 상자 1개 → 전설 상자로 즉시 승격!'
-        : '승격 가능한 상자가 없습니다.';
-      if (this.lastState) this.renderCurrentState();
-    });
-    chestBar.appendChild(adPromoteBtn);
-
-    const freeBtn = document.createElement('button');
-    freeBtn.type = 'button';
-    freeBtn.className = 'camp-mini-btn camp-free-btn';
-    freeBtn.dataset.testid = 'btn-free-supply-chest';
-    freeBtn.disabled = s.matchStats.dailyFreeChestsRemaining <= 0;
-    freeBtn.textContent = `무료 보급 (${s.matchStats.dailyFreeChestsRemaining}/3)`;
-    freeBtn.addEventListener('click', () => {
-      const ok = this.callbacks.onClaimFreeChest();
-      this.feedbackText = ok ? '일일 무료 일반 상자 1개 수령!' : '오늘 무료 보급을 모두 수령했습니다.';
-      if (this.lastState) this.renderCurrentState();
-    });
-    chestBar.appendChild(freeBtn);
-
-    this.panelSquad.append(heroGrid, chestBar);
+    this.panelSquad.append(chestBar, heroGrid);
   }
 
-  private renderSynergyTab(s: ArenaSaveStateV3): void {
-    this.panelSynergy.innerHTML = '';
+  private renderCodexPopover(s: ArenaSaveStateV3): void {
+    this.codexPopoverEl.innerHTML = '';
+    this.codexPopoverEl.classList.toggle('hidden', !this.codexPopoverOpen);
+    if (!this.codexPopoverOpen) return;
+
+    const card = document.createElement('div');
+    card.className = 'camp-codex-popover-card';
+
+    const popHead = document.createElement('div');
+    popHead.className = 'camp-codex-popover-head';
+    const popTitle = document.createElement('h3');
+    popTitle.className = 'camp-codex-popover-title';
+    popTitle.textContent = '오행 상생 · 상극 전체 도감';
+    const closePopBtn = document.createElement('button');
+    closePopBtn.type = 'button';
+    closePopBtn.className = 'camp-mini-btn';
+    closePopBtn.dataset.testid = 'btn-close-codex-popover';
+    closePopBtn.textContent = '닫기';
+    closePopBtn.addEventListener('click', () => {
+      this.codexPopoverOpen = false;
+      if (this.lastState) this.renderCurrentState();
+    });
+    popHead.append(popTitle, closePopBtn);
+
     const codex = document.createElement('div');
     codex.className = 'camp-synergy-codex';
     codex.dataset.testid = 'camp-synergy-codex';
@@ -923,34 +1078,29 @@ export class CampUpgradeModal {
     const fullBanner = document.createElement('div');
     fullBanner.className = 'camp-full-synergy-banner';
     fullBanner.textContent =
-      '☀ 사막 오행 상생(5/5 생존 ATK+18%/SPD+12%/피해감소 8%) · 상극 약점(+30% / -15% 피해) · 3계층 영웅 도감';
+      '☀ 사막 오행 상생(5/5 생존 ATK+18%/SPD+12%/피해감소 8%) · 상극 약점(+30% / -15% 피해)';
     codex.appendChild(fullBanner);
 
-    const interactiveDetail = this.buildInteractiveSynergyDrawer(s, 'camp-codex-detail');
-    codex.appendChild(interactiveDetail);
-
-    // Bidirectional 5-Element Synergy Pairs Row
     const pairGrid = document.createElement('div');
     pairGrid.className = 'camp-synergy-grid';
     const preview = computeWuXingDeckPreview(s.activeSquadIds);
 
     for (const pair of ELEMENT_SYNERGY_PAIRS) {
       const active = preview.activePairs[pair.id];
-      const card = document.createElement('div');
-      card.className = active ? 'camp-syn-card is-active' : 'camp-syn-card';
-      card.style.borderColor = pair.colorHex;
-      card.innerHTML = `
+      const pairCard = document.createElement('div');
+      pairCard.className = active ? 'camp-syn-card is-active' : 'camp-syn-card';
+      pairCard.style.borderColor = pair.colorHex;
+      pairCard.innerHTML = `
         <div class="camp-syn-head">
           <strong style="color:${pair.colorHex}">${pair.name}</strong>
           <span>${active ? '활성' : '대기'}</span>
         </div>
         <div class="camp-syn-desc">• ${pair.effectA}<br/>• ${pair.effectB}</div>
       `;
-      pairGrid.appendChild(card);
+      pairGrid.appendChild(pairCard);
     }
     codex.appendChild(pairGrid);
 
-    // 5-Element Star Counter Matrix Row
     const counterRow = document.createElement('div');
     counterRow.className = 'camp-counter-matrix';
     for (const attacker of ELEMENT_ORDER) {
@@ -963,7 +1113,6 @@ export class CampUpgradeModal {
     }
     codex.appendChild(counterRow);
 
-    // Preserve 5-Way Link Tier Codex Badges (TC-V3-P4 compatible)
     const linkGrid = document.createElement('div');
     linkGrid.className = 'camp-synergy-grid';
     for (const link of SYNERGY_LINK_SPECS) {
@@ -972,10 +1121,10 @@ export class CampUpgradeModal {
       const fromName = CHARACTER_DISPLAY_META[link.from].name;
       const toName = CHARACTER_DISPLAY_META[link.to].name;
 
-      const card = document.createElement('div');
-      card.className = 'camp-syn-card is-compact';
-      card.style.borderColor = link.colorHex;
-      card.innerHTML = `
+      const linkCard = document.createElement('div');
+      linkCard.className = 'camp-syn-card is-compact';
+      linkCard.style.borderColor = link.colorHex;
+      linkCard.innerHTML = `
         <div class="camp-syn-head">
           <strong style="color:${link.colorHex}">${link.name}</strong>
           <span data-testid="codex-tier-${link.id}">Tier ${tier} (${scalePct}%)</span>
@@ -983,11 +1132,12 @@ export class CampUpgradeModal {
         <div class="camp-syn-pair">${fromName} → ${toName}</div>
         <div class="camp-syn-desc">${link.baseEffectDesc}</div>
       `;
-      linkGrid.appendChild(card);
+      linkGrid.appendChild(linkCard);
     }
 
     codex.appendChild(linkGrid);
-    this.panelSynergy.appendChild(codex);
+    card.append(popHead, codex);
+    this.codexPopoverEl.appendChild(card);
   }
 
   public destroy(): void {

@@ -101,39 +101,162 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     expect(pageErrors).toEqual([]);
   });
 
-  test('TC-V35-02: Interactive 3-tier synergy codex drawer updates on Pentagon node clicks in Formation & Synergy tabs', async ({
+  test('TC-V35-02: Consolidated 2-button lobby, 3-tab camp, 3-tier progressive disclosure & Codex popover', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.goto('/');
-    await page.getByTestId('btn-open-formation').click();
 
-    const detail = page.getByTestId('camp-synergy-detail');
-    await expect(detail).toBeVisible();
+    // Consolidated Lobby: 2 core actions (no btn-open-formation duplicate) + supply badge on open-camp
+    await expect(page.getByTestId('btn-open-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-start-match')).toBeVisible();
+    await expect(page.getByTestId('btn-open-camp')).toBeVisible();
+    await expect(page.getByTestId('camp-supply-badge')).toBeVisible();
+    await expect(page.getByTestId('btn-lobby-edit-formation')).toBeVisible();
 
-    // Click STEEL node -> selects Sera & displays Tier-1 / Tier-2 / Tier-3 [충족] status
+    // Direct entry via hero strip or camp button opens Tab 1 (FORMATION) without Tab 4 (SYNERGY)
+    await page.getByTestId('btn-open-camp').click();
+    await expect(page.getByTestId('camp-tab-synergy')).toHaveCount(0);
+    await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
+
+    // Step 1: 1-line wheel resonance summary + Step 2: 1-line selected hero summary bar
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('활성 상생');
+    await expect(page.getByTestId('camp-synergy-summary-bar')).toBeVisible();
+    await expect(page.getByTestId('camp-synergy-detail')).toHaveCount(0);
+
+    // Clicking STEEL Pentagon node selects Sera & expands 3-tier detail drawer cleanly
     const campWheel = page.getByTestId('camp-wuxing-wheel');
     await campWheel.getByTestId('wuxing-node-STEEL').click();
+    const detail = page.getByTestId('camp-synergy-detail');
+    await expect(detail).toBeVisible();
     await expect(detail).toContainText('세라');
     await expect(detail).toContainText('강철 관통 공명');
     await expect(detail).toContainText('태양 오행진');
     await expect(detail).toContainText('[충족]');
 
-    // Click SAND node -> selects Tarek/Harun & displays 대지 요새 공명
+    // Clicking SAND node updates drawer to Tarek
     await campWheel.getByTestId('wuxing-node-SAND').click();
     await expect(detail).toContainText('타리크');
     await expect(detail).toContainText('대지 요새 공명');
 
-    // Switch to Synergy Tab -> verify both legacy Tier codex and interactive 3-tier codex detail
-    await page.getByTestId('camp-tab-synergy').click();
+    // Toggle detail closed
+    await page.getByTestId('btn-toggle-synergy-detail').click();
+    await expect(page.getByTestId('camp-synergy-detail')).toHaveCount(0);
+
+    // Step 3: Full Codex Popover opens over Formation tab without losing context
+    await page.getByTestId('btn-open-codex-popover').click();
+    await expect(page.getByTestId('camp-codex-popover')).toBeVisible();
+    await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toBeVisible();
-    await expect(page.getByTestId('camp-codex-detail')).toBeVisible();
-    await page.getByTestId('camp-codex-detail-hero-lili').click();
-    await expect(page.getByTestId('camp-codex-detail')).toContainText('샘물 축복');
+    await page.getByTestId('btn-close-codex-popover').click();
+    await expect(page.getByTestId('camp-codex-popover')).toBeHidden();
 
     expect(pageErrors).toEqual([]);
+  });
+
+  test('TC-V35-04: Stage 4 SSOT counter parity, discount relocation, and Zero-Scroll 3-tab camp at 1280x720', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.addInitScript(() => {
+      const seeded = {
+        schemaVersion: '3.0.0',
+        currencies: {
+          gold: 500,
+          gears: 5,
+          emblems: 0,
+          steelPlates: 2,
+          trainingTomes: 2,
+          unopenedChests: { common: 2, rare: 0, legend: 0 },
+        },
+        wagon: {
+          armorLv: 1,
+          engineLv: 1,
+          equippedTurret: 'MORTAR',
+          unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+          turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+        },
+        activeSquadIds: ['tarek', 'sera', 'zara', 'aziz'],
+        matchStats: {
+          currentStage: 4,
+          winsCount: 3,
+          lossesCount: 0,
+          totalMatches: 3,
+          winStreak: 3,
+          consecutiveWinsWithoutMiniGame: 1,
+          lastMiniGameType: null,
+          discountActive: false,
+          dailyFreeChestsRemaining: 3,
+        },
+        selectedMapId: 'AUTO',
+      };
+      window.localStorage.setItem('sandwalker_arena_save_v3', JSON.stringify(seeded));
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Stage 4 적 정찰');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('강철');
+
+    await page.getByTestId('btn-open-camp').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+
+    // No Ad discount button in Formation tab
+    await expect(page.getByTestId('btn-ad-discount')).toHaveCount(0);
+
+    // Zero-scroll check in Tab 1 (FORMATION) at 1280x720
+    const formationScrollOverflow = await page.evaluate(() => {
+      const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
+      return body ? body.scrollHeight - body.clientHeight : 999;
+    });
+    expect(formationScrollOverflow).toBeLessThanOrEqual(2);
+
+    // SSOT Stage 4 counter check: STEEL (Sera) shows Stage 4 Counter badge, OASIS (Aziz) does NOT
+    const campWheel = page.getByTestId('camp-wuxing-wheel');
+    await campWheel.getByTestId('wuxing-node-STEEL').click();
+    await expect(page.getByTestId('camp-hero-counter-badge')).toContainText('Stage 4 카운터 +30%');
+    await expect(page.getByTestId('camp-drawer-counter-badge')).toBeVisible();
+
+    await campWheel.getByTestId('wuxing-node-OASIS').click();
+    await expect(page.getByTestId('camp-synergy-summary-bar')).toContainText('아지즈');
+    await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
+    await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
+
+    // Tab 2 (SQUAD): Ad discount visible, deployed heroes sorted first with "출전 중", zero vertical scroll
+    await page.getByTestId('camp-tab-squad').click();
+    await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
+    await expect(page.getByTestId('camp-hero-kasim')).toContainText('출전 중');
+    await expect(page.getByTestId('camp-hero-aziz')).toContainText('출전 중');
+    const firstCardTestId = await page.evaluate(() => {
+      const first = document.querySelector('.camp-hero-grid .camp-hero-card') as HTMLElement | null;
+      return first?.dataset.testid ?? null;
+    });
+    expect(firstCardTestId).toBe('camp-hero-kasim');
+    const squadScrollOverflow = await page.evaluate(() => {
+      const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
+      return body ? body.scrollHeight - body.clientHeight : 999;
+    });
+    expect(squadScrollOverflow).toBeLessThanOrEqual(2);
+
+    // Tab 3 (WAGON): Stage 4 recommends HARPOON, Ad discount visible, zero vertical scroll
+    await page.getByTestId('camp-tab-wagon').click();
+    await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
+    await expect(page.getByTestId('wagon-recommended-turret')).toBeVisible();
+    const harpoonCard = page.locator('.camp-item-card', { hasText: '고대 작살포' });
+    await expect(harpoonCard).toHaveClass(/is-recommended/);
+    const wagonScrollOverflow = await page.evaluate(() => {
+      const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
+      return body ? body.scrollHeight - body.clientHeight : 999;
+    });
+    expect(wagonScrollOverflow).toBeLessThanOrEqual(2);
+
+    expect(pageErrors).toEqual([]);
+    await context.close();
   });
 
   test('TC-V35-03: Fullscreen canvas fills 100% viewport with zero letterboxing across 390x844, 768x1024, and 1280x720', async ({
