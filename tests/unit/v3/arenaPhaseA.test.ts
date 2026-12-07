@@ -3,10 +3,12 @@ import { ARENA_MAP_SPECS } from '@/data/arenaMapData';
 import {
   BOSS_SHOCKWAVE_RADIUS_PX,
   ENEMY_UNIT_DISPLAY_SPECS,
+  FINAL_CAMPAIGN_STAGE,
   SUPPORT_UNIT_SPECS,
   WAGON_TURRET_COMBAT_SPECS,
   computeSupportStats,
   getEnemyTurretAtkScale,
+  getStageScenarioSpec,
 } from '@/data/rosterSynergyData';
 import { createArenaSaveStore, createInitialArenaSaveStateV3 } from '@/data/saveStore';
 import { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
@@ -15,7 +17,7 @@ import { SquadAISystem } from '@/systems/SquadAISystem';
 import { computeSquadCombatPower } from '@/systems/UpgradeEconomy';
 import { WagonController } from '@/systems/WagonController';
 
-describe('PRD v3.0 Phase A — Enemy Identity, Rebalance, Stage 6 Boss & Ending', () => {
+describe('PRD v3.0 Phase A — Enemy Identity, Rebalance, Final Boss & Ending', () => {
   it('assigns distinct enemy display names and asset keys while preserving unit ids', () => {
     const save = createInitialArenaSaveStateV3();
     const squad = new SquadAISystem();
@@ -24,11 +26,13 @@ describe('PRD v3.0 Phase A — Enemy Identity, Rebalance, Stage 6 Boss & Ending'
     const enemyTarek = squad.getUnitById('enemy_tarek')!;
     const playerTarek = squad.getUnitById('player_tarek')!;
     const enemyLili = squad.getUnitById('enemy_lili')!;
+    const lv1Spec = getStageScenarioSpec(1);
 
+    expect(FINAL_CAMPAIGN_STAGE).toBe(10);
     expect(playerTarek.name).toBe(SUPPORT_UNIT_SPECS.tarek.name);
-    expect(enemyTarek.name).toBe(ENEMY_UNIT_DISPLAY_SPECS.tarek.name);
+    expect(enemyTarek.name).toBe(lv1Spec.escorts[0].name);
     expect(enemyTarek.name).not.toBe(playerTarek.name);
-    expect(enemyLili.name).toBe(ENEMY_UNIT_DISPLAY_SPECS.lili.name);
+    expect(enemyLili.name).toBe(lv1Spec.escorts[3].name);
     expect(ENEMY_UNIT_DISPLAY_SPECS.zara.assetKey).toBe('BOSS_MIRAGE');
   });
 

@@ -9,6 +9,7 @@ import {
   CHARACTER_ELEMENT_MAP,
   ELEMENT_META,
   ELEMENT_SYNERGY_PAIRS,
+  FINAL_CAMPAIGN_STAGE,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
   SYNERGY_LINK_SPECS,
@@ -86,6 +87,7 @@ export interface HudSnapshot {
   comboActiveRemainSec: number;
   soloResonanceActive: Readonly<Record<CharacterId, boolean>>;
   enemyCoreElement: ElementType;
+  enemyCoreElements: readonly ElementType[];
   enemyLinkName: string;
   enemyLinkActive: boolean;
   enemyLinkBroken: boolean;
@@ -111,6 +113,7 @@ export interface ArenaHudCallbacks {
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
+  onSelectStage: (stage: number) => void;
   onCycleTurret: () => void;
   onEquipTurret: (turret: WagonTurretType) => void;
   onSetStance: (stance: WagonTacticalStance) => void;
@@ -176,6 +179,7 @@ export class ArenaHudOverlay {
   private readonly campSupplyBadgeEl: HTMLElement;
   private readonly titleFullscreenBtn: HTMLButtonElement;
   private lastLobbyRenderKey = '';
+  private readonly stageButtons = new Map<number, HTMLButtonElement>();
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly hookBannerEl: HTMLElement;
   private readonly tacticalBriefingEl: HTMLElement;
@@ -489,14 +493,30 @@ export class ArenaHudOverlay {
     scoutCard.dataset.testid = 'lobby-enemy-scout';
     this.lobbyScoutEl = scoutCard;
 
+    const stageRow = document.createElement('div');
+    stageRow.className = 'arena-stage-selector';
+    stageRow.dataset.testid = 'lobby-stage-selector';
+    for (let lv = 1; lv <= FINAL_CAMPAIGN_STAGE; lv++) {
+      const sBtn = document.createElement('button');
+      sBtn.type = 'button';
+      sBtn.className = lv === FINAL_CAMPAIGN_STAGE ? 'arena-stage-btn is-boss-stage' : 'arena-stage-btn';
+      sBtn.dataset.testid = `btn-stage-${lv}`;
+      sBtn.textContent = lv === FINAL_CAMPAIGN_STAGE ? `Lv.${lv} ☠` : `Lv.${lv}`;
+      const onStageClick = () => this.callbacks.onSelectStage(lv);
+      sBtn.addEventListener('click', onStageClick);
+      this.cleanups.push(() => sBtn.removeEventListener('click', onStageClick));
+      this.stageButtons.set(lv, sBtn);
+      stageRow.appendChild(sBtn);
+    }
+
     const mapRow = document.createElement('div');
     mapRow.className = 'arena-map-selector';
     mapRow.dataset.testid = 'title-map-selector';
 
     const MAP_SEGMENT_LABELS: Record<ArenaMapId, { short: string; title: string }> = {
-      ARENA_OASIS: { short: '오아시스', title: '사막 오아시스 (Stage 1-2)' },
-      ARENA_CANYON: { short: '붉은 협곡', title: '붉은 협곡 (Stage 3-5)' },
-      ARENA_TEMPLE: { short: '모래폭풍 신전', title: '모래폭풍 신전 (Stage 6 보스)' },
+      ARENA_OASIS: { short: '오아시스', title: '사막 오아시스 (Lv.3/6/7)' },
+      ARENA_CANYON: { short: '붉은 협곡', title: '붉은 협곡 (Lv.2/4/8)' },
+      ARENA_TEMPLE: { short: '모래폭풍 신전', title: '모래폭풍 신전 (Lv.1/5/9/10)' },
     };
 
     const addMapBtn = (id: ArenaMapId | 'AUTO', label: string, tip: string) => {
@@ -561,7 +581,7 @@ export class ArenaHudOverlay {
     this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
 
     titleActions.append(startBtn, openCampBtn);
-    lobbyRight.append(scoutCard, mapRow, titleActions);
+    lobbyRight.append(stageRow, scoutCard, mapRow, titleActions);
     titleCard.append(titleFsBtn, lobbyLeft, lobbyRight);
     titleOverlay.appendChild(titleCard);
     layer2.appendChild(titleOverlay);
@@ -925,6 +945,10 @@ export class ArenaHudOverlay {
     // Live Main Lobby Progress, Active 5-Hero Strip, Enemy Scout & Camp Chest Alert
     const st = snap.saveState.matchStats;
     const squadKey = snap.saveState.activeSquadIds.join(',');
+    this.stageButtons.forEach((btn, lv) => {
+      btn.classList.toggle('is-active', lv === st.currentStage);
+    });
+
     const lobbyKey = `${st.currentStage}|${st.winsCount}|${squadKey}|${snap.saveState.wagon.equippedTurret}|${computeSquadCombatPower(snap.saveState)}`;
     if (snap.scene === 'TITLE' && lobbyKey !== this.lastLobbyRenderKey) {
       this.lastLobbyRenderKey = lobbyKey;
@@ -963,25 +987,33 @@ export class ArenaHudOverlay {
       }
 
       const leaderMeta = ELEMENT_META[scout.leaderElement];
-      const squadIcons = scout.squadElements.map((el) => `${ELEMENT_META[el].icon}${ELEMENT_META[el].name}`).join(' · ');
+      const coreBadgesHtml = scout.coreElements
+        .map((el) => {
+          const m = ELEMENT_META[el];
+          return `<span style="color:${m.colorHex}">${m.icon}${m.name}</span>`;
+        })
+        .join('·');
+      const escortText = scout.squadElements
+        .map((el, i) => `${ELEMENT_META[el].icon}${scout.escortNames[i] ?? ELEMENT_META[el].name}`)
+        .join(' · ');
       const eqTurretEl = ELEMENT_META[TURRET_ELEMENT_MAP[snap.saveState.wagon.equippedTurret]];
       this.lobbyScoutEl.innerHTML = `
         <div class="arena-scout-header">
-          <span class="arena-scout-title">🔭 Stage ${scout.stage} 적 정찰</span>
-          <span class="arena-scout-leader" style="border-color:${leaderMeta.colorHex};color:${leaderMeta.colorHex}">${leaderMeta.icon} ${scout.leaderName} (${leaderMeta.name})</span>
+          <span class="arena-scout-title">🔭 Lv.${scout.stage} ${scout.leaderName} (${scout.difficultyMult.toFixed(2)}×)</span>
+          <span class="arena-scout-leader" style="border-color:${leaderMeta.colorHex};color:${leaderMeta.colorHex}">${coreBadgesHtml}</span>
         </div>
-        <div class="arena-scout-row">적 호위대: ${squadIcons}</div>
-        <div class="arena-scout-row">현재 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b></div>
-        <div class="arena-scout-tip">💡 ${scout.hint}</div>
+        <div class="arena-scout-row">링크: <b>${scout.linkName}</b> · 호위: ${escortText}</div>
+        <div class="arena-scout-gimmick">⚡ ${scout.gimmickDesc}</div>
+        <div class="arena-scout-row">내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></div>
       `;
     }
 
     this.titleProgressEl.textContent =
-      st.currentStage >= 7
+      st.currentStage > FINAL_CAMPAIGN_STAGE
         ? `무한 아레나 Stage ${st.currentStage} · ${st.winsCount}승`
-        : `Stage ${st.currentStage}/6 도전 · ${st.winsCount}승`;
-    this.mapButtons.get('ARENA_CANYON')?.classList.toggle('is-preview-tier', st.currentStage < 3);
-    this.mapButtons.get('ARENA_TEMPLE')?.classList.toggle('is-preview-tier', st.currentStage < 6);
+        : `Stage ${st.currentStage}/${FINAL_CAMPAIGN_STAGE} 도전 · ${st.winsCount}승`;
+    this.mapButtons.get('ARENA_CANYON')?.classList.toggle('is-preview-tier', false);
+    this.mapButtons.get('ARENA_TEMPLE')?.classList.toggle('is-preview-tier', false);
 
     const chests = snap.saveState.currencies.unopenedChests;
     const totalChests = chests.common + chests.rare + chests.legend + st.dailyFreeChestsRemaining;
@@ -1046,6 +1078,7 @@ export class ArenaHudOverlay {
       viewMode: 'SYNERGY',
       comboActive: snap.comboActiveRemainSec > 0,
       enemyCoreElement: snap.enemyCoreElement,
+      enemyCoreElements: snap.enemyCoreElements,
     });
     this.synergyStatusEl.textContent = `${snap.terrainLabel} · ${Math.round(snap.currentSpeedPx)} px/s`;
     this.synergyChipEls.forEach((chip, id) => {

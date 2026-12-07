@@ -325,26 +325,26 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
 
   it('applies +30% enemy core counter armor break and triggers BREAK when core support unit falls', () => {
     const initSave = createInitialArenaSaveStateV3();
-    const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
-    const oasisSpec: EnemyStageSynergySpec = getEnemyStageSynergySpec('ARENA_OASIS', 1);
-    // SSOT: Stage 1 enemy leader is STEEL -> counter is SUN (LASER)
-    expect(oasisSpec.coreElement).toBe('STEEL');
-    expect(oasisSpec.counterElement).toBe('SUN');
+    const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_CANYON);
+    const canyonSpec: EnemyStageSynergySpec = getEnemyStageSynergySpec('ARENA_CANYON', 2);
+    // SSOT: Stage 2 enemy leader is WIND -> counter is STEEL (HARPOON)
+    expect(canyonSpec.coreElement).toBe('WIND');
+    expect(canyonSpec.counterElement).toBe('STEEL');
 
     const playerWagon = new WagonController({
       spawnX: PLAYER_SPAWN.x,
       spawnY: PLAYER_SPAWN.y,
       engineLv: 1,
       armorLv: 1,
-      equippedTurret: 'LASER',
+      equippedTurret: 'HARPOON',
     });
-    // Put enemy wagon well within LASER range
+    // Put enemy wagon well within HARPOON range
     const enemyWagon = new WagonController({
       spawnX: PLAYER_SPAWN.x + 220,
       spawnY: PLAYER_SPAWN.y,
-      engineLv: 1,
+      engineLv: 2,
       armorLv: 5,
-      equippedTurret: 'HARPOON',
+      equippedTurret: 'MORTAR',
     });
     const squadAI = new SquadAISystem();
     squadAI.reset({
@@ -354,30 +354,30 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
       enemyWagonY: PLAYER_SPAWN.y,
       playerLevels: initSave.mercenaries,
       activeSquadIds: ['harun', 'sera', 'nadia', 'aziz'],
-      stage: 1,
+      stage: 2,
     });
 
     const synergy = new SynergySystem();
     synergy.reset(undefined, ['harun', 'sera', 'nadia', 'aziz']);
-    synergy.configureEnemyStageSynergy('ARENA_OASIS', 1, squadAI.getUnits());
+    synergy.configureEnemyStageSynergy('ARENA_CANYON', 2, squadAI.getUnits());
     synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
 
     let mods = synergy.getModifiers();
-    expect(mods.enemyCoreElement).toBe('STEEL');
+    expect(mods.enemyCoreElement).toBe('WIND');
     const coreUnitId = mods.enemyCoreSupportUnitId;
     expect(coreUnitId).toBeTruthy();
     expect(mods.enemyLinkActive).toBe(true);
     expect(mods.enemyLinkBroken).toBe(false);
     expect(mods.enemyWagonDmgReduction).toBeGreaterThan(0);
 
-    // Move enemy escorts slightly off the direct firing line so LASER hits enemyWagon directly
+    // Move enemy escorts slightly off the direct firing line so HARPOON hits enemyWagon directly
     for (const u of squadAI.getMutableUnits()) {
       if (u.team === 'ENEMY') {
         u.y = PLAYER_SPAWN.y - 110;
       }
     }
 
-    // LASER is SUN element, which counters STEEL (+30% Armor Break)
+    // HARPOON is STEEL element, which counters WIND (+30% Armor Break)
     const combat = new ArenaCombatSystem();
     combat.reset();
     combat.selectManualTargetAtWorld(
@@ -395,7 +395,7 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
         squadAI,
         mapSystem: mapSys,
         playerTurretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
-        stage: 1,
+        stage: 2,
         matchElapsedSec: i * 0.05,
         synergySystem: synergy,
       });
@@ -429,26 +429,22 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     expect(detail.weakAgainst).toBeDefined();
   });
 
-  it('keeps getStageEnemyScout and getEnemyStageSynergySpec synchronized via SSOT across stages 1-8', () => {
-    const mapByStage = (s: number) =>
-      s <= 2 ? 'ARENA_OASIS' : s <= 5 ? 'ARENA_CANYON' : 'ARENA_TEMPLE';
-
-    for (let s = 1; s <= 8; s++) {
+  it('keeps getStageEnemyScout and getEnemyStageSynergySpec synchronized via SSOT across stages 1-10', () => {
+    for (let s = 1; s <= 10; s++) {
       const scout = getStageEnemyScout(s);
-      const spec = getEnemyStageSynergySpec(mapByStage(s), s);
+      const spec = getEnemyStageSynergySpec(scout.arenaMapId, s);
       expect(spec.coreElement).toBe(scout.leaderElement);
       expect(spec.counterElement).toBe(scout.recommendedCounter);
       expect(spec.counterTurret).toBe(scout.recommendedTurret);
       expect(ELEMENT_COUNTER_MAP[spec.counterElement]).toBe(spec.coreElement);
     }
 
-    // Stage 4: Canyon WIND core -> only STEEL (sera / HARPOON) counters it, not OASIS (aziz)
+    // Stage 4: Canyon SUN core -> only OASIS (aziz) counters it, not STEEL (sera)
     const stage4Scout = getStageEnemyScout(4);
     const stage4Spec = getEnemyStageSynergySpec('ARENA_CANYON', 4);
-    expect(stage4Spec.coreElement).toBe('WIND');
-    expect(stage4Spec.counterElement).toBe('STEEL');
-    expect(stage4Spec.counterTurret).toBe('HARPOON');
-    expect(CHARACTER_ELEMENT_MAP.sera).toBe(stage4Scout.recommendedCounter);
-    expect(CHARACTER_ELEMENT_MAP.aziz).not.toBe(stage4Scout.recommendedCounter);
+    expect(stage4Spec.coreElement).toBe('SUN');
+    expect(stage4Spec.counterElement).toBe('OASIS');
+    expect(CHARACTER_ELEMENT_MAP.aziz).toBe(stage4Scout.recommendedCounter);
+    expect(CHARACTER_ELEMENT_MAP.sera).not.toBe(stage4Scout.recommendedCounter);
   });
 });

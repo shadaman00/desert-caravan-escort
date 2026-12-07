@@ -20,6 +20,7 @@ import {
   computeSynergyLinkTier,
   computeSynergyScale,
   getEnemyStageSynergySpec,
+  getStageScenarioSpec,
   type CharacterId,
   type ElementPairId,
   type ElementType,
@@ -90,6 +91,19 @@ export interface SynergyModifiers {
   comboAllyAtkSpeedMult: number;
   comboEnemyDefReduction: number;
   enemyCoreElement: ElementType;
+  enemyCoreElements: ElementType[];
+  enemyCoreRotationRemainSec: number;
+  enemyLinkRequiredKills: number;
+  enemyEscortsDeadCount: number;
+  enemyPhase: 1 | 2;
+  enemyCoreExposedRemainSec: number;
+  enemyCritChanceBonus: number;
+  enemyCritDmgMult: number;
+  enemyFireRateMult: number;
+  enemyArmorPenBonus: number;
+  enemyMoveSpeedMult: number;
+  enemyScenarioLevel: number;
+  enemyWagonName: string;
   enemyLinkName: string;
   enemyLinkActive: boolean;
   enemyLinkBroken: boolean;
@@ -302,8 +316,21 @@ export class SynergySystem {
     comboActiveRemainSec: 0,
     comboAllyAtkSpeedMult: 1.0,
     comboEnemyDefReduction: 0,
-    enemyCoreElement: 'STEEL',
-    enemyLinkName: '신기루 수막 링크',
+    enemyCoreElement: 'SAND',
+    enemyCoreElements: ['SAND'],
+    enemyCoreRotationRemainSec: 0,
+    enemyLinkRequiredKills: 1,
+    enemyEscortsDeadCount: 0,
+    enemyPhase: 1,
+    enemyCoreExposedRemainSec: 0,
+    enemyCritChanceBonus: 0,
+    enemyCritDmgMult: 1.5,
+    enemyFireRateMult: 1.0,
+    enemyArmorPenBonus: 0,
+    enemyMoveSpeedMult: 1.0,
+    enemyScenarioLevel: 1,
+    enemyWagonName: '아포피스 잔재 마차',
+    enemyLinkName: '사막 외피',
     enemyLinkActive: false,
     enemyLinkBroken: false,
     enemyCoreSupportUnitId: null,
@@ -316,6 +343,13 @@ export class SynergySystem {
   private pairGlobalCooldownSec = 0;
   private enemyConfiguredDmgReduction = 0;
   private enemyConfiguredAtkMult = 1.0;
+  private enemyConfiguredCritBonus = 0;
+  private enemyConfiguredCritMult = 1.5;
+  private enemyConfiguredFireRate = 1.0;
+  private enemyConfiguredArmorPen = 0;
+  private enemyConfiguredMoveSpeed = 1.0;
+  private enemyRotatesCoreBelowHalfHp = false;
+  private enemyCoreRotationIdx = 0;
   private ironBeamCooldownSec = 0;
   private heatBeamCooldownSec = 0;
   private efficiencyMult = 1.0;
@@ -359,8 +393,21 @@ export class SynergySystem {
     this.modifiers.comboActiveRemainSec = 0;
     this.modifiers.comboAllyAtkSpeedMult = 1.0;
     this.modifiers.comboEnemyDefReduction = 0;
-    this.modifiers.enemyCoreElement = 'STEEL';
-    this.modifiers.enemyLinkName = '신기루 수막 링크';
+    this.modifiers.enemyCoreElement = 'SAND';
+    this.modifiers.enemyCoreElements = ['SAND'];
+    this.modifiers.enemyCoreRotationRemainSec = 0;
+    this.modifiers.enemyLinkRequiredKills = 1;
+    this.modifiers.enemyEscortsDeadCount = 0;
+    this.modifiers.enemyPhase = 1;
+    this.modifiers.enemyCoreExposedRemainSec = 0;
+    this.modifiers.enemyCritChanceBonus = 0;
+    this.modifiers.enemyCritDmgMult = 1.5;
+    this.modifiers.enemyFireRateMult = 1.0;
+    this.modifiers.enemyArmorPenBonus = 0;
+    this.modifiers.enemyMoveSpeedMult = 1.0;
+    this.modifiers.enemyScenarioLevel = 1;
+    this.modifiers.enemyWagonName = '아포피스 잔재 마차';
+    this.modifiers.enemyLinkName = '사막 외피';
     this.modifiers.enemyLinkActive = false;
     this.modifiers.enemyLinkBroken = false;
     this.modifiers.enemyCoreSupportUnitId = null;
@@ -368,6 +415,13 @@ export class SynergySystem {
     this.modifiers.enemyWagonAtkMult = 1.0;
     this.enemyConfiguredDmgReduction = 0;
     this.enemyConfiguredAtkMult = 1.0;
+    this.enemyConfiguredCritBonus = 0;
+    this.enemyConfiguredCritMult = 1.5;
+    this.enemyConfiguredFireRate = 1.0;
+    this.enemyConfiguredArmorPen = 0;
+    this.enemyConfiguredMoveSpeed = 1.0;
+    this.enemyRotatesCoreBelowHalfHp = false;
+    this.enemyCoreRotationIdx = 0;
 
     this.modifiers.fullSynergyActive = false;
     this.modifiers.teamSpeedMult = 1.0;
@@ -394,32 +448,72 @@ export class SynergySystem {
     units: readonly SupportUnitState[]
   ): void {
     const spec = getEnemyStageSynergySpec(mapId, stage);
+    const scenario = getStageScenarioSpec(stage);
     const enemyUnits = units.filter((u) => u.team === 'ENEMY');
     const coreUnit = enemyUnits[spec.coreSupportSlotIdx] ?? enemyUnits[0] ?? null;
 
+    this.modifiers.enemyScenarioLevel = spec.scenarioLevel;
+    this.modifiers.enemyWagonName = spec.wagonName;
     this.modifiers.enemyCoreElement = spec.coreElement;
+    this.modifiers.enemyCoreElements = [...spec.coreElements];
     this.modifiers.enemyLinkName = spec.linkName;
     this.modifiers.enemyCoreSupportUnitId = coreUnit ? coreUnit.id : null;
+    this.modifiers.enemyLinkRequiredKills = spec.linkBreakKillsRequired;
+    this.modifiers.enemyPhase = 1;
+    this.modifiers.enemyCoreExposedRemainSec = 0;
+    this.enemyRotatesCoreBelowHalfHp = Boolean(scenario.rotatesCoreBelowHalfHp);
+    this.enemyCoreRotationIdx = 0;
+    this.modifiers.enemyCoreRotationRemainSec = 0;
+
     this.enemyConfiguredDmgReduction = spec.wagonDmgReduction;
     this.enemyConfiguredAtkMult = spec.wagonAtkBonusMult;
+    this.enemyConfiguredCritBonus = spec.critChanceBonus;
+    this.enemyConfiguredCritMult = spec.critDmgMult;
+    this.enemyConfiguredFireRate = spec.fireRateMult;
+    this.enemyConfiguredArmorPen = spec.armorPenBonus;
+    this.enemyConfiguredMoveSpeed = spec.moveSpeedMult;
 
-    const active = Boolean(coreUnit && coreUnit.alive);
+    const deadCount = enemyUnits.filter((u) => !u.alive).length;
+    this.modifiers.enemyEscortsDeadCount = deadCount;
+
+    const active =
+      spec.linkBreakKillsRequired >= 2
+        ? deadCount < spec.linkBreakKillsRequired
+        : Boolean(coreUnit && coreUnit.alive);
     this.modifiers.enemyLinkActive = active;
-    this.modifiers.enemyLinkBroken = Boolean(coreUnit && !coreUnit.alive);
+    this.modifiers.enemyLinkBroken = !active;
+    this.applyEnemyLinkModifiers(active);
+  }
+
+  private applyEnemyLinkModifiers(active: boolean): void {
     this.modifiers.enemyWagonDmgReduction = active ? this.enemyConfiguredDmgReduction : 0;
     this.modifiers.enemyWagonAtkMult = active ? this.enemyConfiguredAtkMult : 1.0;
+    this.modifiers.enemyCritChanceBonus = active ? this.enemyConfiguredCritBonus : 0;
+    this.modifiers.enemyCritDmgMult = active ? this.enemyConfiguredCritMult : 1.5;
+    this.modifiers.enemyFireRateMult = active ? this.enemyConfiguredFireRate : 1.0;
+    this.modifiers.enemyArmorPenBonus = active ? this.enemyConfiguredArmorPen : 0;
+    this.modifiers.enemyMoveSpeedMult = active ? this.enemyConfiguredMoveSpeed : 1.0;
   }
 
   public onEnemyUnitKilled(unitId: string): boolean {
+    if (!this.modifiers.enemyLinkActive) return false;
+    if (this.modifiers.enemyLinkRequiredKills >= 2) {
+      this.modifiers.enemyEscortsDeadCount += 1;
+      if (this.modifiers.enemyEscortsDeadCount >= this.modifiers.enemyLinkRequiredKills) {
+        this.modifiers.enemyLinkActive = false;
+        this.modifiers.enemyLinkBroken = true;
+        this.applyEnemyLinkModifiers(false);
+        return true;
+      }
+      return false;
+    }
     if (
-      this.modifiers.enemyLinkActive &&
       this.modifiers.enemyCoreSupportUnitId !== null &&
       this.modifiers.enemyCoreSupportUnitId === unitId
     ) {
       this.modifiers.enemyLinkActive = false;
       this.modifiers.enemyLinkBroken = true;
-      this.modifiers.enemyWagonDmgReduction = 0;
-      this.modifiers.enemyWagonAtkMult = 1.0;
+      this.applyEnemyLinkModifiers(false);
       return true;
     }
     return false;
@@ -463,7 +557,8 @@ export class SynergySystem {
     playerWagon: Readonly<WagonState>,
     units: readonly SupportUnitState[],
     arenaEfficiencyMult = 1.0,
-    mapSystem?: ArenaMapSystem
+    mapSystem?: ArenaMapSystem,
+    enemyWagon?: Readonly<WagonState>
   ): void {
     this.modifiers.triggeredThisFrame = false;
     this.modifiers.recentPairSkillTrigger = null;
@@ -545,19 +640,68 @@ export class SynergySystem {
       }
     }
 
-    // Sync enemy core support link status
-    if (this.modifiers.enemyCoreSupportUnitId) {
-      let coreAlive = false;
-      for (let i = 0; i < units.length; i++) {
-        if (units[i].id === this.modifiers.enemyCoreSupportUnitId) {
-          coreAlive = units[i].alive;
-          break;
-        }
+    // Sync enemy core support link status, Lv.9 core rotation & Lv.10 phase 2 awakening
+    let deadEnemyCount = 0;
+    let coreAlive = false;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.team !== 'ENEMY') continue;
+      if (!u.alive) deadEnemyCount += 1;
+      if (this.modifiers.enemyCoreSupportUnitId && u.id === this.modifiers.enemyCoreSupportUnitId) {
+        coreAlive = u.alive;
       }
+    }
+    this.modifiers.enemyEscortsDeadCount = deadEnemyCount;
+    if (this.modifiers.enemyLinkRequiredKills >= 2) {
+      const linkNow = deadEnemyCount < this.modifiers.enemyLinkRequiredKills;
+      this.modifiers.enemyLinkActive = linkNow;
+      this.modifiers.enemyLinkBroken = !linkNow;
+      this.applyEnemyLinkModifiers(linkNow);
+    } else if (this.modifiers.enemyCoreSupportUnitId) {
       this.modifiers.enemyLinkActive = coreAlive;
       this.modifiers.enemyLinkBroken = !coreAlive;
-      this.modifiers.enemyWagonDmgReduction = coreAlive ? this.enemyConfiguredDmgReduction : 0;
-      this.modifiers.enemyWagonAtkMult = coreAlive ? this.enemyConfiguredAtkMult : 1.0;
+      this.applyEnemyLinkModifiers(coreAlive);
+    }
+
+    if (dtSec > 0 && this.modifiers.enemyCoreExposedRemainSec > 0) {
+      this.modifiers.enemyCoreExposedRemainSec = Math.max(
+        0,
+        this.modifiers.enemyCoreExposedRemainSec - dtSec
+      );
+    }
+
+    if (enemyWagon && enemyWagon.maxHp > 0 && enemyWagon.hp > 0) {
+      const eHpRatio = enemyWagon.hp / enemyWagon.maxHp;
+
+      // Lv.9: Rotate active core element clockwise every 15s below 50% HP
+      if (this.enemyRotatesCoreBelowHalfHp && eHpRatio <= 0.5) {
+        if (this.modifiers.enemyCoreRotationRemainSec <= 0) {
+          this.modifiers.enemyCoreRotationRemainSec = 15.0;
+        } else if (dtSec > 0) {
+          this.modifiers.enemyCoreRotationRemainSec -= dtSec;
+          if (this.modifiers.enemyCoreRotationRemainSec <= 0) {
+            this.modifiers.enemyCoreRotationRemainSec = 15.0;
+            const rotOrder: readonly ElementType[] = ['SUN', 'SAND', 'STEEL', 'OASIS'];
+            this.enemyCoreRotationIdx = (this.enemyCoreRotationIdx + 1) % rotOrder.length;
+            const nextEl = rotOrder[this.enemyCoreRotationIdx];
+            this.modifiers.enemyCoreElement = nextEl;
+            this.modifiers.enemyCoreElements = [nextEl];
+          }
+        }
+      }
+
+      // Lv.10: Phase 2 awakening (<50% HP) + Core exposure when player controls altar & triggers [태양 오행진]
+      if (this.modifiers.enemyScenarioLevel >= 10 && eHpRatio < 0.5) {
+        this.modifiers.enemyPhase = 2;
+        const playerOwnsAltar = mapSystem?.getObjectiveState().owner === 'PLAYER';
+        if (
+          playerOwnsAltar &&
+          this.modifiers.comboActiveRemainSec > 0 &&
+          this.modifiers.enemyCoreExposedRemainSec <= 0
+        ) {
+          this.modifiers.enemyCoreExposedRemainSec = 5.0;
+        }
+      }
     }
 
     let uniqueAliveEl = 0;

@@ -27,6 +27,7 @@ export interface WuXingPentagonSyncState {
   selectedElement?: ElementType | null;
   comboActive?: boolean;
   enemyCoreElement?: ElementType | null;
+  enemyCoreElements?: readonly ElementType[];
 }
 
 export interface WuXingPentagonWidget {
@@ -207,10 +208,14 @@ export function createWuXingPentagonWidget(options: {
       nodeEls.forEach(({ g }, el) => {
         const present = Boolean(state.presentElements[el]);
         const broken = Boolean(state.brokenElements?.[el]);
+        const isEnemyCore =
+          state.enemyCoreElements && state.enemyCoreElements.length > 0
+            ? state.enemyCoreElements.includes(el)
+            : state.enemyCoreElement === el;
         g.classList.toggle('is-present', present);
         g.classList.toggle('is-dead', broken);
         g.classList.toggle('is-selected', state.selectedElement === el);
-        g.classList.toggle('is-enemy-core', state.enemyCoreElement === el);
+        g.classList.toggle('is-enemy-core', isEnemyCore);
       });
     },
   };

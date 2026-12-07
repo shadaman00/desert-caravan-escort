@@ -19,13 +19,14 @@ import {
   SUPPORT_UNIT_SPECS,
   TURRET_ELEMENT_MAP,
   computeElementCounterMult,
+  computeMultiCoreCounterMult,
   type ElementType,
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
 import type { ObjectiveRuntimeState } from '@/systems/ArenaMapSystem';
 import { ENEMY_WAGON_TARGET_ID, type SupportUnitState } from '@/systems/SquadAISystem';
-import type { SynergySystem } from '@/systems/SynergySystem';
+import type { SynergyModifiers, SynergySystem } from '@/systems/SynergySystem';
 import type { WagonState } from '@/systems/WagonController';
 import {
   drawFootRing,
@@ -382,7 +383,8 @@ export class ArenaRenderer {
           frame.enemyWagon.turnBounceSec,
           synMods?.enemyCoreElement,
           synMods?.enemyLinkActive ?? false,
-          synMods?.enemyLinkBroken ?? false
+          synMods?.enemyLinkBroken ?? false,
+          synMods
         );
       } else if (item.kind === 'PLAYER_WAGON') {
         this.drawWagonEntity(
@@ -784,14 +786,41 @@ export class ArenaRenderer {
     turnBounceSec = 0,
     enemyCoreEl?: ElementType,
     enemyLinkActive = false,
-    enemyLinkBroken = false
+    enemyLinkBroken = false,
+    enemyMods?: Readonly<SynergyModifiers>
   ): void {
     const turretId = turretTypeToId(equippedTurret);
 
     // 1. Foot team ring + double Gold Captain ring + direction arrow
     drawFootRing(ctx, x, y, isBoss ? 54 : 42, team, true, headingRad);
 
-    // 2. Captain Ultimate or Stage 6 Apophis Boss aura ring
+    // Lv.5 Frontal 120° Steel Ram visual shield arc
+    if (team === 'ENEMY' && enemyMods?.enemyScenarioLevel === 5) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(headingRad);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, -Math.PI / 3, Math.PI / 3);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Lv.10 Phase 2 Awakening Aura
+    if (team === 'ENEMY' && enemyMods?.enemyPhase === 2) {
+      ctx.save();
+      const p2Pulse = 64 + Math.sin(elapsedSec * 7) * 5;
+      ctx.strokeStyle = 'rgba(220, 38, 38, 0.9)';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([12, 5]);
+      ctx.beginPath();
+      ctx.arc(x, y, p2Pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Captain Ultimate or Boss aura ring
     if (isBoss) {
       ctx.save();
       const bossPulse = 58 + Math.sin(elapsedSec * 5) * 4;
@@ -911,22 +940,49 @@ export class ArenaRenderer {
     ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : isBoss ? '#f43f5e' : '#ef4444';
     ctx.fillRect(bx, by, barW * hpRatio, barH);
 
-    // Captain / Boss tag + Wu Xing element indicator on enemy wagon
-    const baseTag =
-      team === 'PLAYER' ? '아군 대장 마차' : isBoss ? '☠ 아포피스 모래폭풍 군주' : '약탈단 대장 마차';
+    // Captain / Boss tag + Wu Xing multi-core element indicator on enemy wagon
     ctx.font = isBoss ? 'bold 11px sans-serif' : 'bold 10px sans-serif';
     ctx.textAlign = 'center';
     if (team === 'ENEMY') {
-      const targetEl: ElementType = isBoss ? 'SUN' : enemyCoreEl ?? TURRET_ELEMENT_MAP[equippedTurret];
-      const mult = computeElementCounterMult(playerTurretEl, targetEl);
+      const coreList: readonly ElementType[] =
+        enemyMods?.enemyCoreElements && enemyMods.enemyCoreElements.length > 0
+          ? enemyMods.enemyCoreElements
+          : [isBoss ? 'SUN' : enemyCoreEl ?? TURRET_ELEMENT_MAP[equippedTurret]];
+      const mult = computeMultiCoreCounterMult(playerTurretEl, coreList);
       const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
-      const elMeta = ELEMENT_META[targetEl];
-      const linkSuffix = enemyLinkActive ? ' [링크]' : enemyLinkBroken ? ' [BREAK]' : '';
+      const coreIcons = coreList.map((el) => ELEMENT_META[el].icon).join('');
+      const wagonName =
+        enemyMods?.enemyWagonName ?? (isBoss ? '태초의 아포피스 오행 패왕차' : '적군 지휘 마차');
+      const lvPrefix = enemyMods?.enemyScenarioLevel ? `Lv.${enemyMods.enemyScenarioLevel} ` : '';
+      const linkSuffix = enemyLinkActive
+        ? enemyMods && enemyMods.enemyLinkRequiredKills > 1
+          ? ` [링크 ${enemyMods.enemyEscortsDeadCount}/${enemyMods.enemyLinkRequiredKills}]`
+          : ' [링크]'
+        : enemyLinkBroken
+          ? ' [BREAK]'
+          : '';
+      const rotSuffix =
+        enemyMods?.enemyCoreRotationRemainSec && enemyMods.enemyCoreRotationRemainSec > 0
+          ? ` [${Math.ceil(enemyMods.enemyCoreRotationRemainSec)}s]`
+          : '';
       ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#fee2e2';
-      ctx.fillText(`${elMeta.icon} ${elMeta.name}코어 · ${baseTag}${arrow}${linkSuffix}`, x, by - 4);
+      ctx.fillText(
+        `${coreIcons} ${lvPrefix}${wagonName}${arrow}${linkSuffix}${rotSuffix}`,
+        x,
+        by - 4
+      );
+      if (enemyMods && enemyMods.enemyCoreExposedRemainSec > 0) {
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(
+          `💥 코어 노출 +50%! (${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s)`,
+          x,
+          by - 18
+        );
+      }
     } else {
       ctx.fillStyle = '#dbeafe';
-      ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} ${baseTag}`, x, by - 4);
+      ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} 아군 대장 마차`, x, by - 4);
     }
   }
 
@@ -1073,6 +1129,33 @@ export class ArenaRenderer {
       const ratio = aoe.maxDurationSec > 0 ? Math.max(0, aoe.remainSec / aoe.maxDurationSec) : 0;
       ctx.save();
       ctx.translate(aoe.x, aoe.y);
+
+      if (aoe.kind === 'SOLAR_BEAM_LINE' || aoe.kind === 'SEISMIC_LINE') {
+        const lx = aoe.endX - aoe.x;
+        const ly = aoe.endY - aoe.y;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.72 * Math.min(1, ratio + 0.2);
+        ctx.strokeStyle = aoe.colorHex;
+        ctx.lineWidth = Math.max(8, aoe.radius * (0.65 + 0.35 * ratio));
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+
+        ctx.globalAlpha = 0.95 * ratio;
+        ctx.strokeStyle = aoe.kind === 'SOLAR_BEAM_LINE' ? '#fef08a' : '#fed7aa';
+        ctx.lineWidth = Math.max(4, aoe.radius * 0.36);
+        if (aoe.kind === 'SEISMIC_LINE') {
+          ctx.setLineDash([12, 7]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
       ctx.globalAlpha = aoe.kind === 'ZARA_SANDSTORM' ? 0.34 : 0.45 * ratio;
       ctx.fillStyle = aoe.colorHex;
       ctx.beginPath();
@@ -1093,7 +1176,7 @@ export class ArenaRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, aoe.radius * 0.65, 0, Math.PI * 1.2);
         ctx.stroke();
-      } else if (aoe.kind === 'AZIZ_BARRIER') {
+      } else if (aoe.kind === 'AZIZ_BARRIER' || aoe.kind === 'CHILL_FIELD') {
         ctx.rotate(-elapsedSec * 2.4);
         ctx.strokeStyle = '#bae6fd';
         ctx.lineWidth = 2;
@@ -1101,6 +1184,16 @@ export class ArenaRenderer {
         ctx.beginPath();
         ctx.arc(0, 0, aoe.radius * 0.72, 0, Math.PI * 2);
         ctx.stroke();
+      } else if (aoe.kind === 'VORTEX_ZONE') {
+        ctx.rotate(elapsedSec * 6.0);
+        ctx.strokeStyle = '#86efac';
+        ctx.lineWidth = 2.5;
+        for (let k = 0; k < 2; k++) {
+          ctx.rotate(Math.PI);
+          ctx.beginPath();
+          ctx.arc(10, 0, aoe.radius * 0.55, 0, Math.PI * 1.15);
+          ctx.stroke();
+        }
       } else if (aoe.kind === 'HARUN_MINE') {
         ctx.fillStyle = '#fde047';
         ctx.beginPath();

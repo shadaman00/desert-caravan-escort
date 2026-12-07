@@ -18,7 +18,10 @@ import {
   FINAL_CAMPAIGN_STAGE,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
+  computeEnemyScenarioWagonDef,
+  computeEnemyScenarioWagonHp,
   getEnemyStageSynergySpec,
+  getStageScenarioSpec,
 } from '@/data/rosterSynergyData';
 import {
   WAGON_TURRET_ORDER,
@@ -234,6 +237,11 @@ export class GameEngine {
           this.syncActiveMapFromSelection();
           this.audioManager.playSfx('sfx_manual_lockon');
         },
+        onSelectStage: (stage) => {
+          this.saveStore.getState().setStageTier(stage);
+          this.syncActiveMapFromSelection();
+          this.audioManager.playSfx('sfx_manual_lockon');
+        },
         onCycleTurret: () => this.input.bufferAction('TURRET_CYCLE'),
         onEquipTurret: (turret) => this.equipTurretType(turret),
         onSetStance: (stance) => this.setTacticalStance(stance),
@@ -431,6 +439,7 @@ export class GameEngine {
       comboActiveRemainSec: this.synergySystem.getModifiers().comboActiveRemainSec,
       soloResonanceActive: this.synergySystem.getModifiers().soloResonanceActive,
       enemyCoreElement: this.synergySystem.getModifiers().enemyCoreElement,
+      enemyCoreElements: this.synergySystem.getModifiers().enemyCoreElements,
       enemyLinkName: this.synergySystem.getModifiers().enemyLinkName,
       enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
       enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
@@ -605,6 +614,15 @@ export class GameEngine {
           comboGauge: Number(this.synergySystem.getModifiers().comboGauge.toFixed(1)),
           comboActive: this.synergySystem.getModifiers().comboActiveRemainSec > 0,
           enemyCoreElement: this.synergySystem.getModifiers().enemyCoreElement,
+          enemyCoreElements: [...this.synergySystem.getModifiers().enemyCoreElements],
+          enemyScenarioLevel: this.synergySystem.getModifiers().enemyScenarioLevel,
+          enemyWagonName: this.synergySystem.getModifiers().enemyWagonName,
+          enemyPhase: this.synergySystem.getModifiers().enemyPhase,
+          enemyCoreExposedRemainSec: Number(
+            this.synergySystem.getModifiers().enemyCoreExposedRemainSec.toFixed(2)
+          ),
+          enemyEscortsDeadCount: this.synergySystem.getModifiers().enemyEscortsDeadCount,
+          enemyLinkRequiredKills: this.synergySystem.getModifiers().enemyLinkRequiredKills,
           enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
           enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
         };
@@ -711,15 +729,16 @@ export class GameEngine {
       equippedTurret: save.wagon.equippedTurret,
     });
 
-    const enemyTurret: WagonTurretType =
-      stage >= 6 ? 'MORTAR' : stage >= 3 ? 'LASER' : 'HARPOON';
+    const scenarioSpec = getStageScenarioSpec(stage);
     this.enemyWagon.reset({
       spawnX: mapSpec.enemySpawn.x,
       spawnY: mapSpec.enemySpawn.y,
       headingRad: Math.PI,
-      engineLv: stage,
-      armorLv: this.isBossStage ? 8 : stage,
-      equippedTurret: enemyTurret,
+      engineLv: Math.max(1, stage),
+      armorLv: Math.max(1, stage),
+      equippedTurret: scenarioSpec.primaryTurret,
+      maxHpOverride: computeEnemyScenarioWagonHp(stage),
+      defOverride: computeEnemyScenarioWagonDef(stage),
     });
 
     this.squadAI.reset({
@@ -739,7 +758,8 @@ export class GameEngine {
       this.playerWagon.getState(),
       this.squadAI.getUnits(),
       1.0,
-      this.mapSystem
+      this.mapSystem,
+      this.enemyWagon.getState()
     );
 
     this.matchElapsedSec = 0;
@@ -751,18 +771,19 @@ export class GameEngine {
     const counterMeta = ELEMENT_META[enemySpec.counterElement];
     const counterTurretName = TURRET_TABLE[turretTypeToId(enemySpec.counterTurret)].name;
     this.tacticalBriefingRemainSec = 2.2;
-    this.tacticalBriefingText = `전술 브리핑: 적 ${coreMeta.icon}${enemySpec.coreLabel} · [${enemySpec.linkName}] — 추천 카운터: ${counterMeta.icon}${counterTurretName} (+30%)`;
+    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · [${enemySpec.linkName}] — 추천: ${counterMeta.icon}${counterTurretName} (+30%)`;
     if (stage === 1 && save.matchStats.winsCount === 0) {
       this.openingOverchargeSec = 10.0;
       this.hookBannerRemainSec = 6.0;
       this.hookBannerVariant = 'OVERCHARGE';
       this.hookBannerText =
         '☀ 태양 과충전 발동! (10초간 포탑 연사 +20%) · 적 클릭 시 집중 포화(+25%)';
-    } else if (stage === 6) {
+    } else if (stage === FINAL_CAMPAIGN_STAGE) {
       this.openingOverchargeSec = 0;
       this.hookBannerRemainSec = 5.0;
       this.hookBannerVariant = 'BOSS';
-      this.hookBannerText = '⚠ 최종 결전: 아포피스 모래폭풍 군주 출현! 충격파에 대비하세요!';
+      this.hookBannerText =
+        '⚠ 최종 결전: 태초의 아포피스 오행 패왕차 출현! 제단 점령 + 태양 오행진으로 파훼하세요!';
     } else {
       this.openingOverchargeSec = 0;
       this.hookBannerRemainSec = 0;
@@ -919,7 +940,8 @@ export class GameEngine {
       this.playerWagon.getState(),
       this.squadAI.getUnits(),
       templeEff,
-      this.mapSystem
+      this.mapSystem,
+      this.enemyWagon.getState()
     );
     if (this.synergySystem.tryActivateFormationCombo()) {
       this.audioManager.playSfx('sfx_solar_shield');
@@ -966,7 +988,13 @@ export class GameEngine {
       this.playerWagon.getState(),
       this.enemyInputBuf
     );
-    this.enemyWagon.update(dt, this.enemyInputBuf.x, this.enemyInputBuf.y, this.mapSystem);
+    this.enemyWagon.update(
+      dt,
+      this.enemyInputBuf.x,
+      this.enemyInputBuf.y,
+      this.mapSystem,
+      synMods.enemyMoveSpeedMult
+    );
 
     const wState = this.playerWagon.getState();
     const ewState = this.enemyWagon.getState();
@@ -1226,6 +1254,7 @@ export class GameEngine {
     this.hudSnapshot.comboActiveRemainSec = synModsNow.comboActiveRemainSec;
     this.hudSnapshot.soloResonanceActive = synModsNow.soloResonanceActive;
     this.hudSnapshot.enemyCoreElement = synModsNow.enemyCoreElement;
+    this.hudSnapshot.enemyCoreElements = synModsNow.enemyCoreElements;
     this.hudSnapshot.enemyLinkName = synModsNow.enemyLinkName;
     this.hudSnapshot.enemyLinkActive = synModsNow.enemyLinkActive;
     this.hudSnapshot.enemyLinkBroken = synModsNow.enemyLinkBroken;

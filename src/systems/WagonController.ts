@@ -101,6 +101,10 @@ export interface WagonState {
   turnBounceSec: number;
   lastFacingQuadrant: number;
   dirChangedThisFrame: boolean;
+  stunRemainSec: number;
+  burnRemainSec: number;
+  burnDps: number;
+  healBlockRemainSec: number;
 }
 
 export interface WagonStepConfig {
@@ -110,6 +114,8 @@ export interface WagonStepConfig {
   engineLv: number;
   armorLv: number;
   equippedTurret: WagonTurretType;
+  maxHpOverride?: number;
+  defOverride?: number;
 }
 
 /**
@@ -129,7 +135,14 @@ export class WagonController {
   constructor(config?: WagonStepConfig) {
     const engineLv = Math.max(1, config?.engineLv ?? 1);
     const armorLv = Math.max(1, config?.armorLv ?? 1);
-    const maxHp = computeWagonMaxHp(armorLv);
+    const maxHp =
+      config?.maxHpOverride && config.maxHpOverride > 0
+        ? Math.round(config.maxHpOverride)
+        : computeWagonMaxHp(armorLv);
+    const defVal =
+      config?.defOverride && config.defOverride > 0
+        ? Math.round(config.defOverride)
+        : computeWagonDef(armorLv);
     this.state = {
       x: config?.spawnX ?? PLAYER_SPAWN.x,
       y: config?.spawnY ?? PLAYER_SPAWN.y,
@@ -138,7 +151,7 @@ export class WagonController {
       headingRad: config?.headingRad ?? 0,
       hp: maxHp,
       maxHp,
-      def: computeWagonDef(armorLv),
+      def: defVal,
       shieldHp: 0,
       shieldRemainSec: 0,
       engineLv,
@@ -159,13 +172,24 @@ export class WagonController {
       turnBounceSec: 0,
       lastFacingQuadrant: computeFacingQuadrant(config?.headingRad ?? 0),
       dirChangedThisFrame: false,
+      stunRemainSec: 0,
+      burnRemainSec: 0,
+      burnDps: 0,
+      healBlockRemainSec: 0,
     };
   }
 
   public reset(config: WagonStepConfig): void {
     const engineLv = Math.max(1, config.engineLv);
     const armorLv = Math.max(1, config.armorLv);
-    const maxHp = computeWagonMaxHp(armorLv);
+    const maxHp =
+      config.maxHpOverride && config.maxHpOverride > 0
+        ? Math.round(config.maxHpOverride)
+        : computeWagonMaxHp(armorLv);
+    const defVal =
+      config.defOverride && config.defOverride > 0
+        ? Math.round(config.defOverride)
+        : computeWagonDef(armorLv);
     const initHeading = config.headingRad ?? 0;
 
     this.state.x = config.spawnX ?? PLAYER_SPAWN.x;
@@ -175,7 +199,7 @@ export class WagonController {
     this.state.headingRad = initHeading;
     this.state.hp = maxHp;
     this.state.maxHp = maxHp;
-    this.state.def = computeWagonDef(armorLv);
+    this.state.def = defVal;
     this.state.shieldHp = 0;
     this.state.shieldRemainSec = 0;
     this.state.engineLv = engineLv;
@@ -196,6 +220,10 @@ export class WagonController {
     this.state.turnBounceSec = 0;
     this.state.lastFacingQuadrant = computeFacingQuadrant(initHeading);
     this.state.dirChangedThisFrame = false;
+    this.state.stunRemainSec = 0;
+    this.state.burnRemainSec = 0;
+    this.state.burnDps = 0;
+    this.state.healBlockRemainSec = 0;
   }
 
   public getState(): Readonly<WagonState> {
@@ -249,6 +277,22 @@ export class WagonController {
     this.state.weakMarkRemainSec = Math.max(this.state.weakMarkRemainSec, durationSec);
   }
 
+  public applyStun(durationSec: number): void {
+    if (durationSec <= 0) return;
+    this.state.stunRemainSec = Math.max(this.state.stunRemainSec, durationSec);
+  }
+
+  public applyBurn(dps: number, durationSec: number): void {
+    if (dps <= 0 || durationSec <= 0) return;
+    this.state.burnDps = Math.max(this.state.burnDps, dps);
+    this.state.burnRemainSec = Math.max(this.state.burnRemainSec, durationSec);
+  }
+
+  public applyHealBlock(durationSec: number): void {
+    if (durationSec <= 0) return;
+    this.state.healBlockRemainSec = Math.max(this.state.healBlockRemainSec, durationSec);
+  }
+
   public addUltGauge(amount: number): void {
     if (amount <= 0) return;
     this.state.ultGauge = Math.min(100, this.state.ultGauge + amount);
@@ -259,7 +303,8 @@ export class WagonController {
 
   public heal(amount: number): void {
     if (amount <= 0) return;
-    this.state.hp = Math.min(this.state.maxHp, this.state.hp + amount);
+    const effective = this.state.healBlockRemainSec > 0 ? amount * 0.25 : amount;
+    this.state.hp = Math.min(this.state.maxHp, this.state.hp + effective);
   }
 
   public takeDamage(amount: number): void {
@@ -475,6 +520,18 @@ export class WagonController {
     if (this.state.turnBounceSec > 0) {
       this.state.turnBounceSec = Math.max(0, this.state.turnBounceSec - dtSec);
     }
+    if (this.state.stunRemainSec > 0) {
+      this.state.stunRemainSec = Math.max(0, this.state.stunRemainSec - dtSec);
+    }
+    if (this.state.burnRemainSec > 0) {
+      this.state.burnRemainSec = Math.max(0, this.state.burnRemainSec - dtSec);
+      if (this.state.burnRemainSec <= 0) {
+        this.state.burnDps = 0;
+      }
+    }
+    if (this.state.healBlockRemainSec > 0) {
+      this.state.healBlockRemainSec = Math.max(0, this.state.healBlockRemainSec - dtSec);
+    }
 
     const terrainKind = mapSystem.getTerrainZoneAt(this.state.x, this.state.y);
     const terrainMult = mapSystem.getTerrainSpeedMultiplier(this.state.x, this.state.y);
@@ -483,7 +540,10 @@ export class WagonController {
 
     let ux = 0;
     let uy = 0;
-    if (this.state.dashRemainSec > 0) {
+    if (this.state.stunRemainSec > 0) {
+      ux = 0;
+      uy = 0;
+    } else if (this.state.dashRemainSec > 0) {
       ux = this.state.dashDirX;
       uy = this.state.dashDirY;
     } else {

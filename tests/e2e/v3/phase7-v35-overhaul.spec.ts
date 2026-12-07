@@ -200,8 +200,8 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
 
     await page.goto('/');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Stage 4 적 정찰');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('강철');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.4 태양열 공성 화염차');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('태양');
 
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
@@ -216,14 +216,14 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(formationScrollOverflow).toBeLessThanOrEqual(2);
 
-    // SSOT Stage 4 counter check: STEEL (Sera) shows Stage 4 Counter badge, OASIS (Aziz) does NOT
+    // SSOT Stage 4 counter check: OASIS (Aziz) shows Stage 4 Counter badge, STEEL (Sera) does NOT
     const campWheel = page.getByTestId('camp-wuxing-wheel');
-    await campWheel.getByTestId('wuxing-node-STEEL').click();
+    await campWheel.getByTestId('wuxing-node-OASIS').click();
     await expect(page.getByTestId('camp-hero-counter-badge')).toContainText('Stage 4 카운터 +30%');
     await expect(page.getByTestId('camp-drawer-counter-badge')).toBeVisible();
 
-    await campWheel.getByTestId('wuxing-node-OASIS').click();
-    await expect(page.getByTestId('camp-synergy-summary-bar')).toContainText('아지즈');
+    await campWheel.getByTestId('wuxing-node-STEEL').click();
+    await expect(page.getByTestId('camp-synergy-summary-bar')).toContainText('세라');
     await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
     await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
 
@@ -243,12 +243,12 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(squadScrollOverflow).toBeLessThanOrEqual(2);
 
-    // Tab 3 (WAGON): Stage 4 recommends HARPOON, Ad discount visible, zero vertical scroll
+    // Tab 3 (WAGON): Stage 4 recommends MORTAR, Ad discount visible, zero vertical scroll
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
     await expect(page.getByTestId('wagon-recommended-turret')).toBeVisible();
-    const harpoonCard = page.locator('.camp-item-card', { hasText: '고대 작살포' });
-    await expect(harpoonCard).toHaveClass(/is-recommended/);
+    const mortarCard = page.locator('.camp-item-card', { hasText: '화염 박격포' });
+    await expect(mortarCard).toHaveClass(/is-recommended/);
     const wagonScrollOverflow = await page.evaluate(() => {
       const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
       return body ? body.scrollHeight - body.clientHeight : 999;

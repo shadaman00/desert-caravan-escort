@@ -382,7 +382,7 @@ export class CampUpgradeModal {
     const weakMeta = ELEMENT_META[detail.weakAgainst];
     const enemyLeaderMeta = ELEMENT_META[scout.leaderElement];
     const enemyCoreLabel = ELEMENT_CORE_LABEL_MAP[scout.leaderElement];
-    const isCounterMatch = detail.element === scout.recommendedCounter;
+    const isCounterMatch = scout.weakElements.includes(detail.element);
 
     const activePairCount = detail.pairs.filter((p) => p.fulfilled).length;
 
@@ -603,6 +603,7 @@ export class CampUpgradeModal {
       viewMode: this.wheelViewMode,
       selectedElement: this.selectedWheelElement,
       enemyCoreElement: scout.leaderElement,
+      enemyCoreElements: scout.coreElements,
     });
 
     // Step 1 (Always Visible): 1-Line Active Resonance Summary
@@ -621,9 +622,11 @@ export class CampUpgradeModal {
 
     const scoutMini = document.createElement('div');
     scoutMini.className = 'camp-formation-scout';
-    const leaderMeta = ELEMENT_META[scout.leaderElement];
+    const coreLabel = scout.coreElements
+      .map((el) => `${ELEMENT_META[el].icon}${ELEMENT_META[el].name}`)
+      .join('·');
     scoutMini.innerHTML = `
-      <div><strong>Stage ${scout.stage} 정찰:</strong> ${scout.leaderName} (${leaderMeta.icon} ${leaderMeta.name})</div>
+      <div><strong>Lv.${scout.stage} ${scout.leaderName} (${scout.difficultyMult.toFixed(2)}×):</strong> ${coreLabel}</div>
       <div class="camp-scout-tip">${scout.hint}</div>
     `;
 
@@ -781,7 +784,11 @@ export class CampUpgradeModal {
         !cost.maxed &&
         s.currencies.gold >= cost.gold &&
         s.currencies.steelPlates >= cost.steelPlates;
-      const isRecommended = Boolean(turretType && turretType === scout.recommendedTurret);
+      const isRecommended = Boolean(
+        turretType &&
+          (turretType === scout.recommendedTurret ||
+            scout.weakElements.includes(TURRET_ELEMENT_MAP[turretType]))
+      );
 
       const card = document.createElement('div');
       card.className = isRecommended ? 'camp-item-card is-recommended' : 'camp-item-card';

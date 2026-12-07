@@ -444,6 +444,46 @@ body,
   font-weight: 800;
 }
 
+.arena-scout-gimmick {
+  font-size: 10.5px;
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.arena-stage-selector {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+}
+
+.arena-stage-btn {
+  padding: 4px 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.arena-stage-btn.is-boss-stage {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.arena-stage-btn.is-active {
+  border-color: #facc15;
+  background: rgba(217, 119, 6, 0.48);
+  color: #fef08a;
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.35);
+}
+
 .arena-title-actions {
   display: grid;
   grid-template-columns: 1.25fr 1fr;

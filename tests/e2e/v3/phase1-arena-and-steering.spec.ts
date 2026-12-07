@@ -69,7 +69,7 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     await page.waitForTimeout(300);
     const snap = await readDebugSnapshot(page);
     expect(snap.scene).toBe('MATCH');
-    expect(snap.mapId).toBe('ARENA_OASIS');
+    expect(snap.mapId).toBe('ARENA_TEMPLE');
     expect(snap.loadedAssetsCount).toBe(25);
 
     // Verify canvas renders non-blank pixels

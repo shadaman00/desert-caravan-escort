@@ -1,12 +1,11 @@
 import { ARENA_WORLD_HEIGHT, ARENA_WORLD_WIDTH, ENEMY_SPAWN, PLAYER_SPAWN } from '@/data/arenaMapData';
 import {
   AI_EVAL_INTERVAL_SEC,
-  ENEMY_UNIT_DISPLAY_SPECS,
   RESPAWN_DURATION_SEC,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
   computeSupportStats,
-  getStageEnemyScout,
+  getStageScenarioSpec,
   type ElementType,
   type RoleArchetype,
   type SupportCharacterId,
@@ -75,6 +74,10 @@ export interface SupportUnitState {
   facingRad: number;
   aiState: UnitAIState;
   isKitingRetreat: boolean;
+  stunRemainSec: number;
+  burnRemainSec: number;
+  burnDps: number;
+  healBlockRemainSec: number;
 }
 
 export interface SquadGearEntry {
@@ -96,15 +99,17 @@ export interface SquadResetConfig {
 
 function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUnitState {
   const spec = SUPPORT_UNIT_SPECS[charId];
-  const display = team === 'ENEMY' ? ENEMY_UNIT_DISPLAY_SPECS[charId] : spec;
+  const scenario0 = getStageScenarioSpec(1);
+  const slotIdx = SUPPORT_ORDER.indexOf(charId);
+  const enemyEscort = scenario0.escorts[slotIdx >= 0 ? slotIdx : 0];
   return {
     id: `${team.toLowerCase()}_${charId}`,
     charId,
     team,
-    name: display.name,
-    role: display.role,
-    archetype: spec.archetype,
-    element: spec.element,
+    name: team === 'ENEMY' ? enemyEscort.name : spec.name,
+    role: team === 'ENEMY' ? enemyEscort.role : spec.role,
+    archetype: team === 'ENEMY' ? enemyEscort.archetype : spec.archetype,
+    element: team === 'ENEMY' ? enemyEscort.element : spec.element,
     x: 0,
     y: 0,
     vx: 0,
@@ -137,6 +142,10 @@ function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUni
     facingRad: team === 'PLAYER' ? 0 : Math.PI,
     aiState: 'ADVANCE',
     isKitingRetreat: false,
+    stunRemainSec: 0,
+    burnRemainSec: 0,
+    burnDps: 0,
+    healBlockRemainSec: 0,
   };
 }
 
@@ -168,7 +177,7 @@ export class SquadAISystem {
       config.activeSquadIds && config.activeSquadIds.length === 4
         ? config.activeSquadIds
         : SUPPORT_ORDER;
-    const enemyScout = getStageEnemyScout(config.stage);
+    const scenario = getStageScenarioSpec(config.stage);
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
@@ -178,15 +187,15 @@ export class SquadAISystem {
         ? playerRoster[slotIdx] ?? SUPPORT_ORDER[slotIdx]
         : SUPPORT_ORDER[slotIdx];
       const spec = SUPPORT_UNIT_SPECS[charId];
-      const display = isPlayer ? spec : ENEMY_UNIT_DISPLAY_SPECS[charId];
+      const enemyEscort = scenario.escorts[slotIdx] ?? scenario.escorts[0];
 
       u.team = isPlayer ? 'PLAYER' : 'ENEMY';
       u.charId = charId;
       u.id = `${isPlayer ? 'player' : 'enemy'}_${charId}`;
-      u.name = display.name;
-      u.role = display.role;
-      u.archetype = spec.archetype;
-      u.element = isPlayer ? spec.element : enemyScout.squadElements[slotIdx] ?? spec.element;
+      u.name = isPlayer ? spec.name : enemyEscort.name;
+      u.role = isPlayer ? spec.role : enemyEscort.role;
+      u.archetype = isPlayer ? spec.archetype : enemyEscort.archetype;
+      u.element = isPlayer ? spec.element : enemyEscort.element;
       u.radius = spec.radiusPx;
       u.moveSpeed = spec.moveSpeed;
       u.attackRangePx = spec.attackRangePx;
@@ -200,8 +209,10 @@ export class SquadAISystem {
       const stats = computeSupportStats(charId, lv, u.team, config.stage);
       const weaponMult = isPlayer && gear ? getGearStatMultiplier(gear.weaponRarity) : 1.0;
       const trinketMult = isPlayer && gear ? getGearStatMultiplier(gear.trinketRarity) : 1.0;
-      const finalHp = Math.round(stats.hp * trinketMult);
-      const finalAtk = Math.round(stats.atk * weaponMult);
+      const scenarioHpMult = isPlayer ? 1.0 : 1 + (scenario.difficultyMult - 1) * 0.55;
+      const scenarioAtkMult = isPlayer ? 1.0 : 1 + (scenario.difficultyMult - 1) * 0.35;
+      const finalHp = Math.round(stats.hp * trinketMult * scenarioHpMult);
+      const finalAtk = Math.round(stats.atk * weaponMult * scenarioAtkMult);
       const finalDef = Math.round(stats.def * trinketMult);
 
       const baseX = isPlayer ? px : ex;
@@ -235,6 +246,10 @@ export class SquadAISystem {
       u.facingRad = isPlayer ? 0 : Math.PI;
       u.aiState = 'ADVANCE';
       u.isKitingRetreat = false;
+      u.stunRemainSec = 0;
+      u.burnRemainSec = 0;
+      u.burnDps = 0;
+      u.healBlockRemainSec = 0;
     }
 
     this.evalAccumSec = AI_EVAL_INTERVAL_SEC;
@@ -297,6 +312,10 @@ export class SquadAISystem {
     unit.shieldRemainSec = 0;
     unit.aiState = 'ADVANCE';
     unit.isKitingRetreat = false;
+    unit.stunRemainSec = 0;
+    unit.burnRemainSec = 0;
+    unit.burnDps = 0;
+    unit.healBlockRemainSec = 0;
   }
 
   public update(
@@ -355,6 +374,16 @@ export class SquadAISystem {
       if (u.hitFlashSec > 0) {
         u.hitFlashSec = Math.max(0, u.hitFlashSec - dtSec);
       }
+      if (u.stunRemainSec > 0) {
+        u.stunRemainSec = Math.max(0, u.stunRemainSec - dtSec);
+      }
+      if (u.burnRemainSec > 0) {
+        u.burnRemainSec = Math.max(0, u.burnRemainSec - dtSec);
+        if (u.burnRemainSec <= 0) u.burnDps = 0;
+      }
+      if (u.healBlockRemainSec > 0) {
+        u.healBlockRemainSec = Math.max(0, u.healBlockRemainSec - dtSec);
+      }
     }
 
     // 2. Evaluate tactical AI targets every 0.15s (plus immediate emergency kiting checks for ranged units)
@@ -365,7 +394,7 @@ export class SquadAISystem {
     }
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
-      if (!u.alive) continue;
+      if (!u.alive || u.stunRemainSec > 0) continue;
       if (periodicEvalDue || u.archetype === 'SNIPER' || u.archetype === 'MAGE') {
         this.evaluateUnitFsm(u, playerWagon, enemyWagon, tacticalOpts);
       }
@@ -375,7 +404,7 @@ export class SquadAISystem {
     const playerSpread = tacticalOpts?.playerStance === 'SPREAD';
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
-      if (!u.alive) continue;
+      if (!u.alive || u.stunRemainSec > 0) continue;
 
       const toDestX = u.desiredX - u.x;
       const toDestY = u.desiredY - u.y;

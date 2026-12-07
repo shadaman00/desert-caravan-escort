@@ -48,11 +48,12 @@ describe('PRD v3.0 Phase 1 — Arena Data, Physics & SaveStore', () => {
       expect(spec.obstacles.length % 2).toBe(0);
     }
 
-    expect(getArenaMapByStage(1).id).toBe('ARENA_OASIS');
-    expect(getArenaMapByStage(2).id).toBe('ARENA_OASIS');
-    expect(getArenaMapByStage(3).id).toBe('ARENA_CANYON');
-    expect(getArenaMapByStage(5).id).toBe('ARENA_CANYON');
-    expect(getArenaMapByStage(6).id).toBe('ARENA_TEMPLE');
+    expect(getArenaMapByStage(1).id).toBe('ARENA_TEMPLE');
+    expect(getArenaMapByStage(2).id).toBe('ARENA_CANYON');
+    expect(getArenaMapByStage(3).id).toBe('ARENA_OASIS');
+    expect(getArenaMapByStage(5).id).toBe('ARENA_TEMPLE');
+    expect(getArenaMapByStage(6).id).toBe('ARENA_OASIS');
+    expect(getArenaMapByStage(10).id).toBe('ARENA_TEMPLE');
   });
 
   it('computes PRD v3.0 wagon speed and terrain modifiers accurately', () => {

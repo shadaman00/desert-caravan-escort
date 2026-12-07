@@ -356,10 +356,26 @@ export const ARENA_MAP_ORDER: readonly ArenaMapId[] = [
   'ARENA_TEMPLE',
 ];
 
+export const STAGE_ARENA_MAP_ORDER: readonly ArenaMapId[] = [
+  'ARENA_TEMPLE', // Lv.1 아포피스 잔재 마차
+  'ARENA_CANYON', // Lv.2 붉은 협곡 약탈 기함
+  'ARENA_OASIS', // Lv.3 신기루 오아시스 수송함
+  'ARENA_CANYON', // Lv.4 태양열 공성 화염차
+  'ARENA_TEMPLE', // Lv.5 철갑 전갈 중장갑차
+  'ARENA_OASIS', // Lv.6 쌍두 모래폭풍 요새
+  'ARENA_OASIS', // Lv.7 황금 신기루 왕실 마차
+  'ARENA_CANYON', // Lv.8 심연의 열토 파쇄차
+  'ARENA_TEMPLE', // Lv.9 고대 태양신전 근위 기함
+  'ARENA_TEMPLE', // Lv.10 태초의 아포피스 오행 패왕차
+];
+
 export function getArenaMapByStage(stage: number): ArenaMapSpec {
-  if (stage >= 6) return ARENA_MAP_SPECS.ARENA_TEMPLE;
-  if (stage >= 3) return ARENA_MAP_SPECS.ARENA_CANYON;
-  return ARENA_MAP_SPECS.ARENA_OASIS;
+  const safeIdx = Math.min(
+    STAGE_ARENA_MAP_ORDER.length - 1,
+    Math.max(0, Math.floor(stage) - 1)
+  );
+  const mapId = STAGE_ARENA_MAP_ORDER[safeIdx] ?? 'ARENA_TEMPLE';
+  return ARENA_MAP_SPECS[mapId];
 }
 
 export function getArenaMapById(id: ArenaMapId): ArenaMapSpec {

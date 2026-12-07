@@ -1,4 +1,6 @@
 import {
+  ARENA_WORLD_HEIGHT,
+  ARENA_WORLD_WIDTH,
   MATCH_DURATION_SEC,
   SUDDEN_DEATH_START_SEC,
   WAGON_HITBOX_H,
@@ -7,6 +9,7 @@ import {
 import {
   BOSS_SHOCKWAVE_DAMAGE,
   BOSS_SHOCKWAVE_RADIUS_PX,
+  ENDGAME_BASE_TURRET_SCALE,
   MANUAL_LOCKON_DAMAGE_MULT,
   SUDDEN_DEATH_DAMAGE_MULT,
   TURRET_ELEMENT_MAP,
@@ -15,8 +18,10 @@ import {
   WEAK_MARK_SERA_CRIT_MULT,
   WEAK_MARK_SERA_PEN,
   computeElementCounterMult,
+  computeMultiCoreCounterMult,
   getEnemyTurretAtkScale,
   getStageEnemyScout,
+  getStageScenarioSpec,
   type ElementType,
   type TeamSide,
 } from '@/data/rosterSynergyData';
@@ -70,7 +75,11 @@ export type AoeKind =
   | 'MORTAR_BLAST'
   | 'BOSS_SHOCKWAVE'
   | 'AZIZ_BARRIER'
-  | 'HARUN_MINE';
+  | 'HARUN_MINE'
+  | 'CHILL_FIELD'
+  | 'SOLAR_BEAM_LINE'
+  | 'VORTEX_ZONE'
+  | 'SEISMIC_LINE';
 
 export interface ArenaAoeEffect extends Poolable {
   kind: AoeKind;
@@ -78,6 +87,8 @@ export interface ArenaAoeEffect extends Poolable {
   element: ElementType;
   x: number;
   y: number;
+  endX: number;
+  endY: number;
   radius: number;
   remainSec: number;
   maxDurationSec: number;
@@ -184,6 +195,8 @@ function createAoeEffect(): ArenaAoeEffect {
     element: 'WIND',
     x: 0,
     y: 0,
+    endX: 0,
+    endY: 0,
     radius: 60,
     remainSec: 0,
     maxDurationSec: 1,
@@ -199,6 +212,8 @@ function resetAoeEffect(a: ArenaAoeEffect): void {
   a.remainSec = 0;
   a.tickAccumSec = 0;
   a.tickDamage = 0;
+  a.endX = 0;
+  a.endY = 0;
 }
 
 function createFloatingText(): FloatingDamageText {
@@ -271,6 +286,16 @@ export class ArenaCombatSystem {
   private enemyTurretCdSec = 0.35;
   private manualLockTargetId: string | null = null;
   private readonly dashHitImmunity = new Map<string, number>();
+  private gimmickTimerSec = 0;
+  private secondaryGimmickTimerSec = 0;
+  private turretRotateTimerSec = 0;
+  private lv1HalfHpShockwaveFired = false;
+  private lv8PendingStrikeSec = 0;
+  private lv8StrikeX = 0;
+  private lv8StrikeY = 0;
+  private phase2Announced = false;
+  private phase2Toggle = false;
+  private burnTickAccumSec = 0;
 
   public reset(): void {
     this.projectilePool.releaseAll();
@@ -280,6 +305,16 @@ export class ArenaCombatSystem {
     this.enemyTurretCdSec = 0.4;
     this.manualLockTargetId = null;
     this.dashHitImmunity.clear();
+    this.gimmickTimerSec = 0;
+    this.secondaryGimmickTimerSec = 0;
+    this.turretRotateTimerSec = 0;
+    this.lv1HalfHpShockwaveFired = false;
+    this.lv8PendingStrikeSec = 0;
+    this.lv8StrikeX = 0;
+    this.lv8StrikeY = 0;
+    this.phase2Announced = false;
+    this.phase2Toggle = false;
+    this.burnTickAccumSec = 0;
     this.clearEvents();
   }
 
@@ -388,11 +423,16 @@ export class ArenaCombatSystem {
       this.processPairSkillTrigger(synMods.recentPairSkillTrigger, ctx);
     }
 
-    const eFireRate = enemyWState.ultActiveSec > 0 ? 1.35 : 1.0;
+    const eFireRate =
+      (enemyWState.ultActiveSec > 0 ? 1.35 : 1.0) * (synMods?.enemyFireRateMult ?? 1.0);
     this.enemyTurretCdSec = Math.max(0, this.enemyTurretCdSec - dtSec * eFireRate);
-    if (this.enemyTurretCdSec <= 0) {
+    if (this.enemyTurretCdSec <= 0 && enemyWState.stunRemainSec <= 0) {
       this.tryFireWagonTurret('ENEMY', ctx);
     }
+
+    // 1c. 10-Stage Enemy Scenario Gimmicks & Burn DoT Processing
+    this.processEnemyScenarioGimmicks(dtSec, ctx, suddenDeathActive);
+    this.processBurnEffects(dtSec, ctx, units);
 
     // 2. Player Wagon Dash Knockback
     if (playerWState.dashRemainSec > 0) {
@@ -402,7 +442,7 @@ export class ArenaCombatSystem {
     // 3. Support Units Basic Attacks & Auto Skills
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
-      if (!u.alive) continue;
+      if (!u.alive || u.stunRemainSec > 0) continue;
       this.processUnitActions(u, ctx, suddenDeathActive);
     }
 
@@ -503,10 +543,19 @@ export class ArenaCombatSystem {
     const atkRaw = spec.atk + (Math.max(1, turretLv) - 1) * spec.atkPerLv;
     const kasimMult = isPlayer ? Math.max(1.0, ctx.kasimAtkMult ?? 1.0) : 1.0;
     const soloKasimMult = isPlayer && synMods?.soloResonanceActive.kasim ? 1.15 : 1.0;
-    const enemyLinkAtkMult = !isPlayer ? synMods?.enemyWagonAtkMult ?? 1.0 : 1.0;
+    const scenarioSpec = getStageScenarioSpec(ctx.stage);
+    const enemyShieldAtkMult = !isPlayer && shooterWagon.shieldHp > 0 ? 1.2 : 1.0;
+    const enemyLinkAtkMult = !isPlayer
+      ? (synMods?.enemyWagonAtkMult ?? 1.0) *
+        enemyShieldAtkMult *
+        (1 + (scenarioSpec.difficultyMult - 1) * 0.16)
+      : 1.0;
+    const enemyScale = !isPlayer
+      ? Math.max(ENDGAME_BASE_TURRET_SCALE, getEnemyTurretAtkScale(Math.min(6, ctx.stage)))
+      : 1.0;
     const atkScaled = isPlayer
       ? atkRaw * kasimMult * soloKasimMult
-      : atkRaw * getEnemyTurretAtkScale(ctx.stage) * enemyLinkAtkMult;
+      : atkRaw * enemyScale * enemyLinkAtkMult;
 
     const proj = this.projectilePool.acquire();
     if (!proj) return;
@@ -526,8 +575,14 @@ export class ArenaCombatSystem {
     const teamAtkMult = synMods ? Math.max(synMods.teamAtkMult, synMods.wuXingAtkBonusMult) : 1.0;
     const sunSandBonus = isPlayer && synMods?.activeElementPairs.SUN_SAND ? 1.1 : 1.0;
     proj.synergyMult = isPlayer ? teamAtkMult * sunSandBonus * (ctx.playerSynergyMult ?? 1.0) : 1.0;
-    proj.armorPen = spec.armorPen;
-    proj.critMult = 1.0;
+    proj.armorPen = Math.min(0.85, spec.armorPen + (!isPlayer ? synMods?.enemyArmorPenBonus ?? 0 : 0));
+    proj.critMult =
+      !isPlayer &&
+      synMods &&
+      synMods.enemyCritChanceBonus > 0 &&
+      Math.random() < synMods.enemyCritChanceBonus
+        ? synMods.enemyCritDmgMult
+        : 1.0;
     proj.lockOnMult = isLocked ? MANUAL_LOCKON_DAMAGE_MULT : 1.0;
     proj.splashRadius = spec.splashRadius;
     proj.blocksOnObstacle = spec.blocksOnObstacle;
@@ -700,7 +755,9 @@ export class ArenaCombatSystem {
           });
           this.damageUnit(targetUnit, dmg, false, ctx);
         } else {
-          const counterMult = isPlayer ? computeElementCounterMult(u.element, enemyCoreEl) : 1.0;
+          const counterMult = isPlayer
+            ? computeMultiCoreCounterMult(u.element, synMods?.enemyCoreElements ?? [enemyCoreEl])
+            : 1.0;
           const dmg = computeArenaDamage({
             atk: u.atk,
             synergyMult,
@@ -708,7 +765,18 @@ export class ArenaCombatSystem {
             suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
             counterMult,
           });
-          this.damageWagon(foeWagonCtrl, dmg, false, isPlayer ? 'ENEMY' : 'PLAYER', ctx, counterMult > 1.0);
+          this.damageWagon(
+            foeWagonCtrl,
+            dmg,
+            false,
+            isPlayer ? 'ENEMY' : 'PLAYER',
+            ctx,
+            counterMult > 1.0,
+            u.x,
+            u.y,
+            u.element,
+            u
+          );
         }
       }
       return;
@@ -1128,13 +1196,16 @@ export class ArenaCombatSystem {
           const isSeraWeakCrit = p.kind === 'SERA_ARROW' && targetWagon.weakMarkRemainSec > 0;
           const seraBonusCrit = isSeraWeakCrit ? seraCritVal : p.critMult;
           const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
-          const enemyLeaderEl =
+          const enemyCoreList: readonly ElementType[] =
             targetTeam === 'ENEMY'
-              ? synMods?.enemyCoreElement ?? getStageEnemyScout(ctx.stage).leaderElement
-              : TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret];
+              ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
+              : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
           const enemyDefMult =
             targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
-          const counterMult = computeElementCounterMult(p.element, enemyLeaderEl);
+          const counterMult =
+            targetTeam === 'ENEMY'
+              ? computeMultiCoreCounterMult(p.element, enemyCoreList)
+              : computeElementCounterMult(p.element, enemyCoreList[0]);
           const dmg = computeArenaDamage({
             atk: p.atk,
             turretMult: p.turretMult,
@@ -1146,13 +1217,18 @@ export class ArenaCombatSystem {
             lockOnMult: p.lockOnMult,
             counterMult,
           });
+          const originX = targetWagon.x - p.vx * 0.1;
+          const originY = targetWagon.y - p.vy * 0.1;
           this.damageWagon(
             targetWagonCtrl,
             dmg,
             seraBonusCrit > 1.0 || p.lockOnMult > 1.0,
             targetTeam,
             ctx,
-            counterMult > 1.0
+            counterMult > 1.0,
+            originX,
+            originY,
+            p.element
           );
           if (p.appliesWeakMark) {
             targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
@@ -1245,11 +1321,14 @@ export class ArenaCombatSystem {
     const rSq = p.splashRadius * p.splashRadius;
     const synMods = ctx.synergySystem?.getModifiers();
     const enemyDefMult = targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
-    const wagonCoreEl =
+    const wagonCoreList: readonly ElementType[] =
       targetTeam === 'ENEMY'
-        ? synMods?.enemyCoreElement ?? getStageEnemyScout(ctx.stage).leaderElement
-        : TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret];
-    const wagonCounterMult = computeElementCounterMult(p.element, wagonCoreEl);
+        ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
+        : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
+    const wagonCounterMult =
+      targetTeam === 'ENEMY'
+        ? computeMultiCoreCounterMult(p.element, wagonCoreList)
+        : computeElementCounterMult(p.element, wagonCoreList[0]);
     let markedAny = false;
     if ((p.x - targetWagon.x) ** 2 + (p.y - targetWagon.y) ** 2 <= (p.splashRadius + 30) ** 2) {
       const dmg = computeArenaDamage({
@@ -1261,7 +1340,17 @@ export class ArenaCombatSystem {
         lockOnMult: p.lockOnMult,
         counterMult: wagonCounterMult,
       });
-      this.damageWagon(targetWagonCtrl, dmg, false, targetTeam, ctx, wagonCounterMult > 1.0);
+      this.damageWagon(
+        targetWagonCtrl,
+        dmg,
+        false,
+        targetTeam,
+        ctx,
+        wagonCounterMult > 1.0,
+        p.x,
+        p.y,
+        p.element
+      );
       if (p.appliesWeakMark) {
         targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
         markedAny = true;
@@ -1313,8 +1402,12 @@ export class ArenaCombatSystem {
       }
 
       if (
-        (a.kind !== 'ZARA_SANDSTORM' && a.kind !== 'AZIZ_BARRIER' && a.kind !== 'HARUN_MINE') ||
-        a.tickDamage <= 0
+        (a.kind !== 'ZARA_SANDSTORM' &&
+          a.kind !== 'AZIZ_BARRIER' &&
+          a.kind !== 'HARUN_MINE' &&
+          a.kind !== 'CHILL_FIELD' &&
+          a.kind !== 'VORTEX_ZONE') ||
+        (a.tickDamage <= 0 && a.kind !== 'CHILL_FIELD')
       ) {
         return;
       }
@@ -1329,21 +1422,24 @@ export class ArenaCombatSystem {
         const synMods = ctx.synergySystem?.getModifiers();
         const enemyDefMult =
           targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
-        const wagonEl =
+        const wagonCoreList: readonly ElementType[] =
           targetTeam === 'ENEMY'
-            ? synMods?.enemyCoreElement ?? getStageEnemyScout(ctx.stage).leaderElement
-            : TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret];
-        const wCounter = computeElementCounterMult(a.element, wagonEl);
+            ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
+            : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
+        const wCounter =
+          targetTeam === 'ENEMY'
+            ? computeMultiCoreCounterMult(a.element, wagonCoreList)
+            : computeElementCounterMult(a.element, wagonCoreList[0]);
 
         let markedAny = false;
-        if ((targetWagon.x - a.x) ** 2 + (targetWagon.y - a.y) ** 2 <= (a.radius + 30) ** 2) {
+        if (a.tickDamage > 0 && (targetWagon.x - a.x) ** 2 + (targetWagon.y - a.y) ** 2 <= (a.radius + 30) ** 2) {
           const dmg = computeArenaDamage({
             atk: a.tickDamage,
             targetDef: targetWagon.def * 0.5 * enemyDefMult,
             suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
             counterMult: wCounter,
           });
-          this.damageWagon(targetWagonCtrl, dmg, false, targetTeam, ctx, wCounter > 1.0);
+          this.damageWagon(targetWagonCtrl, dmg, false, targetTeam, ctx, wCounter > 1.0, a.x, a.y, a.element);
           if (a.kind === 'ZARA_SANDSTORM') {
             targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
             markedAny = true;
@@ -1354,14 +1450,16 @@ export class ArenaCombatSystem {
           const u = units[i];
           if (!u.alive || u.team !== targetTeam) continue;
           if ((u.x - a.x) ** 2 + (u.y - a.y) ** 2 <= rSq) {
-            const uCounter = computeElementCounterMult(a.element, u.element);
-            const dmg = computeArenaDamage({
-              atk: a.tickDamage,
-              targetDef: u.def * (a.kind === 'AZIZ_BARRIER' ? 0.3 : 0.5) * enemyDefMult,
-              counterMult: uCounter,
-            });
-            this.damageUnit(u, dmg, false, ctx, uCounter > 1.0);
-            if (a.kind === 'AZIZ_BARRIER') {
+            if (a.tickDamage > 0) {
+              const uCounter = computeElementCounterMult(a.element, u.element);
+              const dmg = computeArenaDamage({
+                atk: a.tickDamage,
+                targetDef: u.def * (a.kind === 'AZIZ_BARRIER' ? 0.3 : 0.5) * enemyDefMult,
+                counterMult: uCounter,
+              });
+              this.damageUnit(u, dmg, false, ctx, uCounter > 1.0);
+            }
+            if (a.kind === 'AZIZ_BARRIER' || a.kind === 'CHILL_FIELD') {
               u.slowRemainSec = Math.max(u.slowRemainSec, 1.8);
             } else if (a.kind === 'ZARA_SANDSTORM') {
               u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
@@ -1442,11 +1540,31 @@ export class ArenaCombatSystem {
     isCrit: boolean,
     targetTeam: TeamSide,
     ctx: CombatStepContext,
-    isCounterWeakness = false
+    isCounterWeakness = false,
+    attackerX?: number,
+    attackerY?: number,
+    attackerEl?: ElementType,
+    meleeAttackerUnit?: SupportUnitState
   ): void {
     if (amount <= 0 || wagon.isInvulnerable()) return;
 
     let effectiveDamage = amount;
+    const wsBefore = wagon.getState();
+
+    // Lv.3 OASIS heal block on SAND hit
+    if (targetTeam === 'ENEMY' && attackerEl === 'SAND') {
+      wagon.applyHealBlock(4.5);
+    }
+
+    // Lv.7 shield shatter (2.0x damage to enemy shield when hit by SAND/SUN counter)
+    if (
+      targetTeam === 'ENEMY' &&
+      wsBefore.shieldHp > 0 &&
+      (attackerEl === 'SAND' || attackerEl === 'SUN')
+    ) {
+      effectiveDamage = Math.round(effectiveDamage * 2.0);
+    }
+
     if (ctx.synergySystem) {
       const mods = ctx.synergySystem.getModifiers();
       if (targetTeam === 'PLAYER') {
@@ -1465,11 +1583,42 @@ export class ArenaCombatSystem {
           this.damageUnit(tarek, tarekDmg, false, ctx);
           ctx.synergySystem.onTarekAbsorbOrTaunt(tarek, ctx.squadAI.getUnitById('player_lili'));
         }
-      } else if (targetTeam === 'ENEMY' && mods.enemyLinkActive && mods.enemyWagonDmgReduction > 0) {
-        effectiveDamage = Math.max(
-          1,
-          Math.floor(effectiveDamage * (1 - mods.enemyWagonDmgReduction))
-        );
+      } else if (targetTeam === 'ENEMY') {
+        if (mods.enemyLinkActive && mods.enemyWagonDmgReduction > 0) {
+          effectiveDamage = Math.max(
+            1,
+            Math.floor(effectiveDamage * (1 - mods.enemyWagonDmgReduction))
+          );
+        }
+        // Lv.1 Quicksand DEF +20% (20% damage mitigation while standing on QUICKSAND)
+        if (mods.enemyScenarioLevel === 1 && wsBefore.terrainKind === 'QUICKSAND') {
+          effectiveDamage = Math.max(1, Math.floor(effectiveDamage * 0.8));
+        }
+        // Lv.5 Frontal 120° Steel Ram (-40% frontal damage + 20% melee reflection)
+        if (
+          mods.enemyScenarioLevel === 5 &&
+          attackerX !== undefined &&
+          attackerY !== undefined
+        ) {
+          const angleToAttacker = Math.atan2(attackerY - wsBefore.y, attackerX - wsBefore.x);
+          let angleDiff = angleToAttacker - wsBefore.headingRad;
+          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+          if (Math.abs(angleDiff) <= Math.PI / 3) {
+            effectiveDamage = Math.max(1, Math.floor(effectiveDamage * 0.6));
+          }
+          if (
+            meleeAttackerUnit &&
+            Math.hypot(attackerX - wsBefore.x, attackerY - wsBefore.y) <= 95
+          ) {
+            const reflectDmg = Math.max(4, Math.floor(effectiveDamage * 0.2));
+            this.damageUnit(meleeAttackerUnit, reflectDmg, false, ctx);
+          }
+        }
+        // Lv.10 Phase 2 Core Exposed (+50% damage)
+        if (mods.enemyCoreExposedRemainSec > 0) {
+          effectiveDamage = Math.max(1, Math.floor(effectiveDamage * 1.5));
+        }
       }
     }
 
@@ -1585,6 +1734,325 @@ export class ArenaCombatSystem {
     }
   }
 
+  private processBurnEffects(
+    dtSec: number,
+    ctx: CombatStepContext,
+    units: SupportUnitState[]
+  ): void {
+    this.burnTickAccumSec += dtSec;
+    if (this.burnTickAccumSec < 0.5) return;
+    const tickSec = this.burnTickAccumSec;
+    this.burnTickAccumSec = 0;
+
+    const pw = ctx.playerWagon.getState();
+    if (pw.burnRemainSec > 0 && pw.burnDps > 0) {
+      const dmg = Math.max(1, Math.round(pw.burnDps * tickSec));
+      this.damageWagon(ctx.playerWagon, dmg, false, 'PLAYER', ctx, false, undefined, undefined, 'SUN');
+    }
+    const ew = ctx.enemyWagon.getState();
+    if (ew.burnRemainSec > 0 && ew.burnDps > 0) {
+      const dmg = Math.max(1, Math.round(ew.burnDps * tickSec));
+      this.damageWagon(ctx.enemyWagon, dmg, false, 'ENEMY', ctx, false, undefined, undefined, 'SUN');
+    }
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.burnRemainSec <= 0 || u.burnDps <= 0) continue;
+      u.burnRemainSec = Math.max(0, u.burnRemainSec - tickSec);
+      const dmg = Math.max(1, Math.round(u.burnDps * tickSec));
+      this.damageUnit(u, dmg, false, ctx);
+    }
+  }
+
+  private processEnemyScenarioGimmicks(
+    dtSec: number,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const synMods = ctx.synergySystem?.getModifiers();
+    const level = synMods?.enemyScenarioLevel ?? Math.max(1, Math.min(10, ctx.stage));
+    const ew = ctx.enemyWagon.getState();
+    const pw = ctx.playerWagon.getState();
+    if (ew.hp <= 0 || pw.hp <= 0) return;
+
+    this.gimmickTimerSec += dtSec;
+    this.secondaryGimmickTimerSec += dtSec;
+    this.turretRotateTimerSec += dtSec;
+    const eHpRatio = ew.maxHp > 0 ? ew.hp / ew.maxHp : 1;
+    const units = ctx.squadAI.getMutableUnits();
+
+    // Lv.1: Half-HP Sandstorm Shockwave & 12s repeat while <=50%
+    if (level === 1 && eHpRatio <= 0.5) {
+      if (!this.lv1HalfHpShockwaveFired) {
+        this.lv1HalfHpShockwaveFired = true;
+        this.gimmickTimerSec = 0;
+        this.triggerBossShockwave(ctx, suddenDeathActive);
+      } else if (this.gimmickTimerSec >= 12.0) {
+        this.gimmickTimerSec = 0;
+        this.triggerBossShockwave(ctx, suddenDeathActive);
+      }
+    }
+
+    // Lv.2: Canyon Dash + 0.7s Shockwave Stun every 10s
+    if (level === 2 && this.gimmickTimerSec >= 10.0) {
+      this.gimmickTimerSec = 0;
+      const dx = pw.x - ew.x;
+      const dy = pw.y - ew.y;
+      ctx.enemyWagon.tryDash(dx, dy);
+      this.spawnFloatingText(ew.x, ew.y - 54, '모래 돌진 스턴!', '#f59e0b', true);
+      if (Math.hypot(pw.x - ew.x, pw.y - ew.y) <= 130) {
+        ctx.playerWagon.applyStun(0.7);
+      }
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.alive && u.team === 'PLAYER' && Math.hypot(u.x - ew.x, u.y - ew.y) <= 130) {
+          u.stunRemainSec = Math.max(u.stunRemainSec, 0.7);
+        }
+      }
+    }
+
+    // Lv.3: Oasis Chill Zone every 5s + Water Regen +5% every 6s if Link Active
+    if (level === 3) {
+      if (this.gimmickTimerSec >= 5.0) {
+        this.gimmickTimerSec = 0;
+        this.spawnAoeEffect('CHILL_FIELD', 'ENEMY', 'OASIS', pw.x, pw.y, 85, 3.5, 8, '#38bdf8');
+      }
+      if (this.secondaryGimmickTimerSec >= 6.0) {
+        this.secondaryGimmickTimerSec = 0;
+        if (synMods?.enemyLinkActive) {
+          const healAmt = Math.max(20, Math.round(ew.maxHp * 0.05));
+          ctx.enemyWagon.heal(healAmt);
+          this.spawnFloatingText(ew.x, ew.y - 48, `수류 재생 +${healAmt}`, '#38bdf8', true);
+        }
+      }
+    }
+
+    // Lv.4: Solar Superheat Line Beam every 8s (+25% if Link Active)
+    if (level === 4 && this.gimmickTimerSec >= 8.0) {
+      this.gimmickTimerSec = 0;
+      const linkBonus = synMods?.enemyLinkActive ? 1.25 : 1.0;
+      const ang = Math.atan2(pw.y - ew.y, pw.x - ew.x);
+      const endX = Math.max(40, Math.min(ARENA_WORLD_WIDTH - 40, ew.x + Math.cos(ang) * 440));
+      const endY = Math.max(40, Math.min(ARENA_WORLD_HEIGHT - 40, ew.y + Math.sin(ang) * 440));
+      this.spawnAoeEffect(
+        'SOLAR_BEAM_LINE',
+        'ENEMY',
+        'SUN',
+        ew.x,
+        ew.y,
+        synMods?.enemyLinkActive ? 34 : 26,
+        0.9,
+        0,
+        '#f97316',
+        endX,
+        endY
+      );
+      this.applyLineEffect(
+        ew.x,
+        ew.y,
+        endX,
+        endY,
+        36,
+        Math.round(54 * linkBonus),
+        22 * linkBonus,
+        3.0,
+        0,
+        ctx,
+        suddenDeathActive
+      );
+      this.spawnFloatingText(ew.x, ew.y - 54, '태양열 광선!', '#fb923c', true);
+    }
+
+    // Lv.6: Twin Storm Fortress - Wind Volley every 4.5s + Altar Vortex every 10s
+    if (level === 6) {
+      if (this.gimmickTimerSec >= 4.5) {
+        this.gimmickTimerSec = 0;
+        const proj = this.projectilePool.acquire();
+        if (proj) {
+          const dx = pw.x - ew.x;
+          const dy = pw.y - ew.y;
+          const dist = Math.max(1, Math.hypot(dx, dy));
+          proj.team = 'ENEMY';
+          proj.kind = 'HARPOON';
+          proj.element = 'WIND';
+          proj.x = ew.x;
+          proj.y = ew.y;
+          proj.vx = (dx / dist) * 520;
+          proj.vy = (dy / dist) * 520;
+          proj.radius = 7;
+          proj.atk = 62;
+          proj.turretMult = 1.0;
+          proj.synergyMult = 1.0;
+          proj.armorPen = 0.25;
+          proj.critMult = 1.0;
+          proj.lockOnMult = 1.0;
+          proj.splashRadius = 0;
+          proj.blocksOnObstacle = false;
+          proj.appliesWeakMark = false;
+          proj.lifeSec = 1.8;
+          proj.colorHex = '#22c55e';
+        }
+      }
+      if (
+        this.secondaryGimmickTimerSec >= 10.0 &&
+        ctx.mapSystem.getObjectiveState().owner === 'ENEMY'
+      ) {
+        this.secondaryGimmickTimerSec = 0;
+        this.spawnAoeEffect('VORTEX_ZONE', 'ENEMY', 'WIND', pw.x, 150, 80, 4.5, 16, '#4ade80');
+        this.spawnAoeEffect('VORTEX_ZONE', 'ENEMY', 'WIND', pw.x, ARENA_WORLD_HEIGHT - 150, 80, 4.5, 16, '#4ade80');
+        this.spawnFloatingText(ew.x, ew.y - 54, '쌍둥이 소용돌이!', '#4ade80', true);
+      }
+    }
+
+    // Lv.7: Mirage Royal Shield 12% MaxHP every 15s
+    if (level === 7 && this.gimmickTimerSec >= 15.0) {
+      this.gimmickTimerSec = 0;
+      const shieldAmt = Math.max(150, Math.round(ew.maxHp * 0.12));
+      ctx.enemyWagon.applyShield(shieldAmt, 8.0);
+      this.spawnFloatingText(ew.x, ew.y - 56, `신기루 보호막 +${shieldAmt}!`, '#38bdf8', true);
+    }
+
+    // Lv.8: Abyss Earthquake Combo (Seismic Stun Line + 0.8s Delayed Mortar) every 12s
+    if (level === 8) {
+      if (this.lv8PendingStrikeSec > 0) {
+        this.lv8PendingStrikeSec = Math.max(0, this.lv8PendingStrikeSec - dtSec);
+        if (this.lv8PendingStrikeSec === 0) {
+          this.spawnAoeEffect(
+            'MORTAR_BLAST',
+            'ENEMY',
+            'SAND',
+            this.lv8StrikeX,
+            this.lv8StrikeY,
+            95,
+            0.55,
+            0,
+            '#f59e0b'
+          );
+          if (Math.hypot(pw.x - this.lv8StrikeX, pw.y - this.lv8StrikeY) <= 105) {
+            this.damageWagon(ctx.playerWagon, 115, true, 'PLAYER', ctx, false, ew.x, ew.y, 'SAND');
+          }
+          for (let i = 0; i < units.length; i++) {
+            const u = units[i];
+            if (u.alive && u.team === 'PLAYER' && Math.hypot(u.x - this.lv8StrikeX, u.y - this.lv8StrikeY) <= 95) {
+              this.damageUnit(u, 90, true, ctx);
+            }
+          }
+        }
+      }
+      if (this.gimmickTimerSec >= 12.0) {
+        this.gimmickTimerSec = 0;
+        const ang = Math.atan2(pw.y - ew.y, pw.x - ew.x);
+        const endX = Math.max(40, Math.min(ARENA_WORLD_WIDTH - 40, pw.x * 0 + ew.x + Math.cos(ang) * 480));
+        const endY = Math.max(40, Math.min(ARENA_WORLD_HEIGHT - 40, ew.y + Math.sin(ang) * 480));
+        this.spawnAoeEffect('SEISMIC_LINE', 'ENEMY', 'SAND', ew.x, ew.y, 34, 0.85, 0, '#d97706', endX, endY);
+        this.applyLineEffect(ew.x, ew.y, endX, endY, 38, 48, 0, 0, 1.2, ctx, suddenDeathActive);
+        this.lv8PendingStrikeSec = 0.8;
+        this.lv8StrikeX = pw.x;
+        this.lv8StrikeY = pw.y;
+        this.spawnFloatingText(ew.x, ew.y - 54, '대지진 균열 스턴!', '#f59e0b', true);
+      }
+    }
+
+    // Lv.9: Temple Rotation Guard swaps turret every 10s
+    if (level === 9 && this.turretRotateTimerSec >= 10.0) {
+      this.turretRotateTimerSec = 0;
+      const order: readonly WagonTurretType[] = ['HARPOON', 'LASER', 'MORTAR'];
+      const idx = order.indexOf(ew.equippedTurret);
+      const nextTurret = order[(idx + 1) % order.length];
+      ctx.enemyWagon.setEquippedTurret(nextTurret);
+      this.spawnFloatingText(ew.x, ew.y - 56, `수호 포탑 전환: ${nextTurret}!`, '#a855f7', true);
+    }
+
+    // Lv.10: Primordial Apophis Overlord Phase 2 alternating Solar Line / 3-Point Barrage
+    if (level === 10 && synMods?.enemyPhase === 2) {
+      if (!this.phase2Announced) {
+        this.phase2Announced = true;
+        this.spawnFloatingText(ew.x, ew.y - 68, '패왕 각성! 제단+오행진 파훼!', '#ef4444', true);
+      }
+      if (this.gimmickTimerSec >= 7.0) {
+        this.gimmickTimerSec = 0;
+        this.phase2Toggle = !this.phase2Toggle;
+        if (this.phase2Toggle) {
+          const ang = Math.atan2(pw.y - ew.y, pw.x - ew.x);
+          const endX = Math.max(40, Math.min(ARENA_WORLD_WIDTH - 40, ew.x + Math.cos(ang) * 560));
+          const endY = Math.max(40, Math.min(ARENA_WORLD_HEIGHT - 40, ew.y + Math.sin(ang) * 560));
+          this.spawnAoeEffect('SOLAR_BEAM_LINE', 'ENEMY', 'SUN', ew.x, ew.y, 40, 1.0, 0, '#ef4444', endX, endY);
+          this.applyLineEffect(ew.x, ew.y, endX, endY, 44, 88, 28, 3.0, 0, ctx, suddenDeathActive);
+          this.spawnFloatingText(ew.x, ew.y - 58, '태초의 태양 광선!', '#f97316', true);
+        } else {
+          const targets = [
+            { x: pw.x, y: pw.y },
+            { x: Math.max(120, Math.min(ARENA_WORLD_WIDTH - 120, pw.x - 110)), y: 200 },
+            { x: Math.max(120, Math.min(ARENA_WORLD_WIDTH - 120, pw.x - 110)), y: ARENA_WORLD_HEIGHT - 200 },
+          ];
+          for (const t of targets) {
+            this.spawnAoeEffect('MORTAR_BLAST', 'ENEMY', 'SAND', t.x, t.y, 92, 0.6, 0, '#dc2626');
+            if (Math.hypot(pw.x - t.x, pw.y - t.y) <= 100) {
+              this.damageWagon(ctx.playerWagon, 95, true, 'PLAYER', ctx, false, ew.x, ew.y, 'SAND');
+            }
+            for (let i = 0; i < units.length; i++) {
+              const u = units[i];
+              if (u.alive && u.team === 'PLAYER' && Math.hypot(u.x - t.x, u.y - t.y) <= 92) {
+                this.damageUnit(u, 78, true, ctx);
+              }
+            }
+          }
+          this.spawnFloatingText(ew.x, ew.y - 58, '3지점 오행 포격!', '#ef4444', true);
+        }
+      }
+    }
+  }
+
+  private applyLineEffect(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    halfWidth: number,
+    instantDamage: number,
+    burnDps: number,
+    burnSec: number,
+    stunSec: number,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = Math.max(1, dx * dx + dy * dy);
+    const pointToSegDist = (px: number, py: number): number => {
+      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    };
+
+    const pw = ctx.playerWagon.getState();
+    const mult = suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0;
+    if (pointToSegDist(pw.x, pw.y) <= halfWidth + 24) {
+      if (instantDamage > 0) {
+        this.damageWagon(ctx.playerWagon, Math.round(instantDamage * mult), true, 'PLAYER', ctx);
+      }
+      if (burnSec > 0 && burnDps > 0) ctx.playerWagon.applyBurn(burnDps, burnSec);
+      if (stunSec > 0) ctx.playerWagon.applyStun(stunSec);
+    }
+
+    const units = ctx.squadAI.getMutableUnits();
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== 'PLAYER') continue;
+      if (pointToSegDist(u.x, u.y) <= halfWidth) {
+        if (instantDamage > 0) {
+          this.damageUnit(u, Math.round(instantDamage * 0.85 * mult), false, ctx);
+        }
+        if (burnSec > 0 && burnDps > 0) {
+          u.burnDps = Math.max(u.burnDps, burnDps);
+          u.burnRemainSec = Math.max(u.burnRemainSec, burnSec);
+        }
+        if (stunSec > 0) {
+          u.stunRemainSec = Math.max(u.stunRemainSec, stunSec);
+        }
+      }
+    }
+  }
+
   private spawnAoeEffect(
     kind: AoeKind,
     team: TeamSide,
@@ -1594,7 +2062,9 @@ export class ArenaCombatSystem {
     radius: number,
     durationSec: number,
     tickDamage: number,
-    colorHex: string
+    colorHex: string,
+    endX = x,
+    endY = y
   ): void {
     const aoe = this.aoePool.acquire();
     if (!aoe) return;
@@ -1603,6 +2073,8 @@ export class ArenaCombatSystem {
     aoe.element = element;
     aoe.x = x;
     aoe.y = y;
+    aoe.endX = endX;
+    aoe.endY = endY;
     aoe.radius = radius;
     aoe.remainSec = durationSec;
     aoe.maxDurationSec = durationSec;

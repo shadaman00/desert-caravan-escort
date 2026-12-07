@@ -1,6 +1,33 @@
 import type { ArenaMapId } from './arenaMapData';
+import {
+  ENDGAME_BASE_TURRET_SCALE,
+  STAGE_SPECS,
+  computeEnemyScenarioWagonDef,
+  computeEnemyScenarioWagonHp,
+  computeMultiCoreCounterMult,
+  getStageScenarioSpec,
+  type EnemyEscortSpec,
+  type EnemyGimmickKind,
+  type EnemyLinkTierKind,
+  type EnemyScenarioAct,
+  type EnemyStageScenarioSpec,
+} from './enemyStageScenarios';
 import type { AssetKey } from './masterData';
 import type { WagonTurretType } from './saveStore';
+
+export {
+  ENDGAME_BASE_TURRET_SCALE,
+  STAGE_SPECS,
+  computeEnemyScenarioWagonDef,
+  computeEnemyScenarioWagonHp,
+  computeMultiCoreCounterMult,
+  getStageScenarioSpec,
+  type EnemyEscortSpec,
+  type EnemyGimmickKind,
+  type EnemyLinkTierKind,
+  type EnemyScenarioAct,
+  type EnemyStageScenarioSpec,
+};
 
 export type ElementType = 'SUN' | 'SAND' | 'STEEL' | 'OASIS' | 'WIND';
 
@@ -207,7 +234,7 @@ export const DECK_PRESETS: readonly DeckPresetSpec[] = [
   },
 ];
 
-export const FINAL_CAMPAIGN_STAGE = 6;
+export const FINAL_CAMPAIGN_STAGE = 10;
 export const BOSS_SHOCKWAVE_INTERVAL_SEC = 8.0;
 export const BOSS_SHOCKWAVE_RADIUS_PX = 195;
 export const BOSS_SHOCKWAVE_DAMAGE = 75;
@@ -420,13 +447,18 @@ export interface StageEnemyScoutInfo {
   readonly stage: number;
   readonly leaderName: string;
   readonly leaderElement: ElementType;
+  readonly coreElements: readonly ElementType[];
+  readonly weakElements: readonly ElementType[];
+  readonly difficultyMult: number;
+  readonly arenaMapId: ArenaMapId;
+  readonly linkName: string;
+  readonly gimmickDesc: string;
+  readonly escortNames: readonly [string, string, string, string];
   readonly squadElements: readonly [ElementType, ElementType, ElementType, ElementType];
   readonly recommendedCounter: ElementType;
   readonly recommendedTurret: WagonTurretType;
   readonly hint: string;
 }
-
-const ENDLESS_SCOUT_ROTATION: readonly ElementType[] = ['STEEL', 'WIND', 'SAND', 'SUN', 'OASIS'];
 
 export function getCounterAttackerElement(target: ElementType): ElementType {
   for (const el of ELEMENT_ORDER) {
@@ -437,57 +469,37 @@ export function getCounterAttackerElement(target: ElementType): ElementType {
 
 export function getStageEnemyScout(stage: number): StageEnemyScoutInfo {
   const s = Math.max(1, Math.floor(stage));
-  let leaderName = '약탈단 대장 마차';
-  let leaderElement: ElementType = 'STEEL';
-  let squadElements: [ElementType, ElementType, ElementType, ElementType] = [
-    'SAND',
-    'STEEL',
-    'WIND',
-    'OASIS',
-  ];
-
-  if (s <= 2) {
-    leaderElement = 'STEEL';
-    squadElements = ['SAND', 'STEEL', 'SAND', 'OASIS'];
-  } else if (s <= 4) {
-    leaderName = '협곡 약탈대장';
-    leaderElement = 'WIND';
-    squadElements = ['SAND', 'WIND', 'WIND', 'STEEL'];
-  } else if (s === 5) {
-    leaderName = '정예 중장갑 마차';
-    leaderElement = 'SAND';
-    squadElements = ['SAND', 'SAND', 'OASIS', 'STEEL'];
-  } else if (s === 6) {
-    leaderName = '아포피스 모래폭풍 군주';
-    leaderElement = 'SUN';
-    squadElements = ['STEEL', 'SUN', 'WIND', 'OASIS'];
-  } else {
-    leaderName = `무한 정복단 (S${s})`;
-    leaderElement = ENDLESS_SCOUT_ROTATION[(s - 7) % ENDLESS_SCOUT_ROTATION.length];
-    const nextEl = ELEMENT_COUNTER_MAP[leaderElement];
-    squadElements = [leaderElement, nextEl, 'SAND', 'WIND'];
-  }
-
-  const recommendedCounter = getCounterAttackerElement(leaderElement);
-  const recommendedTurret: WagonTurretType =
-    recommendedCounter === 'SUN'
-      ? 'LASER'
-      : recommendedCounter === 'SAND'
-        ? 'MORTAR'
-        : recommendedCounter === 'OASIS'
-          ? 'MORTAR'
-          : 'HARPOON';
-  const counterMeta = ELEMENT_META[recommendedCounter];
-  const leaderMeta = ELEMENT_META[leaderElement];
+  const spec = getStageScenarioSpec(s);
+  const leaderElement = spec.coreElements[0] ?? 'SAND';
+  const recommendedCounter = spec.weakElements[0] ?? getCounterAttackerElement(leaderElement);
+  const coreIcons = spec.coreElements.map((el) => `${ELEMENT_META[el].icon}${ELEMENT_META[el].name}`).join('+');
+  const weakIcons = spec.weakElements.map((el) => `${ELEMENT_META[el].icon}${ELEMENT_META[el].name}`).join('·');
 
   return {
     stage: s,
-    leaderName,
+    leaderName: spec.wagonName,
     leaderElement,
-    squadElements,
+    coreElements: spec.coreElements,
+    weakElements: spec.weakElements,
+    difficultyMult: spec.difficultyMult,
+    arenaMapId: spec.arenaMapId,
+    linkName: spec.linkName,
+    gimmickDesc: spec.gimmickDesc,
+    escortNames: [
+      spec.escorts[0].name,
+      spec.escorts[1].name,
+      spec.escorts[2].name,
+      spec.escorts[3].name,
+    ],
+    squadElements: [
+      spec.escorts[0].element,
+      spec.escorts[1].element,
+      spec.escorts[2].element,
+      spec.escorts[3].element,
+    ],
     recommendedCounter,
-    recommendedTurret,
-    hint: `적 대장 [${leaderMeta.icon}${leaderMeta.name}] 약점 → ${counterMeta.icon}${counterMeta.name}(+30%) 추천!`,
+    recommendedTurret: spec.recommendedTurret,
+    hint: `코어 [${coreIcons}] 약점 → ${weakIcons}(+30%) · [${spec.linkName}]`,
   };
 }
 
@@ -879,15 +891,25 @@ export const FORMATION_COMBO_SPEC: FormationComboSpec = {
 };
 
 export interface EnemyStageSynergySpec {
+  readonly scenarioLevel: number;
+  readonly wagonName: string;
   readonly coreElement: ElementType;
+  readonly coreElements: readonly ElementType[];
+  readonly weakElements: readonly ElementType[];
   readonly coreLabel: string;
   readonly counterElement: ElementType;
   readonly counterTurret: WagonTurretType;
   readonly coreSupportSlotIdx: number;
   readonly coreSupportLabel: string;
   readonly linkName: string;
+  readonly linkBreakKillsRequired: number;
   readonly wagonDmgReduction: number;
   readonly wagonAtkBonusMult: number;
+  readonly critChanceBonus: number;
+  readonly critDmgMult: number;
+  readonly fireRateMult: number;
+  readonly armorPenBonus: number;
+  readonly moveSpeedMult: number;
 }
 
 export const ELEMENT_CORE_LABEL_MAP: Record<ElementType, string> = {
@@ -899,53 +921,39 @@ export const ELEMENT_CORE_LABEL_MAP: Record<ElementType, string> = {
 };
 
 export function getEnemyStageSynergySpec(
-  mapId: ArenaMapId,
+  _mapId: ArenaMapId,
   stage = 1
 ): EnemyStageSynergySpec {
   const safeStage = Math.max(1, Math.floor(stage));
-  const stageScale = Math.min(0.06, (safeStage - 1) * 0.01);
-  const scout = getStageEnemyScout(safeStage);
-  const coreElement = scout.leaderElement;
-  const coreLabel = ELEMENT_CORE_LABEL_MAP[coreElement];
-  const counterElement = scout.recommendedCounter;
-  const counterTurret = scout.recommendedTurret;
+  const spec = getStageScenarioSpec(safeStage);
+  const coreElement = spec.coreElements[0] ?? 'SAND';
+  const coreLabel =
+    spec.coreElements.length > 1
+      ? spec.coreElements.map((el) => ELEMENT_META[el].name).join('+') + ' 복합 코어'
+      : ELEMENT_CORE_LABEL_MAP[coreElement];
+  const counterElement = spec.weakElements[0] ?? getCounterAttackerElement(coreElement);
+  const coreEscort = spec.escorts[spec.coreSupportSlotIdx] ?? spec.escorts[0];
 
-  if (mapId === 'ARENA_CANYON') {
-    return {
-      coreElement,
-      coreLabel,
-      counterElement,
-      counterTurret,
-      coreSupportSlotIdx: 2,
-      coreSupportLabel: '신기루 술사',
-      linkName: '협곡 공명 링크',
-      wagonDmgReduction: 0.16 + stageScale,
-      wagonAtkBonusMult: 1.18,
-    };
-  }
-  if (mapId === 'ARENA_TEMPLE') {
-    return {
-      coreElement,
-      coreLabel,
-      counterElement,
-      counterTurret,
-      coreSupportSlotIdx: 2,
-      coreSupportLabel: '신기루 술사',
-      linkName: '고대 신전 링크',
-      wagonDmgReduction: 0.18 + stageScale,
-      wagonAtkBonusMult: 1.2,
-    };
-  }
   return {
+    scenarioLevel: spec.level,
+    wagonName: spec.wagonName,
     coreElement,
+    coreElements: spec.coreElements,
+    weakElements: spec.weakElements,
     coreLabel,
     counterElement,
-    counterTurret,
-    coreSupportSlotIdx: 3,
-    coreSupportLabel: '전갈 주술사',
-    linkName: '신기루 수막 링크',
-    wagonDmgReduction: 0.14 + stageScale,
-    wagonAtkBonusMult: 1.15,
+    counterTurret: spec.recommendedTurret,
+    coreSupportSlotIdx: spec.coreSupportSlotIdx,
+    coreSupportLabel: coreEscort.name,
+    linkName: spec.linkName,
+    linkBreakKillsRequired: spec.linkBreakKillsRequired,
+    wagonDmgReduction: spec.wagonDmgReduction,
+    wagonAtkBonusMult: spec.wagonAtkBonusMult,
+    critChanceBonus: spec.critChanceBonus ?? 0,
+    critDmgMult: spec.critDmgMult ?? 1.5,
+    fireRateMult: spec.fireRateMult ?? 1.0,
+    armorPenBonus: spec.armorPenBonus ?? 0,
+    moveSpeedMult: spec.moveSpeedMult ?? 1.0,
   };
 }
 
