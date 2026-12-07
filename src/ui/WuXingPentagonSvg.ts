@@ -25,6 +25,8 @@ export interface WuXingPentagonSyncState {
   brokenElements?: Readonly<Record<ElementType, boolean>>;
   viewMode?: WuXingWheelViewMode;
   selectedElement?: ElementType | null;
+  comboActive?: boolean;
+  enemyCoreElement?: ElementType | null;
 }
 
 export interface WuXingPentagonWidget {
@@ -127,7 +129,14 @@ export function createWuXingPentagonWidget(options: {
     const coord = PENTAGON_NODE_COORDS[el];
     const g = createSvgEl('g');
     g.setAttribute('class', 'wuxing-node');
+    g.dataset.testid = `wuxing-node-${el}`;
     g.style.setProperty('--el-color', meta.colorHex);
+
+    const enemyCoreRing = createSvgEl('circle');
+    enemyCoreRing.setAttribute('cx', String(coord.x));
+    enemyCoreRing.setAttribute('cy', String(coord.y));
+    enemyCoreRing.setAttribute('r', String(nodeR + 3.5));
+    enemyCoreRing.setAttribute('class', 'wuxing-enemy-core-ring');
 
     const circle = createSvgEl('circle');
     circle.setAttribute('cx', String(coord.x));
@@ -142,7 +151,7 @@ export function createWuXingPentagonWidget(options: {
     label.setAttribute('class', 'wuxing-node-label');
     label.textContent = compact ? meta.hanja : meta.icon;
 
-    g.append(circle, label);
+    g.append(enemyCoreRing, circle, label);
 
     if (!compact) {
       const caption = createSvgEl('text');
@@ -169,6 +178,7 @@ export function createWuXingPentagonWidget(options: {
       const mode: WuXingWheelViewMode = state.viewMode ?? 'SYNERGY';
       svg.classList.toggle('is-mode-counter', mode === 'COUNTER');
       svg.classList.toggle('is-mode-synergy', mode === 'SYNERGY');
+      svg.classList.toggle('is-combo-active', Boolean(state.comboActive));
 
       pairLines.forEach((entry, pairId) => {
         const active = Boolean(state.activePairs[pairId]);
@@ -196,6 +206,7 @@ export function createWuXingPentagonWidget(options: {
         g.classList.toggle('is-present', present);
         g.classList.toggle('is-dead', broken);
         g.classList.toggle('is-selected', state.selectedElement === el);
+        g.classList.toggle('is-enemy-core', state.enemyCoreElement === el);
       });
     },
   };

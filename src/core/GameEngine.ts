@@ -10,17 +10,20 @@ import {
   type ArenaMapSpec,
 } from '@/data/arenaMapData';
 import type { AmbienceId, AudioSettingsState, BgmId } from '@/data/audioManifest';
-import { CAMERA_LERP_LAMBDA, MAX_DT_SEC } from '@/data/masterData';
+import { CAMERA_LERP_LAMBDA, MAX_DT_SEC, TURRET_TABLE } from '@/data/masterData';
 import type { MiniGameType } from '@/data/miniGameData';
 import {
   BOSS_SHOCKWAVE_INTERVAL_SEC,
+  ELEMENT_META,
   FINAL_CAMPAIGN_STAGE,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
+  getEnemyStageSynergySpec,
 } from '@/data/rosterSynergyData';
 import {
   WAGON_TURRET_ORDER,
   createArenaSaveStore,
+  turretTypeToId,
   type WagonTurretType,
 } from '@/data/saveStore';
 import { AssetLoader } from './AssetLoader';
@@ -45,7 +48,7 @@ import {
   getGearStatMultiplier,
   type MatchRewardSettlement,
 } from '@/systems/UpgradeEconomy';
-import { WagonController } from '@/systems/WagonController';
+import { WagonController, type WagonTacticalStance } from '@/systems/WagonController';
 import { ArenaRenderer, type ArenaRenderFrame } from '@/render/ArenaRenderer';
 import {
   ArenaHudOverlay,
@@ -110,6 +113,14 @@ export interface ArenaDebugApi {
     isBossStage: boolean;
     campaignCleared: boolean;
     bestEndlessStage: number;
+    autoPilotActive: boolean;
+    tacticalStance: WagonTacticalStance;
+    tacticalBriefingVisible: boolean;
+    comboGauge: number;
+    comboActive: boolean;
+    enemyCoreElement: string;
+    enemyLinkActive: boolean;
+    enemyLinkBroken: boolean;
   };
 }
 
@@ -164,6 +175,8 @@ export class GameEngine {
   private hookBannerRemainSec = 0;
   private hookBannerText: string | null = null;
   private hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null = null;
+  private tacticalBriefingRemainSec = 0;
+  private tacticalBriefingText: string | null = null;
   private isBossStage = false;
   private bossShockwaveCdSec = BOSS_SHOCKWAVE_INTERVAL_SEC;
   private endingCelebration: {
@@ -181,6 +194,9 @@ export class GameEngine {
   private camY = 0;
   private readonly targetCamBuf = { x: 0, y: 0 };
   private readonly enemyInputBuf = { x: 0, y: 0 };
+  private readonly playerAutoInputBuf = { x: 0, y: 0 };
+  private manualOverrideHoldSec = 0;
+  private tacticalStance: WagonTacticalStance = 'ESCORT';
 
   private readonly allyCardsBuf: AllyHudCardState[] = SUPPORT_ORDER.map((id) => ({
     id,
@@ -219,6 +235,15 @@ export class GameEngine {
           this.audioManager.playSfx('sfx_manual_lockon');
         },
         onCycleTurret: () => this.input.bufferAction('TURRET_CYCLE'),
+        onEquipTurret: (turret) => this.equipTurretType(turret),
+        onSetStance: (stance) => this.setTacticalStance(stance),
+        onActivateFormationCombo: () => {
+          if (this.synergySystem.tryActivateFormationCombo()) {
+            this.audioManager.playSfx('sfx_solar_shield');
+            this.audioManager.playSynthCue('synergyChime');
+            this.syncHudSnapshot();
+          }
+        },
         onWagonDash: () => this.input.bufferAction('WAGON_DASH'),
         onCaptainUltimate: () => this.input.bufferAction('CAPTAIN_ULTIMATE'),
         onPauseToggle: () => this.togglePause(),
@@ -338,11 +363,17 @@ export class GameEngine {
       activeSquadIds: initialSave.activeSquadIds,
     });
     this.synergySystem.reset(initialSave.starTiers, initialSave.activeSquadIds);
+    this.synergySystem.configureEnemyStageSynergy(
+      mapSpec.id,
+      initialSave.matchStats.currentStage,
+      this.squadAI.getUnits()
+    );
     this.synergySystem.update(
       0,
       this.playerWagon.getState(),
       this.squadAI.getUnits(),
-      1.0
+      1.0,
+      this.mapSystem
     );
     ArenaMapSystem.clampCamera(
       PLAYER_SPAWN.x,
@@ -394,6 +425,15 @@ export class GameEngine {
       objectiveLabel: mapSpec.centralObjective.label,
       hookBannerText: null,
       hookBannerVariant: null,
+      tacticalBriefingText: null,
+      tacticalStance: this.tacticalStance,
+      comboGauge: this.synergySystem.getModifiers().comboGauge,
+      comboActiveRemainSec: this.synergySystem.getModifiers().comboActiveRemainSec,
+      soloResonanceActive: this.synergySystem.getModifiers().soloResonanceActive,
+      enemyCoreElement: this.synergySystem.getModifiers().enemyCoreElement,
+      enemyLinkName: this.synergySystem.getModifiers().enemyLinkName,
+      enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
+      enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
       fullscreenActive: this.fullscreenActive,
       allies: this.allyCardsBuf,
       fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
@@ -559,6 +599,14 @@ export class GameEngine {
           isBossStage: this.isBossStage,
           campaignCleared: save.matchStats.campaignCleared,
           bestEndlessStage: save.matchStats.bestEndlessStage,
+          autoPilotActive: this.manualOverrideHoldSec <= 0,
+          tacticalStance: this.tacticalStance,
+          tacticalBriefingVisible: this.scene === 'MATCH' && Boolean(this.tacticalBriefingText),
+          comboGauge: Number(this.synergySystem.getModifiers().comboGauge.toFixed(1)),
+          comboActive: this.synergySystem.getModifiers().comboActiveRemainSec > 0,
+          enemyCoreElement: this.synergySystem.getModifiers().enemyCoreElement,
+          enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
+          enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
         };
       },
     };
@@ -685,10 +733,25 @@ export class GameEngine {
       activeSquadIds: save.activeSquadIds,
     });
     this.synergySystem.reset(save.starTiers, save.activeSquadIds);
-    this.synergySystem.update(0, this.playerWagon.getState(), this.squadAI.getUnits(), 1.0);
+    this.synergySystem.configureEnemyStageSynergy(mapSpec.id, stage, this.squadAI.getUnits());
+    this.synergySystem.update(
+      0,
+      this.playerWagon.getState(),
+      this.squadAI.getUnits(),
+      1.0,
+      this.mapSystem
+    );
 
     this.matchElapsedSec = 0;
     this.suddenDeathBgmTriggered = false;
+    this.manualOverrideHoldSec = 0;
+    this.tacticalStance = 'ESCORT';
+    const enemySpec = getEnemyStageSynergySpec(mapSpec.id, stage);
+    const coreMeta = ELEMENT_META[enemySpec.coreElement];
+    const counterMeta = ELEMENT_META[enemySpec.counterElement];
+    const counterTurretName = TURRET_TABLE[turretTypeToId(enemySpec.counterTurret)].name;
+    this.tacticalBriefingRemainSec = 2.2;
+    this.tacticalBriefingText = `전술 브리핑: 적 ${coreMeta.icon}${enemySpec.coreLabel} · [${enemySpec.linkName}] — 추천 카운터: ${counterMeta.icon}${counterTurretName} (+30%)`;
     if (stage === 1 && save.matchStats.winsCount === 0) {
       this.openingOverchargeSec = 10.0;
       this.hookBannerRemainSec = 6.0;
@@ -781,6 +844,12 @@ export class GameEngine {
         this.hookBannerVariant = null;
       }
     }
+    if (this.tacticalBriefingRemainSec > 0) {
+      this.tacticalBriefingRemainSec = Math.max(0, this.tacticalBriefingRemainSec - dt);
+      if (this.tacticalBriefingRemainSec <= 0) {
+        this.tacticalBriefingText = null;
+      }
+    }
 
     if (!this.suddenDeathBgmTriggered && this.matchElapsedSec >= SUDDEN_DEATH_START_SEC) {
       this.suddenDeathBgmTriggered = true;
@@ -838,23 +907,60 @@ export class GameEngine {
       }
     }
 
-    // 0. Update 5-Way Cyclic Synergy & Full Survival Buff
+    // 0. Update 3-Tier Wu Xing Synergy & Auto-trigger [태양 오행진] when charged
     const mapSpecNow = this.mapSystem.getMapSpec();
     const objStateNow = this.mapSystem.getObjectiveState();
     const templeEff =
       mapSpecNow.centralObjective.kind === 'ANCIENT_ALTAR' && objStateNow.owner === 'PLAYER'
         ? 1.5
         : 1.0;
-    this.synergySystem.update(dt, this.playerWagon.getState(), this.squadAI.getUnits(), templeEff);
+    this.synergySystem.update(
+      dt,
+      this.playerWagon.getState(),
+      this.squadAI.getUnits(),
+      templeEff,
+      this.mapSystem
+    );
+    if (this.synergySystem.tryActivateFormationCombo()) {
+      this.audioManager.playSfx('sfx_solar_shield');
+      this.audioManager.playSynthCue('synergyChime');
+    }
     const synMods = this.synergySystem.getModifiers();
     if (synMods.triggeredThisFrame) {
       this.audioManager.playSfx('sfx_relic_collect', { gain: 0.32 });
       this.audioManager.playSynthCue('synergyChime');
     }
 
-    // 1. Update Player & Enemy Wagons
+    // 1. Update Player & Enemy Wagons (Auto-Pilot default + instant manual override)
     const effTeamSpeedMult = Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult);
-    this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
+    const hasManualInput = Math.hypot(mv.x, mv.y) > 0.08;
+    if (hasManualInput) {
+      this.manualOverrideHoldSec = 0.35;
+      this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
+    } else if (this.manualOverrideHoldSec > 0) {
+      this.manualOverrideHoldSec = Math.max(0, this.manualOverrideHoldSec - dt);
+      this.playerWagon.update(dt, 0, 0, this.mapSystem, effTeamSpeedMult);
+    } else if (this.matchElapsedSec < 0.25) {
+      this.playerWagon.update(dt, 0, 0, this.mapSystem, effTeamSpeedMult);
+    } else {
+      this.playerWagon.computeAutoPilotInput(
+        {
+          enemyWagon: this.enemyWagon.getState(),
+          mapSystem: this.mapSystem,
+          stance: this.tacticalStance,
+          elapsedSec: this.matchElapsedSec,
+        },
+        this.playerAutoInputBuf
+      );
+      this.playerWagon.update(
+        dt,
+        this.playerAutoInputBuf.x,
+        this.playerAutoInputBuf.y,
+        this.mapSystem,
+        effTeamSpeedMult
+      );
+    }
+
     this.squadAI.computeEnemyWagonInput(
       this.enemyWagon.getState(),
       this.playerWagon.getState(),
@@ -872,7 +978,12 @@ export class GameEngine {
       ewState,
       this.mapSystem,
       effTeamSpeedMult,
-      synMods.liliCooldownReduction
+      synMods.liliCooldownReduction,
+      {
+        playerStance: this.tacticalStance,
+        enemyCoreUnitId: synMods.enemyCoreSupportUnitId,
+        allyAtkSpeedMult: synMods.comboAllyAtkSpeedMult,
+      }
     );
 
     // 3. Update 5v5 Combat, Projectiles & AoE Skills
@@ -1030,18 +1141,30 @@ export class GameEngine {
     if (ev.harpoonFired) this.audioManager.playSfx('sfx_turret_harpoon');
     if (ev.laserFired) this.audioManager.playSfx('sfx_turret_laser');
     if (ev.mortarFired) this.audioManager.playSfx('sfx_turret_mortar');
-    if (ev.dashKnockback) this.audioManager.playSfx('sfx_golden_counter');
-    if (ev.critHit) this.audioManager.playSfx('sfx_enemy_hit_crit');
+    if (ev.dashKnockback || ev.enemyLinkBroken) this.audioManager.playSfx('sfx_golden_counter');
+    if (ev.critHit || ev.armorBreakHit) this.audioManager.playSfx('sfx_enemy_hit_crit');
     if (ev.healCast) this.audioManager.playSfx('sfx_solar_shield', { gain: 0.35 });
   }
 
   private equipTurretIndex(idx: number): void {
     const target = WAGON_TURRET_ORDER[idx];
     if (!target) return;
+    this.equipTurretType(target);
+  }
+
+  private equipTurretType(target: WagonTurretType): void {
     if (this.saveStore.getState().equipWagonTurret(target)) {
       this.playerWagon.setEquippedTurret(target);
       this.audioManager.playSfx('sfx_turret_switch');
+      this.syncHudSnapshot();
     }
+  }
+
+  private setTacticalStance(stance: WagonTacticalStance): void {
+    if (this.tacticalStance === stance) return;
+    this.tacticalStance = stance;
+    this.audioManager.playSfx('sfx_manual_lockon');
+    this.syncHudSnapshot();
   }
 
   private syncHudSnapshot(): void {
@@ -1095,8 +1218,17 @@ export class GameEngine {
     this.hudSnapshot.objectiveLabel = mapSpec.centralObjective.label;
     this.hudSnapshot.hookBannerText = this.hookBannerText;
     this.hudSnapshot.hookBannerVariant = this.hookBannerVariant;
+    this.hudSnapshot.tacticalBriefingText = this.tacticalBriefingText;
+    this.hudSnapshot.tacticalStance = this.tacticalStance;
     this.hudSnapshot.fullscreenActive = this.fullscreenActive;
     const synModsNow = this.synergySystem.getModifiers();
+    this.hudSnapshot.comboGauge = synModsNow.comboGauge;
+    this.hudSnapshot.comboActiveRemainSec = synModsNow.comboActiveRemainSec;
+    this.hudSnapshot.soloResonanceActive = synModsNow.soloResonanceActive;
+    this.hudSnapshot.enemyCoreElement = synModsNow.enemyCoreElement;
+    this.hudSnapshot.enemyLinkName = synModsNow.enemyLinkName;
+    this.hudSnapshot.enemyLinkActive = synModsNow.enemyLinkActive;
+    this.hudSnapshot.enemyLinkBroken = synModsNow.enemyLinkBroken;
     this.hudSnapshot.fullSynergyActive = synModsNow.fullSynergyActive;
     this.hudSnapshot.activeSynergyLinks = this.synergySystem.getLinkActiveMap();
     this.hudSnapshot.wuXingResonanceTier = synModsNow.wuXingResonanceTier;

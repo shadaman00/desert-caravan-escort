@@ -1,3 +1,4 @@
+import type { ArenaMapId } from './arenaMapData';
 import type { AssetKey } from './masterData';
 import type { WagonTurretType } from './saveStore';
 
@@ -673,4 +674,339 @@ export function computeSupportStats(
 export function getEnemyTurretAtkScale(stage: number): number {
   const safeStage = Math.max(1, Math.floor(stage));
   return safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.11;
+}
+
+// =========================================================================
+// v3.5 3-Tier Wu Xing Synergy & Enemy Counter-Synergy Master Data
+// =========================================================================
+
+export type SynergyTierKind = 'SOLO' | 'PAIR' | 'FORMATION';
+
+export interface SoloResonanceSpec {
+  readonly id: string;
+  readonly charId: CharacterId;
+  readonly element: ElementType;
+  readonly name: string;
+  readonly conditionType: 'TURRET_MATCH' | 'TERRAIN_WATER' | 'TERRAIN_OBJECTIVE';
+  readonly requiredTurret?: WagonTurretType;
+  readonly conditionDesc: string;
+  readonly effectDesc: string;
+  readonly critBonus?: number;
+  readonly dmgReduction?: number;
+  readonly atkBonusMult?: number;
+  readonly healBonusMult?: number;
+}
+
+export const SOLO_RESONANCE_SPECS: Record<CharacterId, SoloResonanceSpec> = {
+  kasim: {
+    id: 'SOLO_KASIM_SUN',
+    charId: 'kasim',
+    element: 'SUN',
+    name: '[태양 과충전]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'LASER',
+    conditionDesc: '열선 레이저 포탑 장착 시',
+    effectDesc: '마차 주포 ATK +15%',
+    atkBonusMult: 1.15,
+  },
+  tarek: {
+    id: 'SOLO_TAREK_SAND',
+    charId: 'tarek',
+    element: 'SAND',
+    name: '[대지 요새 공명]',
+    conditionType: 'TERRAIN_OBJECTIVE',
+    requiredTurret: 'MORTAR',
+    conditionDesc: '화염 박격포 장착 또는 중앙 제단 반경 진입 시',
+    effectDesc: '받는 피해 감소 +20%',
+    dmgReduction: 0.2,
+  },
+  sera: {
+    id: 'SOLO_SERA_STEEL',
+    charId: 'sera',
+    element: 'STEEL',
+    name: '[강철 관통 공명]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'HARPOON',
+    conditionDesc: '고대 작살포 장착 시',
+    effectDesc: '관통 사격 치명타율·피해 +25%',
+    critBonus: 0.25,
+  },
+  zara: {
+    id: 'SOLO_ZARA_WIND',
+    charId: 'zara',
+    element: 'WIND',
+    name: '[열풍 증폭]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'LASER',
+    conditionDesc: '열선 레이저 장착 시',
+    effectDesc: '모래폭풍 스킬 피해 +15%',
+    atkBonusMult: 1.15,
+  },
+  lili: {
+    id: 'SOLO_LILI_OASIS',
+    charId: 'lili',
+    element: 'OASIS',
+    name: '[샘물 축복]',
+    conditionType: 'TERRAIN_WATER',
+    conditionDesc: '오아시스 물길 위 또는 중앙 제단 점령 시',
+    effectDesc: '아군 치유량 +20%',
+    healBonusMult: 1.2,
+  },
+  harun: {
+    id: 'SOLO_HARUN_SAND',
+    charId: 'harun',
+    element: 'SAND',
+    name: '[화약 보급]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'MORTAR',
+    conditionDesc: '화염 박격포 장착 시',
+    effectDesc: '지뢰·폭탄 폭발 반경 +15%',
+    atkBonusMult: 1.15,
+  },
+  nadia: {
+    id: 'SOLO_NADIA_WIND',
+    charId: 'nadia',
+    element: 'WIND',
+    name: '[질풍 암습]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'HARPOON',
+    conditionDesc: '고대 작살포 장착 시',
+    effectDesc: '암습 치명타 피해 +20%',
+    critBonus: 0.2,
+  },
+  aziz: {
+    id: 'SOLO_AZIZ_OASIS',
+    charId: 'aziz',
+    element: 'OASIS',
+    name: '[수류 결계]',
+    conditionType: 'TERRAIN_WATER',
+    conditionDesc: '오아시스 물길 위 또는 중앙 제단 점령 시',
+    effectDesc: '결계 지속시간 +25%',
+    atkBonusMult: 1.15,
+  },
+};
+
+export interface PairLinkSkillSpec {
+  readonly id: ElementPairId;
+  readonly name: string;
+  readonly elementA: ElementType;
+  readonly elementB: ElementType;
+  readonly triggerRangePx: number;
+  readonly cooldownSec: number;
+  readonly beamDurationSec: number;
+  readonly effectDesc: string;
+  readonly colorHex: string;
+}
+
+export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
+  {
+    id: 'WIND_SUN',
+    name: '[열풍 포격]',
+    elementA: 'WIND',
+    elementB: 'SUN',
+    triggerRangePx: 240,
+    cooldownSec: 6.5,
+    beamDurationSec: 0.8,
+    effectDesc: '폭풍·태양 240px 내 생존 시 화염 관통 포격 발사',
+    colorHex: '#fb923c',
+  },
+  {
+    id: 'SUN_SAND',
+    name: '[용암 장벽]',
+    elementA: 'SUN',
+    elementB: 'SAND',
+    triggerRangePx: 240,
+    cooldownSec: 6.5,
+    beamDurationSec: 0.8,
+    effectDesc: '태양·모래 240px 내 생존 시 마차 보호막 +75 전개',
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'SAND_STEEL',
+    name: '[철갑 강타]',
+    elementA: 'SAND',
+    elementB: 'STEEL',
+    triggerRangePx: 240,
+    cooldownSec: 6.5,
+    beamDurationSec: 0.8,
+    effectDesc: '모래·강철 240px 내 생존 시 방어 관통 화살(+45%) 지원 사격',
+    colorHex: '#eab308',
+  },
+  {
+    id: 'STEEL_OASIS',
+    name: '[철벽 수호]',
+    elementA: 'STEEL',
+    elementB: 'OASIS',
+    triggerRangePx: 240,
+    cooldownSec: 6.5,
+    beamDurationSec: 0.8,
+    effectDesc: '강철·오아시스 240px 내 생존 시 광역 치유(+55) 및 보호막 전개',
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'OASIS_WIND',
+    name: '[화력 증폭]',
+    elementA: 'OASIS',
+    elementB: 'WIND',
+    triggerRangePx: 240,
+    cooldownSec: 6.5,
+    beamDurationSec: 0.8,
+    effectDesc: '오아시스·폭풍 240px 내 생존 시 관통 속성 파동 발사',
+    colorHex: '#2dd4bf',
+  },
+];
+
+export interface FormationComboSpec {
+  readonly id: 'SOLAR_WUXING_ARRAY';
+  readonly name: string;
+  readonly minElements: number;
+  readonly durationSec: number;
+  readonly allyAtkSpeedMult: number;
+  readonly enemyDefReduction: number;
+  readonly desc: string;
+}
+
+export const FORMATION_COMBO_SPEC: FormationComboSpec = {
+  id: 'SOLAR_WUXING_ARRAY',
+  name: '태양 오행진',
+  minElements: 3,
+  durationSec: 5.0,
+  allyAtkSpeedMult: 1.3,
+  enemyDefReduction: 0.25,
+  desc: '5초간 전장 중앙에 오행 결계 전개 · 아군 전원 공격속도 +30% · 적군 방어력 -25%',
+};
+
+export interface EnemyStageSynergySpec {
+  readonly coreElement: ElementType;
+  readonly coreLabel: string;
+  readonly counterElement: ElementType;
+  readonly counterTurret: WagonTurretType;
+  readonly coreSupportSlotIdx: number;
+  readonly coreSupportLabel: string;
+  readonly linkName: string;
+  readonly wagonDmgReduction: number;
+  readonly wagonAtkBonusMult: number;
+}
+
+export function getEnemyStageSynergySpec(
+  mapId: ArenaMapId,
+  stage = 1
+): EnemyStageSynergySpec {
+  const safeStage = Math.max(1, Math.floor(stage));
+  const stageScale = Math.min(0.06, (safeStage - 1) * 0.01);
+
+  if (mapId === 'ARENA_CANYON') {
+    return {
+      coreElement: 'SUN',
+      coreLabel: '화(火) 코어',
+      counterElement: 'OASIS',
+      counterTurret: 'MORTAR',
+      coreSupportSlotIdx: 2,
+      coreSupportLabel: '신기루 술사',
+      linkName: '태양 화염 링크',
+      wagonDmgReduction: 0.16 + stageScale,
+      wagonAtkBonusMult: 1.18,
+    };
+  }
+  if (mapId === 'ARENA_TEMPLE') {
+    return {
+      coreElement: 'STEEL',
+      coreLabel: '금(金) 코어',
+      counterElement: 'SUN',
+      counterTurret: 'LASER',
+      coreSupportSlotIdx: 2,
+      coreSupportLabel: '신기루 술사',
+      linkName: '고대 강철 링크',
+      wagonDmgReduction: 0.18 + stageScale,
+      wagonAtkBonusMult: 1.2,
+    };
+  }
+  return {
+    coreElement: 'OASIS',
+    coreLabel: '수(水) 코어',
+    counterElement: 'SAND',
+    counterTurret: 'MORTAR',
+    coreSupportSlotIdx: 3,
+    coreSupportLabel: '전갈 주술사',
+    linkName: '신기루 수막 링크',
+    wagonDmgReduction: 0.14 + stageScale,
+    wagonAtkBonusMult: 1.15,
+  };
+}
+
+export interface HeroSynergyCodexDetail {
+  readonly charId: CharacterId;
+  readonly charName: string;
+  readonly element: ElementType;
+  readonly solo: SoloResonanceSpec;
+  readonly soloFulfilled: boolean;
+  readonly pairs: readonly {
+    readonly spec: PairLinkSkillSpec;
+    readonly fulfilled: boolean;
+    readonly partnerNames: readonly string[];
+  }[];
+  readonly formation: FormationComboSpec;
+  readonly formationFulfilled: boolean;
+  readonly strongAgainst: ElementType;
+  readonly weakAgainst: ElementType;
+}
+
+export function getHeroSynergyCodexDetail(
+  charId: CharacterId,
+  activeSquadIds: readonly SupportCharacterId[],
+  equippedTurret: WagonTurretType
+): HeroSynergyCodexDetail {
+  const element = CHARACTER_ELEMENT_MAP[charId];
+  const present = new Set<ElementType>(['SUN']);
+  for (let i = 0; i < activeSquadIds.length; i++) {
+    present.add(CHARACTER_ELEMENT_MAP[activeSquadIds[i]]);
+  }
+
+  const heroDeployed = charId === 'kasim' || activeSquadIds.includes(charId);
+  const solo = SOLO_RESONANCE_SPECS[charId];
+  const soloFulfilled =
+    heroDeployed &&
+    (solo.conditionType === 'TURRET_MATCH'
+      ? solo.requiredTurret === equippedTurret
+      : solo.conditionType === 'TERRAIN_OBJECTIVE'
+        ? solo.requiredTurret === equippedTurret
+        : true);
+
+  const heroName = (id: CharacterId): string =>
+    id === 'kasim' ? '카심' : SUPPORT_UNIT_SPECS[id].name;
+
+  const deployedChars: CharacterId[] = ['kasim', ...activeSquadIds];
+  const pairs = PAIR_LINK_SKILL_SPECS.filter(
+    (p) => p.elementA === element || p.elementB === element
+  ).map((spec) => {
+    const partnerEl = spec.elementA === element ? spec.elementB : spec.elementA;
+    const partners = deployedChars.filter((id) => CHARACTER_ELEMENT_MAP[id] === partnerEl);
+    return {
+      spec,
+      fulfilled: heroDeployed && present.has(spec.elementA) && present.has(spec.elementB),
+      partnerNames: partners.map(heroName),
+    };
+  });
+
+  const strongAgainst = ELEMENT_COUNTER_MAP[element];
+  let weakAgainst: ElementType = 'SUN';
+  for (const cand of ELEMENT_ORDER) {
+    if (ELEMENT_COUNTER_MAP[cand] === element) {
+      weakAgainst = cand;
+      break;
+    }
+  }
+
+  return {
+    charId,
+    charName: heroName(charId),
+    element,
+    solo,
+    soloFulfilled,
+    pairs,
+    formation: FORMATION_COMBO_SPEC,
+    formationFulfilled: present.size >= FORMATION_COMBO_SPEC.minElements,
+    strongAgainst,
+    weakAgainst,
+  };
 }

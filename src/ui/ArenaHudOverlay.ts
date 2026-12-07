@@ -14,12 +14,14 @@ import {
   SYNERGY_LINK_SPECS,
   TURRET_ELEMENT_MAP,
   getStageEnemyScout,
+  type CharacterId,
   type ElementPairId,
   type ElementType,
   type SupportCharacterId,
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import {
+  WAGON_TURRET_ORDER,
   turretTypeToId,
   type ArenaSaveStateV3,
   type WagonTurretType,
@@ -27,6 +29,7 @@ import {
 import type { MiniGameRuntimeState } from '@/systems/MiniGameManager';
 import { computeWuXingDeckPreview } from '@/systems/SynergySystem';
 import { computeSquadCombatPower } from '@/systems/UpgradeEconomy';
+import type { WagonTacticalStance } from '@/systems/WagonController';
 import { CampUpgradeModal, type CampTabId, type CampUpgradeCallbacks } from './CampUpgradeModal';
 import { MiniGameModal, type MiniGameModalCallbacks } from './MiniGameModal';
 import { PauseAudioControls } from './PauseAudioControls';
@@ -77,6 +80,15 @@ export interface HudSnapshot {
   objectiveLabel: string;
   hookBannerText: string | null;
   hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null;
+  tacticalBriefingText: string | null;
+  tacticalStance: WagonTacticalStance;
+  comboGauge: number;
+  comboActiveRemainSec: number;
+  soloResonanceActive: Readonly<Record<CharacterId, boolean>>;
+  enemyCoreElement: ElementType;
+  enemyLinkName: string;
+  enemyLinkActive: boolean;
+  enemyLinkBroken: boolean;
   fullscreenActive: boolean;
   allies: readonly AllyHudCardState[];
   fullSynergyActive: boolean;
@@ -100,6 +112,9 @@ export interface ArenaHudCallbacks {
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
   onCycleTurret: () => void;
+  onEquipTurret: (turret: WagonTurretType) => void;
+  onSetStance: (stance: WagonTacticalStance) => void;
+  onActivateFormationCombo: () => void;
   onWagonDash: () => void;
   onCaptainUltimate: () => void;
   onPauseToggle: () => void;
@@ -162,6 +177,10 @@ export class ArenaHudOverlay {
   private lastLobbyRenderKey = '';
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly hookBannerEl: HTMLElement;
+  private readonly tacticalBriefingEl: HTMLElement;
+  private readonly comboGaugeWrapEl: HTMLElement;
+  private readonly comboGaugeFillEl: HTMLElement;
+  private readonly comboGaugeTextEl: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
   private readonly pauseAudioControls: PauseAudioControls;
 
@@ -188,7 +207,11 @@ export class ArenaHudOverlay {
   private readonly synergyStatusEl: HTMLElement;
   private readonly synergyFullBadgeEl: HTMLElement;
   private readonly synergyChipEls = new Map<SynergyLinkId, HTMLElement>();
+  private readonly stanceButtons = new Map<WagonTacticalStance, HTMLButtonElement>();
+  private readonly turretQuickButtons = new Map<WagonTurretType, HTMLButtonElement>();
   private readonly turretSubEl: HTMLElement;
+  private readonly btnSynergyCombo: HTMLButtonElement;
+  private readonly comboBtnSubEl: HTMLElement;
   private readonly btnWagonDash: HTMLButtonElement;
   private readonly dashSubEl: HTMLElement;
   private readonly btnCaptainUlt: HTMLButtonElement;
@@ -362,6 +385,28 @@ export class ArenaHudOverlay {
     this.hookBannerEl = hookBanner;
     layer2.appendChild(hookBanner);
 
+    // Top-Center [태양 오행진] Formation Combo Progress Strip (battle-only)
+    const comboWrap = document.createElement('div');
+    comboWrap.className = 'hud-combo-gauge hidden';
+    comboWrap.dataset.testid = 'hud-combo-gauge';
+    const comboFill = document.createElement('div');
+    comboFill.className = 'hud-combo-gauge-fill';
+    const comboText = document.createElement('span');
+    comboText.className = 'hud-combo-gauge-text';
+    comboText.textContent = '☀ 태양 오행진 0%';
+    comboWrap.append(comboFill, comboText);
+    this.comboGaugeWrapEl = comboWrap;
+    this.comboGaugeFillEl = comboFill;
+    this.comboGaugeTextEl = comboText;
+    layer2.appendChild(comboWrap);
+
+    // Non-Blocking 2-Second Opening Tactical Briefing Banner
+    const briefingEl = document.createElement('div');
+    briefingEl.className = 'hud-tactical-briefing hidden';
+    briefingEl.dataset.testid = 'hud-tactical-briefing';
+    this.tacticalBriefingEl = briefingEl;
+    layer2.appendChild(briefingEl);
+
     // Full-Viewport Main Lobby Overlay
     const titleOverlay = document.createElement('div');
     titleOverlay.className = 'arena-overlay arena-title-overlay';
@@ -373,9 +418,9 @@ export class ArenaHudOverlay {
     const lobbyLeft = document.createElement('div');
     lobbyLeft.className = 'arena-lobby-left';
     lobbyLeft.innerHTML = `
-      <div class="arena-title-eyebrow">5v5 DESERT WU XING WAGON RPG · v3.1</div>
+      <div class="arena-title-eyebrow">5v5 DESERT WU XING WAGON RPG · v3.5</div>
       <h1 class="arena-title-heading">사막 캐러밴 호위대: 오행 마차 대전</h1>
-      <p class="arena-title-sub">WASD / 조이스틱 호위 조향 · 5원소 오행 상생·상극 덱으로 적 대장 마차를 격파하라!</p>
+      <p class="arena-title-sub">자동 항행 & 수동 조향 개입 · 3계층 오행 상생·상극 덱으로 적 마차 코어를 격파하라!</p>
     `;
 
     const heroStrip = document.createElement('div');
@@ -570,10 +615,39 @@ export class ArenaHudOverlay {
     joyBase.appendChild(joyKnob);
     const joyHint = document.createElement('span');
     joyHint.className = 'arena-joystick-hint';
-    joyHint.textContent = 'WASD / 조향';
+    joyHint.textContent = '자동 · 조향 개입';
     joyWrap.append(joyBase, joyHint);
 
-    // Center: Live SVG Wu Xing Pentagon Wheel + Full Survival + 5-Way Synergy Status
+    // Center: 3 Tactical Stance Buttons + Live SVG Wu Xing Pentagon Wheel & Synergy Status
+    const centerDock = document.createElement('div');
+    centerDock.className = 'arena-center-dock';
+
+    const stanceBar = document.createElement('div');
+    stanceBar.className = 'arena-stance-group';
+    stanceBar.dataset.testid = 'hud-stance-group';
+    const STANCE_OPTIONS: ReadonlyArray<{
+      stance: WagonTacticalStance;
+      label: string;
+      desc: string;
+    }> = [
+      { stance: 'CHARGE', label: '⚔ 돌격', desc: '동진 공세 · 아군 전진 압박' },
+      { stance: 'ESCORT', label: '🛡 호위', desc: '중앙 제단 교전 · 마차 밀착 호위' },
+      { stance: 'SPREAD', label: '🌀 산개', desc: '후방·측면 산개 및 카이팅 유지' },
+    ];
+    for (const opt of STANCE_OPTIONS) {
+      const sBtn = document.createElement('button');
+      sBtn.type = 'button';
+      sBtn.className = 'arena-stance-btn';
+      sBtn.dataset.testid = `btn-stance-${opt.stance}`;
+      sBtn.title = opt.desc;
+      sBtn.textContent = opt.label;
+      const onStanceClick = () => this.callbacks.onSetStance(opt.stance);
+      sBtn.addEventListener('click', onStanceClick);
+      this.cleanups.push(() => sBtn.removeEventListener('click', onStanceClick));
+      this.stanceButtons.set(opt.stance, sBtn);
+      stanceBar.appendChild(sBtn);
+    }
+
     const synergyPanel = document.createElement('div');
     synergyPanel.className = 'arena-synergy-panel';
     synergyPanel.dataset.testid = 'hud-synergy-panel';
@@ -613,8 +687,37 @@ export class ArenaHudOverlay {
 
     synInfoCol.append(synTopRow, synChipRow);
     synergyPanel.append(this.wuXingWheel.svg, synInfoCol);
+    centerDock.append(stanceBar, synergyPanel);
 
-    // Right: 3 Tactical Buttons (Turret Cycle, Wagon Dash, Captain Ultimate)
+    // Right: One-Touch Turret Selector + Action Deck (Turret Cycle, Dash, Captain Ult, Formation Combo)
+    const rightDock = document.createElement('div');
+    rightDock.className = 'arena-right-dock';
+
+    const turretQuickBar = document.createElement('div');
+    turretQuickBar.className = 'arena-turret-quick-bar';
+    turretQuickBar.dataset.testid = 'hud-turret-quick-bar';
+    const TURRET_SHORT_LABEL: Record<WagonTurretType, string> = {
+      HARPOON: '작살',
+      LASER: '레이저',
+      MORTAR: '박격포',
+    };
+    for (const tType of WAGON_TURRET_ORDER) {
+      const tEl = TURRET_ELEMENT_MAP[tType];
+      const tElMeta = ELEMENT_META[tEl];
+      const tBtn = document.createElement('button');
+      tBtn.type = 'button';
+      tBtn.className = 'arena-turret-quick-btn';
+      tBtn.dataset.testid = `btn-turret-${tType}`;
+      tBtn.style.setProperty('--el-color', tElMeta.colorHex);
+      tBtn.textContent = `${tElMeta.icon} ${TURRET_SHORT_LABEL[tType]}`;
+      tBtn.title = `${TURRET_TABLE[turretTypeToId(tType)].name} (${tElMeta.name})`;
+      const onQuickTurret = () => this.callbacks.onEquipTurret(tType);
+      tBtn.addEventListener('click', onQuickTurret);
+      this.cleanups.push(() => tBtn.removeEventListener('click', onQuickTurret));
+      this.turretQuickButtons.set(tType, tBtn);
+      turretQuickBar.appendChild(tBtn);
+    }
+
     const actionDeck = document.createElement('div');
     actionDeck.className = 'arena-action-deck';
 
@@ -647,26 +750,31 @@ export class ArenaHudOverlay {
     const turretCtl = makeActionBtn('btn-turret-cycle', '포탑 순환', 'Q', 'arena-btn-turret');
     const dashCtl = makeActionBtn('btn-wagon-dash', '돌진 대시', 'Space', 'arena-btn-dash');
     const ultCtl = makeActionBtn('btn-captain-ult', '일점사', 'E', 'arena-btn-ult');
+    const comboCtl = makeActionBtn('btn-synergy-combo', '오행진', 'R', 'arena-btn-combo');
 
     const onTurretClick = () => this.callbacks.onCycleTurret();
     const onDashClick = () => this.callbacks.onWagonDash();
     const onUltClick = () => this.callbacks.onCaptainUltimate();
+    const onComboClick = () => this.callbacks.onActivateFormationCombo();
     const onPauseClick = () => this.callbacks.onPauseToggle();
 
     turretCtl.btn.addEventListener('click', onTurretClick);
     dashCtl.btn.addEventListener('click', onDashClick);
     ultCtl.btn.addEventListener('click', onUltClick);
+    comboCtl.btn.addEventListener('click', onComboClick);
     btnPause.addEventListener('click', onPauseClick);
 
     this.cleanups.push(() => {
       turretCtl.btn.removeEventListener('click', onTurretClick);
       dashCtl.btn.removeEventListener('click', onDashClick);
       ultCtl.btn.removeEventListener('click', onUltClick);
+      comboCtl.btn.removeEventListener('click', onComboClick);
       btnPause.removeEventListener('click', onPauseClick);
     });
 
-    actionDeck.append(turretCtl.btn, dashCtl.btn, ultCtl.btn);
-    layer3.append(joyWrap, synergyPanel, actionDeck);
+    actionDeck.append(turretCtl.btn, dashCtl.btn, ultCtl.btn, comboCtl.btn);
+    rightDock.append(turretQuickBar, actionDeck);
+    layer3.append(joyWrap, centerDock, rightDock);
 
     shell.append(layer2, layer1, layer3);
     this.root.appendChild(shell);
@@ -691,6 +799,8 @@ export class ArenaHudOverlay {
     this.synergyStatusEl = synergyStatus;
     this.synergyFullBadgeEl = fullBadge;
     this.turretSubEl = turretCtl.sub;
+    this.btnSynergyCombo = comboCtl.btn;
+    this.comboBtnSubEl = comboCtl.sub;
     this.btnWagonDash = dashCtl.btn;
     this.dashSubEl = dashCtl.sub;
     this.btnCaptainUlt = ultCtl.btn;
@@ -727,6 +837,7 @@ export class ArenaHudOverlay {
       this.layer1El.classList.toggle('hidden', !isBattleScene);
       this.layer3El.classList.toggle('hidden', !isBattleScene);
       this.allyStatusBar.classList.toggle('hidden', !isBattleScene);
+      this.comboGaugeWrapEl.classList.toggle('hidden', !isBattleScene);
       this.btnPause.disabled = !isBattleScene;
     } else if (snap.scene === 'CAMP') {
       this.campModal.sync(snap.saveState);
@@ -747,6 +858,7 @@ export class ArenaHudOverlay {
     this.kasimHpFill.style.width = `${kasimPct.toFixed(1)}%`;
     this.kasimSubEl.textContent = `${Math.ceil(snap.playerHp)}`;
     this.kasimCardEl.classList.toggle('is-synergy', isElSynergyActive('SUN'));
+    this.kasimCardEl.classList.toggle('is-solo-resonance', Boolean(snap.soloResonanceActive.kasim));
     this.kasimCardEl.classList.toggle('is-dead', snap.playerHp <= 0);
 
     for (let i = 0; i < this.allySlotCards.length; i++) {
@@ -766,6 +878,7 @@ export class ArenaHudOverlay {
       slot.nameEl.textContent = a.name;
       slot.card.classList.toggle('is-dead', !a.alive);
       slot.card.classList.toggle('is-synergy', a.alive && isElSynergyActive(CHARACTER_ELEMENT_MAP[a.id]));
+      slot.card.classList.toggle('is-solo-resonance', a.alive && Boolean(snap.soloResonanceActive[a.id]));
       if (a.alive) {
         const pct = a.maxHp > 0 ? Math.max(0, Math.min(100, (a.hp / a.maxHp) * 100)) : 0;
         slot.hpFill.style.width = `${pct.toFixed(1)}%`;
@@ -850,7 +963,13 @@ export class ArenaHudOverlay {
     this.openCampBtn.textContent =
       totalChests > 0 ? `원정대 정비소 · 보급 ${totalChests}` : '원정대 정비소';
 
-    // Non-blocking First-30s Overcharge / Boss Entrance Banner
+    // Non-blocking 2s Tactical Briefing & Top-Center Hook Banner
+    const showBriefing = snap.scene === 'MATCH' && Boolean(snap.tacticalBriefingText);
+    this.tacticalBriefingEl.classList.toggle('hidden', !showBriefing);
+    if (showBriefing && snap.tacticalBriefingText) {
+      this.tacticalBriefingEl.textContent = snap.tacticalBriefingText;
+    }
+
     const showHook = snap.scene === 'MATCH' && Boolean(snap.hookBannerText);
     this.hookBannerEl.classList.toggle('hidden', !showHook);
     if (showHook && snap.hookBannerText) {
@@ -858,6 +977,15 @@ export class ArenaHudOverlay {
       this.hookBannerEl.classList.toggle('is-overcharge', snap.hookBannerVariant === 'OVERCHARGE');
       this.hookBannerEl.classList.toggle('is-boss', snap.hookBannerVariant === 'BOSS');
     }
+
+    // Top-Center [태양 오행진] Combo Gauge
+    const comboActive = snap.comboActiveRemainSec > 0;
+    const comboPct = comboActive ? 100 : Math.max(0, Math.min(100, snap.comboGauge));
+    this.comboGaugeWrapEl.classList.toggle('is-active', comboActive);
+    this.comboGaugeFillEl.style.width = `${comboPct.toFixed(1)}%`;
+    this.comboGaugeTextEl.textContent = comboActive
+      ? `☀ 태양 오행진 발동! ${snap.comboActiveRemainSec.toFixed(1)}s`
+      : `☀ 태양 오행진 ${Math.floor(comboPct)}%`;
 
     // Zone 1 HP & Timer
     const pRatio = snap.playerMaxHp > 0 ? Math.max(0, Math.min(1, snap.playerHp / snap.playerMaxHp)) : 0;
@@ -887,16 +1015,39 @@ export class ArenaHudOverlay {
       presentElements: snap.aliveElements,
       brokenElements: snap.brokenElements,
       viewMode: 'SYNERGY',
+      comboActive: snap.comboActiveRemainSec > 0,
+      enemyCoreElement: snap.enemyCoreElement,
     });
     this.synergyStatusEl.textContent = `${snap.terrainLabel} · ${Math.round(snap.currentSpeedPx)} px/s`;
     this.synergyChipEls.forEach((chip, id) => {
       chip.classList.toggle('is-active', Boolean(snap.activeSynergyLinks[id]));
     });
 
+    this.stanceButtons.forEach((btn, stance) => {
+      btn.classList.toggle('is-active', stance === snap.tacticalStance);
+    });
+    this.turretQuickButtons.forEach((btn, turret) => {
+      btn.classList.toggle('is-active', turret === snap.equippedTurret);
+    });
+
     const turretId = turretTypeToId(snap.equippedTurret);
     const turretName = TURRET_TABLE[turretId].name;
     const turretEl = TURRET_ELEMENT_MAP[snap.equippedTurret];
     this.turretSubEl.textContent = `${ELEMENT_META[turretEl].icon} ${turretName}`;
+
+    if (snap.comboActiveRemainSec > 0) {
+      this.btnSynergyCombo.disabled = true;
+      this.btnSynergyCombo.classList.add('is-active');
+      this.comboBtnSubEl.textContent = `${snap.comboActiveRemainSec.toFixed(1)}s`;
+    } else if (snap.comboGauge >= 100 && snap.wuXingResonanceTier >= 3) {
+      this.btnSynergyCombo.disabled = false;
+      this.btnSynergyCombo.classList.remove('is-active');
+      this.comboBtnSubEl.textContent = '발동 100%';
+    } else {
+      this.btnSynergyCombo.disabled = true;
+      this.btnSynergyCombo.classList.remove('is-active');
+      this.comboBtnSubEl.textContent = `${Math.floor(snap.comboGauge)}%`;
+    }
 
     if (snap.dashActive) {
       this.btnWagonDash.disabled = true;

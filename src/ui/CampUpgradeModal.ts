@@ -1,3 +1,4 @@
+import { getArenaMapByStage } from '@/data/arenaMapData';
 import {
   ALL_MERCENARY_ORDER,
   CHARACTER_ELEMENT_MAP,
@@ -11,6 +12,8 @@ import {
   TURRET_ELEMENT_MAP,
   computeSynergyLinkTier,
   computeSynergyScale,
+  getEnemyStageSynergySpec,
+  getHeroSynergyCodexDetail,
   getStageEnemyScout,
   type CharacterId,
   type DeckPresetSpec,
@@ -71,6 +74,7 @@ export class CampUpgradeModal {
   private selectedSlotIdx = 0;
   private wheelViewMode: WuXingWheelViewMode = 'SYNERGY';
   private selectedWheelElement: ElementType | null = null;
+  private selectedCodexChar: CharacterId = 'kasim';
   private feedbackText = '마차와 8인 원정대를 강화하고 5원소 오행 상생·상극 조합을 맞춰보세요!';
 
   private readonly goldEl: HTMLElement;
@@ -309,10 +313,147 @@ export class CampUpgradeModal {
     else this.renderSynergyTab(s);
   }
 
+  private pickHeroForElement(
+    el: ElementType,
+    activeSquadIds: readonly SupportCharacterId[]
+  ): CharacterId {
+    if (el === 'SUN') return 'kasim';
+    for (const id of activeSquadIds) {
+      if (CHARACTER_ELEMENT_MAP[id] === el) return id;
+    }
+    for (const id of ALL_MERCENARY_ORDER) {
+      if (CHARACTER_ELEMENT_MAP[id] === el) return id;
+    }
+    return 'kasim';
+  }
+
+  private buildInteractiveSynergyDrawer(s: ArenaSaveStateV3, testId: string): HTMLElement {
+    const detail = getHeroSynergyCodexDetail(
+      this.selectedCodexChar,
+      s.activeSquadIds,
+      s.wagon.equippedTurret
+    );
+    const nextMap = getArenaMapByStage(s.matchStats.currentStage);
+    const nextEnemySpec = getEnemyStageSynergySpec(nextMap.id, s.matchStats.currentStage);
+
+    const elMeta = ELEMENT_META[detail.element];
+    const strongMeta = ELEMENT_META[detail.strongAgainst];
+    const weakMeta = ELEMENT_META[detail.weakAgainst];
+    const enemyCoreMeta = ELEMENT_META[nextEnemySpec.coreElement];
+
+    const drawer = document.createElement('div');
+    drawer.className = 'camp-synergy-detail-drawer';
+    drawer.dataset.testid = testId;
+    drawer.style.setProperty('--el-color', elMeta.colorHex);
+
+    const head = document.createElement('div');
+    head.className = 'camp-drawer-head';
+
+    const heroGroup = document.createElement('div');
+    heroGroup.className = 'camp-drawer-hero';
+    heroGroup.innerHTML = `
+      <img class="camp-hero-portrait" src="./assets/characters/${detail.charId}.png" alt="${detail.charName}" />
+      <div>
+        <div class="camp-drawer-title">${elMeta.icon} ${detail.charName} · ${elMeta.name}(${elMeta.hanja}) 3계층 상생</div>
+        <div class="camp-drawer-counter-row">
+          <span class="camp-drawer-matchup is-strong">유리: ${strongMeta.icon}${strongMeta.name} (+30%)</span>
+          <span class="camp-drawer-matchup is-weak">불리: ${weakMeta.icon}${weakMeta.name} (-15%)</span>
+          ${
+            detail.element === nextEnemySpec.counterElement
+              ? `<span class="camp-drawer-matchup is-core-counter">다음 Stage 적 ${enemyCoreMeta.icon}코어 카운터! +30%</span>`
+              : `<span class="camp-drawer-matchup">다음 적 코어: ${enemyCoreMeta.icon}${nextEnemySpec.coreLabel}</span>`
+          }
+        </div>
+      </div>
+    `;
+
+    const chipPool: CharacterId[] =
+      testId === 'camp-codex-detail'
+        ? ['kasim', ...ALL_MERCENARY_ORDER]
+        : CHARACTER_ORDER.filter((id) => CHARACTER_ELEMENT_MAP[id] === detail.element);
+    const selectorRow = document.createElement('div');
+    selectorRow.className = 'camp-drawer-hero-chips';
+    for (const cid of chipPool) {
+      const cMeta = ELEMENT_META[CHARACTER_ELEMENT_MAP[cid]];
+      const cName = cid === 'kasim' ? '카심' : SUPPORT_UNIT_SPECS[cid].name;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className =
+        cid === this.selectedCodexChar ? 'camp-mini-btn is-active' : 'camp-mini-btn';
+      chip.dataset.testid = `${testId}-hero-${cid}`;
+      chip.textContent = `${cMeta.icon} ${cName}`;
+      chip.addEventListener('click', () => {
+        this.selectedCodexChar = cid;
+        this.selectedWheelElement = CHARACTER_ELEMENT_MAP[cid];
+        if (this.lastState) this.renderCurrentState();
+      });
+      selectorRow.appendChild(chip);
+    }
+
+    head.append(heroGroup, selectorRow);
+
+    const tiersGrid = document.createElement('div');
+    tiersGrid.className = 'camp-drawer-tiers';
+
+    // Tier 1: Solo Resonance
+    const tier1 = document.createElement('div');
+    tier1.className = 'camp-drawer-tier-card';
+    tier1.innerHTML = `
+      <div class="camp-drawer-tier-head">
+        <strong>1인기 · ${detail.solo.name}</strong>
+        <span class="camp-codex-status ${detail.soloFulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">${detail.soloFulfilled ? '[충족]' : '[미충족]'}</span>
+      </div>
+      <div class="camp-drawer-tier-cond">${detail.solo.conditionDesc}</div>
+      <div class="camp-drawer-tier-eff">${detail.solo.effectDesc}</div>
+    `;
+
+    // Tier 2: Pair Links
+    const tier2 = document.createElement('div');
+    tier2.className = 'camp-drawer-tier-card';
+    const anyPairFulfilled = detail.pairs.some((p) => p.fulfilled);
+    const pairsHtml = detail.pairs
+      .map(
+        (p) => `
+          <div class="camp-drawer-pair-item">
+            <span style="color:${p.spec.colorHex};font-weight:800">${p.spec.name}</span>
+            <span class="camp-codex-status ${p.fulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">${p.fulfilled ? '[충족]' : '[미충족]'}</span>
+            <div class="camp-drawer-tier-cond">파트너: ${p.partnerNames.length > 0 ? p.partnerNames.join(', ') : '미편성'}</div>
+            <div class="camp-drawer-tier-eff">${p.spec.effectDesc}</div>
+          </div>
+        `
+      )
+      .join('');
+    tier2.innerHTML = `
+      <div class="camp-drawer-tier-head">
+        <strong>2인기 · 오행 합동 링크</strong>
+        <span class="camp-codex-status ${anyPairFulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">${anyPairFulfilled ? '[충족]' : '[미충족]'}</span>
+      </div>
+      ${pairsHtml}
+    `;
+
+    // Tier 3: Formation Combo [태양 오행진]
+    const tier3 = document.createElement('div');
+    tier3.className = 'camp-drawer-tier-card';
+    tier3.innerHTML = `
+      <div class="camp-drawer-tier-head">
+        <strong>3~5인기 · [${detail.formation.name}]</strong>
+        <span class="camp-codex-status ${detail.formationFulfilled ? 'is-fulfilled' : 'is-unfulfilled'}">${detail.formationFulfilled ? '[충족]' : '[미충족]'}</span>
+      </div>
+      <div class="camp-drawer-tier-cond">${detail.formation.minElements}원소 이상 출전 시 게이지 충전 · 자동/수동 발동</div>
+      <div class="camp-drawer-tier-eff">${detail.formation.desc}</div>
+    `;
+
+    tiersGrid.append(tier1, tier2, tier3);
+    drawer.append(head, tiersGrid);
+    return drawer;
+  }
+
   private renderFormationTab(s: ArenaSaveStateV3): void {
     this.panelFormation.innerHTML = '';
     const preview = computeWuXingDeckPreview(s.activeSquadIds);
     const scout = getStageEnemyScout(s.matchStats.currentStage);
+    const nextMap = getArenaMapByStage(s.matchStats.currentStage);
+    const nextEnemySpec = getEnemyStageSynergySpec(nextMap.id, s.matchStats.currentStage);
 
     const layout = document.createElement('div');
     layout.className = 'camp-formation-layout';
@@ -354,6 +495,7 @@ export class CampUpgradeModal {
       testId: 'camp-wuxing-wheel',
       onSelectElement: (el) => {
         this.selectedWheelElement = this.selectedWheelElement === el ? null : el;
+        this.selectedCodexChar = this.pickHeroForElement(el, s.activeSquadIds);
         this.renderFormationTab(s);
       },
     });
@@ -362,6 +504,7 @@ export class CampUpgradeModal {
       presentElements: preview.presentElements,
       viewMode: this.wheelViewMode,
       selectedElement: this.selectedWheelElement,
+      enemyCoreElement: nextEnemySpec.coreElement,
     });
 
     const summaryEl = document.createElement('div');
@@ -387,7 +530,7 @@ export class CampUpgradeModal {
 
     wheelCol.append(modeBar, wheelWidget.svg, summaryEl, scoutMini);
 
-    // Right Column: 4 Active Slots + Presets + 7-Mercenary Pool Bench
+    // Right Column: 4 Active Slots + Presets + 7-Mercenary Pool Bench + Interactive 3-Tier Codex Drawer
     const rosterCol = document.createElement('div');
     rosterCol.className = 'camp-formation-roster-col';
 
@@ -395,8 +538,12 @@ export class CampUpgradeModal {
     const activeSlotsRow = document.createElement('div');
     activeSlotsRow.className = 'camp-active-slots';
 
-    const kasimChip = document.createElement('div');
-    kasimChip.className = 'camp-slot-card is-fixed';
+    const kasimChip = document.createElement('button');
+    kasimChip.type = 'button';
+    kasimChip.className =
+      this.selectedCodexChar === 'kasim'
+        ? 'camp-slot-card is-fixed is-codex-focus'
+        : 'camp-slot-card is-fixed';
     kasimChip.innerHTML = `
       <span class="camp-slot-tag">대장 고정 · ☀태양</span>
       <div class="camp-slot-hero">
@@ -404,6 +551,11 @@ export class CampUpgradeModal {
         <strong>카심</strong>
       </div>
     `;
+    kasimChip.addEventListener('click', () => {
+      this.selectedCodexChar = 'kasim';
+      this.selectedWheelElement = 'SUN';
+      this.renderFormationTab(s);
+    });
     activeSlotsRow.appendChild(kasimChip);
 
     for (let idx = 0; idx < s.activeSquadIds.length; idx++) {
@@ -425,6 +577,8 @@ export class CampUpgradeModal {
       `;
       slotBtn.addEventListener('click', () => {
         this.selectedSlotIdx = idx;
+        this.selectedCodexChar = mercId;
+        this.selectedWheelElement = spec.element;
         this.feedbackText = `슬롯 ${idx + 1} (${spec.name}) 교체 대상 대기 중 — 아래 대원을 선택하세요.`;
         this.renderFormationTab(s);
       });
@@ -472,6 +626,8 @@ export class CampUpgradeModal {
         <span class="camp-bench-badge">${isDeployed ? `슬롯${deployedIdx + 1}` : '대기'}</span>
       `;
       btn.addEventListener('click', () => {
+        this.selectedCodexChar = mercId;
+        this.selectedWheelElement = spec.element;
         const ok = this.callbacks.onSwapSquadMember(this.selectedSlotIdx, mercId);
         if (ok) {
           this.feedbackText = `슬롯 ${this.selectedSlotIdx + 1}에 ${spec.name}(${elMeta.icon} ${elMeta.name}) 편성 완료!`;
@@ -481,7 +637,9 @@ export class CampUpgradeModal {
       benchGrid.appendChild(btn);
     }
 
-    rosterCol.append(activeSlotsRow, presetRow, benchGrid);
+    const detailDrawer = this.buildInteractiveSynergyDrawer(s, 'camp-synergy-detail');
+
+    rosterCol.append(activeSlotsRow, presetRow, benchGrid, detailDrawer);
     layout.append(wheelCol, rosterCol);
     this.panelFormation.appendChild(layout);
   }
@@ -765,8 +923,11 @@ export class CampUpgradeModal {
     const fullBanner = document.createElement('div');
     fullBanner.className = 'camp-full-synergy-banner';
     fullBanner.textContent =
-      '☀ 사막 오행 상생(5/5 생존 ATK+18%/SPD+12%/피해감소 8%) · 상극 약점(+30% / -15% 피해)';
+      '☀ 사막 오행 상생(5/5 생존 ATK+18%/SPD+12%/피해감소 8%) · 상극 약점(+30% / -15% 피해) · 3계층 영웅 도감';
     codex.appendChild(fullBanner);
+
+    const interactiveDetail = this.buildInteractiveSynergyDrawer(s, 'camp-codex-detail');
+    codex.appendChild(interactiveDetail);
 
     // Bidirectional 5-Element Synergy Pairs Row
     const pairGrid = document.createElement('div');

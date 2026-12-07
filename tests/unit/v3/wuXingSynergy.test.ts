@@ -5,10 +5,16 @@ import {
   CHARACTER_ELEMENT_MAP,
   DECK_PRESETS,
   ELEMENT_COUNTER_MAP,
+  FORMATION_COMBO_SPEC,
+  PAIR_LINK_SKILL_SPECS,
+  SOLO_RESONANCE_SPECS,
   TURRET_ELEMENT_MAP,
   computeElementCounterMult,
+  getHeroSynergyCodexDetail,
   getStageEnemyScout,
+  type EnemyStageSynergySpec,
 } from '@/data/rosterSynergyData';
+import { getEnemyStageSynergySpec } from '@/data/rosterSynergyData';
 import {
   CURRENT_SCHEMA_VERSION_V3,
   createArenaSaveStore,
@@ -215,5 +221,196 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
       });
     }
     expect(squadAI.getUnits().length).toBe(8);
+  });
+
+  it('activates Tier-1 solo resonance, Tier-2 pair link beam, and Tier-3 formation combo [태양 오행진]', () => {
+    const initSave = createInitialArenaSaveStateV3();
+    const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
+    const playerWagon = new WagonController({
+      spawnX: PLAYER_SPAWN.x,
+      spawnY: PLAYER_SPAWN.y,
+      engineLv: 1,
+      armorLv: 1,
+      equippedTurret: 'HARPOON',
+    });
+    const enemyWagon = new WagonController({
+      spawnX: ENEMY_SPAWN.x,
+      spawnY: ENEMY_SPAWN.y,
+      engineLv: 1,
+      armorLv: 1,
+      equippedTurret: 'HARPOON',
+    });
+    const squadAI = new SquadAISystem();
+    squadAI.reset({
+      playerWagonX: PLAYER_SPAWN.x,
+      playerWagonY: PLAYER_SPAWN.y,
+      enemyWagonX: ENEMY_SPAWN.x,
+      enemyWagonY: ENEMY_SPAWN.y,
+      playerLevels: initSave.mercenaries,
+      activeSquadIds: ['sera', 'tarek', 'zara', 'lili'],
+      stage: 1,
+    });
+
+    // Position player pair close together (<240px) so pair link fires cleanly
+    const units = squadAI.getMutableUnits();
+    for (const u of units) {
+      if (u.team === 'PLAYER') {
+        u.x = playerWagon.getState().x + 40;
+        u.y = playerWagon.getState().y;
+      }
+    }
+
+    const synergy = new SynergySystem();
+    synergy.reset(undefined, ['sera', 'tarek', 'zara', 'lili']);
+    const combat = new ArenaCombatSystem();
+    combat.reset();
+
+    // Tier-1 Solo Resonance checks for Harpoon (sera), Laser (kasim), Mortar (tarek)
+    expect(SOLO_RESONANCE_SPECS.sera).toBeDefined();
+    expect(SOLO_RESONANCE_SPECS.kasim).toBeDefined();
+    expect(SOLO_RESONANCE_SPECS.tarek).toBeDefined();
+
+    synergy.update(0.05, playerWagon.getState(), units, 1.0, mapSys);
+    let mods = synergy.getModifiers();
+    expect(mods.soloResonanceActive.sera).toBe(true);
+    expect(mods.recentPairSkillTrigger).not.toBeNull();
+    expect(synergy.beamPool.getActiveCount()).toBeGreaterThanOrEqual(1);
+
+    combat.update(0.05, {
+      playerWagon,
+      enemyWagon,
+      squadAI,
+      mapSystem: mapSys,
+      playerTurretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+      stage: 1,
+      matchElapsedSec: 0.05,
+      synergySystem: synergy,
+    });
+    expect(combat.getFrameEvents().pairSkillTriggered).toBe(true);
+
+    // Switch turret to verify Laser (kasim) & Mortar (tarek) solo resonance
+    playerWagon.setEquippedTurret('LASER');
+    synergy.update(0.05, playerWagon.getState(), units, 1.0, mapSys);
+    expect(synergy.getModifiers().soloResonanceActive.kasim).toBe(true);
+
+    playerWagon.setEquippedTurret('MORTAR');
+    synergy.update(0.05, playerWagon.getState(), units, 1.0, mapSys);
+    expect(synergy.getModifiers().soloResonanceActive.tarek).toBe(true);
+
+    // Tier-3 Formation Combo [태양 오행진]
+    expect(FORMATION_COMBO_SPEC.minElements).toBe(3);
+    expect(PAIR_LINK_SKILL_SPECS.length).toBeGreaterThanOrEqual(5);
+
+    const baseMods = synergy.getModifiers();
+    expect(baseMods.comboEnemyDefReduction).toBe(0);
+    const dmgBefore = computeArenaDamage({ atk: 200, targetDef: 100 });
+
+    // Charge combo gauge to 100 across ticks and activate
+    for (let i = 0; i < 40; i++) {
+      synergy.update(0.5, playerWagon.getState(), units, 1.0, mapSys);
+      if (synergy.getModifiers().comboGauge >= 100) break;
+    }
+    const activated = synergy.tryActivateFormationCombo();
+    expect(activated).toBe(true);
+
+    mods = synergy.getModifiers();
+    expect(mods.comboActiveRemainSec).toBeGreaterThan(0);
+    expect(mods.comboAllyAtkSpeedMult).toBeCloseTo(1.3, 5);
+    expect(mods.comboEnemyDefReduction).toBeCloseTo(0.25, 5);
+
+    const reducedDef = 100 * (1 - mods.comboEnemyDefReduction);
+    const dmgDuringCombo = computeArenaDamage({ atk: 200, targetDef: reducedDef });
+    expect(dmgDuringCombo).toBeGreaterThan(dmgBefore);
+  });
+
+  it('applies +30% enemy core counter armor break and triggers BREAK when core support unit falls', () => {
+    const initSave = createInitialArenaSaveStateV3();
+    const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
+    const oasisSpec: EnemyStageSynergySpec = getEnemyStageSynergySpec('ARENA_OASIS', 1);
+    expect(oasisSpec.coreElement).toBe('OASIS');
+
+    const playerWagon = new WagonController({
+      spawnX: PLAYER_SPAWN.x,
+      spawnY: PLAYER_SPAWN.y,
+      engineLv: 1,
+      armorLv: 1,
+      equippedTurret: 'MORTAR',
+    });
+    // Put enemy wagon well within MORTAR range
+    const enemyWagon = new WagonController({
+      spawnX: PLAYER_SPAWN.x + 220,
+      spawnY: PLAYER_SPAWN.y,
+      engineLv: 1,
+      armorLv: 5,
+      equippedTurret: 'HARPOON',
+    });
+    const squadAI = new SquadAISystem();
+    squadAI.reset({
+      playerWagonX: PLAYER_SPAWN.x,
+      playerWagonY: PLAYER_SPAWN.y,
+      enemyWagonX: PLAYER_SPAWN.x + 220,
+      enemyWagonY: PLAYER_SPAWN.y,
+      playerLevels: initSave.mercenaries,
+      activeSquadIds: ['harun', 'sera', 'nadia', 'aziz'],
+      stage: 1,
+    });
+
+    const synergy = new SynergySystem();
+    synergy.reset(undefined, ['harun', 'sera', 'nadia', 'aziz']);
+    synergy.configureEnemyStageSynergy('ARENA_OASIS', 1, squadAI.getUnits());
+    synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
+
+    let mods = synergy.getModifiers();
+    expect(mods.enemyCoreElement).toBe('OASIS');
+    const coreUnitId = mods.enemyCoreSupportUnitId;
+    expect(coreUnitId).toBeTruthy();
+    expect(mods.enemyLinkActive).toBe(true);
+    expect(mods.enemyLinkBroken).toBe(false);
+    expect(mods.enemyWagonDmgReduction).toBeGreaterThan(0);
+
+    // MORTAR is SAND element, which counters OASIS (+30% Armor Break)
+    const combat = new ArenaCombatSystem();
+    combat.reset();
+    let sawArmorBreak = false;
+    for (let i = 0; i < 60; i++) {
+      synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
+      combat.update(0.05, {
+        playerWagon,
+        enemyWagon,
+        squadAI,
+        mapSystem: mapSys,
+        playerTurretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+        stage: 1,
+        matchElapsedSec: i * 0.05,
+        synergySystem: synergy,
+      });
+      if (combat.getFrameEvents().armorBreakHit) {
+        sawArmorBreak = true;
+        break;
+      }
+    }
+    expect(sawArmorBreak).toBe(true);
+
+    // Kill core support unit and verify BREAK
+    const coreUnit = squadAI.getUnitById(coreUnitId!);
+    expect(coreUnit).not.toBeNull();
+    squadAI.markUnitDead(coreUnit!);
+    const broke = synergy.onEnemyUnitKilled(coreUnitId!);
+    expect(broke).toBe(true);
+    synergy.update(0.05, playerWagon.getState(), squadAI.getUnits(), 1.0, mapSys);
+    mods = synergy.getModifiers();
+    expect(mods.enemyLinkActive).toBe(false);
+    expect(mods.enemyLinkBroken).toBe(true);
+    expect(mods.enemyWagonDmgReduction).toBe(0);
+  });
+
+  it('builds complete hero synergy codex details for all 3 synergy tiers and counters', () => {
+    const detail = getHeroSynergyCodexDetail('sera', ['harun', 'sera', 'nadia', 'aziz'], 'HARPOON');
+    expect(detail.solo.id).toBe(SOLO_RESONANCE_SPECS.sera.id);
+    expect(detail.soloFulfilled).toBe(true);
+    expect(detail.pairs.length).toBeGreaterThan(0);
+    expect(detail.formation.name).toBe(FORMATION_COMBO_SPEC.name);
+    expect(detail.strongAgainst).toBe(ELEMENT_COUNTER_MAP[CHARACTER_ELEMENT_MAP.sera]);
+    expect(detail.weakAgainst).toBeDefined();
   });
 });

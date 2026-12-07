@@ -146,8 +146,13 @@ export class ArenaRenderer {
     this.dpr = Math.min(2, Math.max(1, rawDpr));
     const rect = this.canvas.getBoundingClientRect();
     const aspect = rect.width > 0 && rect.height > 0 ? rect.width / rect.height : 16 / 9;
-    this.logicalH = 540;
-    this.logicalW = Math.max(800, Math.min(1280, Math.round(this.logicalH * aspect)));
+    if (aspect < 1.0) {
+      this.logicalH = 720;
+      this.logicalW = Math.max(320, Math.min(720, Math.round(this.logicalH * aspect)));
+    } else {
+      this.logicalH = 540;
+      this.logicalW = Math.max(540, Math.min(1280, Math.round(this.logicalH * aspect)));
+    }
     this.canvas.width = Math.round(this.logicalW * this.dpr);
     this.canvas.height = Math.round(this.logicalH * this.dpr);
   }
@@ -159,6 +164,26 @@ export class ArenaRenderer {
 
   public updateParticles(dtSec: number, wagon: Readonly<WagonState>): void {
     const speed = Math.hypot(wagon.vx, wagon.vy);
+    if (wagon.dirChangedThisFrame) {
+      for (let i = 0; i < 3; i++) {
+        const p = this.dustPool.acquire();
+        if (!p) break;
+        const spreadAngle = wagon.headingRad + Math.PI + (i - 1) * 0.55;
+        p.active = true;
+        p.x = wagon.x + Math.cos(spreadAngle) * 18;
+        p.y = wagon.y + 16 + Math.sin(spreadAngle) * 10;
+        p.vx = Math.cos(spreadAngle) * 34 - wagon.vx * 0.15;
+        p.vy = Math.sin(spreadAngle) * 24 - wagon.vy * 0.15;
+        p.maxLifeSec = 0.36;
+        p.lifeSec = 0.36;
+        p.radius = 8 + i;
+        p.color =
+          wagon.terrainKind === 'WATER_STREAM'
+            ? 'rgba(103, 232, 249, 0.62)'
+            : 'rgba(217, 179, 120, 0.62)';
+      }
+    }
+
     if (speed > 25) {
       const interval = wagon.dashRemainSec > 0 ? 0.025 : 0.07;
       this.dustAccumSec += dtSec;
@@ -287,13 +312,24 @@ export class ArenaRenderer {
     }
 
     // Full-Team 5-Member Solar Survival Aura under Player Wagon
-    if (frame.synergy?.getModifiers().fullSynergyActive) {
+    const synMods = frame.synergy?.getModifiers();
+    if (synMods?.fullSynergyActive) {
       this.drawFullSynergySolarAura(
         ctx,
         frame.playerWagon.x,
         frame.playerWagon.y,
         frame.elapsedSec
       );
+    }
+
+    // Tier-3 Formation Combo ([태양 오행진]) 5-Element Arena Magic Circle
+    if (synMods && synMods.comboActiveRemainSec > 0) {
+      this.drawFormationComboDomain(ctx, frame.mapSpec, frame.elapsedSec, synMods.comboActiveRemainSec);
+    }
+
+    // Enemy Wagon Core <-> Core Support Link Tether
+    if (synMods?.enemyLinkActive && synMods.enemyCoreSupportUnitId) {
+      this.drawEnemyCoreLinkTether(ctx, frame.enemyWagon, frame.units, synMods.enemyCoreSupportUnitId, frame.elapsedSec);
     }
 
     // 3. Y-Sorted Obstacles, Support Units, Player Wagon & Enemy Wagon (zero-GC preallocated queue)
@@ -322,7 +358,9 @@ export class ArenaRenderer {
       if (item.kind === 'OBSTACLE' && item.obstacle) {
         this.drawSingleObstacle(ctx, item.obstacle, frame.mapSpec);
       } else if (item.kind === 'UNIT' && item.unit) {
-        this.drawSupportUnit(ctx, item.unit, playerTurretEl);
+        const soloActive =
+          item.unit.team === 'PLAYER' && Boolean(synMods?.soloResonanceActive[item.unit.charId]);
+        this.drawSupportUnit(ctx, item.unit, playerTurretEl, soloActive, frame.elapsedSec);
       } else if (item.kind === 'ENEMY_WAGON') {
         this.drawWagonEntity(
           ctx,
@@ -339,7 +377,12 @@ export class ArenaRenderer {
           frame.enemyWagon.hitFlashSec > 0,
           Boolean(frame.isBossStage),
           frame.elapsedSec,
-          playerTurretEl
+          playerTurretEl,
+          frame.enemyWagon.turningTiltRad,
+          frame.enemyWagon.turnBounceSec,
+          synMods?.enemyCoreElement,
+          synMods?.enemyLinkActive ?? false,
+          synMods?.enemyLinkBroken ?? false
         );
       } else if (item.kind === 'PLAYER_WAGON') {
         this.drawWagonEntity(
@@ -357,7 +400,9 @@ export class ArenaRenderer {
           frame.playerWagon.hitFlashSec > 0,
           false,
           frame.elapsedSec,
-          playerTurretEl
+          playerTurretEl,
+          frame.playerWagon.turningTiltRad,
+          frame.playerWagon.turnBounceSec
         );
       }
     }
@@ -734,7 +779,12 @@ export class ArenaRenderer {
     hitFlash: boolean,
     isBoss = false,
     elapsedSec = 0,
-    playerTurretEl: ElementType = 'STEEL'
+    playerTurretEl: ElementType = 'STEEL',
+    turningTiltRad = 0,
+    turnBounceSec = 0,
+    enemyCoreEl?: ElementType,
+    enemyLinkActive = false,
+    enemyLinkBroken = false
   ): void {
     const turretId = turretTypeToId(equippedTurret);
 
@@ -793,13 +843,23 @@ export class ArenaRenderer {
       if (hitFlash) {
         ctx.globalAlpha = 0.72;
       }
-      // Draw upright 4-direction carriage aligned to bottom-center pivot (0.5, 1.0) at (x, y + 26)
-      ctx.drawImage(dirBodyAsset, -52, -78, 104, 104);
+
+      // 2.5D hull interpolation: slight pitch/tilt & squash-stretch wheel bounce (0.12s) on 4-dir change
+      const bouncePhase = turnBounceSec > 0 ? Math.sin((turnBounceSec / 0.12) * Math.PI) : 0;
+      const scaleX = 1 + 0.06 * bouncePhase;
+      const scaleY = 1 - 0.06 * bouncePhase;
+
+      ctx.save();
+      ctx.translate(0, 26);
+      ctx.rotate(turningTiltRad);
+      ctx.scale(scaleX, scaleY);
+      ctx.drawImage(dirBodyAsset, -52, -104, 104, 104);
+      ctx.restore();
 
       const turretModule = this.assets.getTurretModuleImage(turretId);
       if (turretModule) {
         ctx.save();
-        ctx.translate(0, -16);
+        ctx.translate(0, -16 - bouncePhase * 2);
         ctx.rotate(aimRad);
         const turretSize = 52;
         ctx.drawImage(
@@ -857,12 +917,13 @@ export class ArenaRenderer {
     ctx.font = isBoss ? 'bold 11px sans-serif' : 'bold 10px sans-serif';
     ctx.textAlign = 'center';
     if (team === 'ENEMY') {
-      const targetEl: ElementType = isBoss ? 'SUN' : TURRET_ELEMENT_MAP[equippedTurret];
+      const targetEl: ElementType = isBoss ? 'SUN' : enemyCoreEl ?? TURRET_ELEMENT_MAP[equippedTurret];
       const mult = computeElementCounterMult(playerTurretEl, targetEl);
       const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
-      const elIcon = ELEMENT_META[targetEl].icon;
+      const elMeta = ELEMENT_META[targetEl];
+      const linkSuffix = enemyLinkActive ? ' [링크]' : enemyLinkBroken ? ' [BREAK]' : '';
       ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#fee2e2';
-      ctx.fillText(`${elIcon} ${baseTag}${arrow}`, x, by - 4);
+      ctx.fillText(`${elMeta.icon} ${elMeta.name}코어 · ${baseTag}${arrow}${linkSuffix}`, x, by - 4);
     } else {
       ctx.fillStyle = '#dbeafe';
       ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} ${baseTag}`, x, by - 4);
@@ -1082,10 +1143,25 @@ export class ArenaRenderer {
   private drawSupportUnit(
     ctx: CanvasRenderingContext2D,
     u: SupportUnitState,
-    playerTurretEl: ElementType = 'STEEL'
+    playerTurretEl: ElementType = 'STEEL',
+    soloResonanceActive = false,
+    elapsedSec = 0
   ): void {
     const spec = SUPPORT_UNIT_SPECS[u.charId];
     drawFootRing(ctx, u.x, u.y, 20, u.team, false, u.facingRad);
+
+    if (soloResonanceActive) {
+      ctx.save();
+      ctx.translate(u.x, u.y);
+      ctx.rotate(elapsedSec * 2.2);
+      ctx.strokeStyle = ELEMENT_META[u.element].colorHex;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 25, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (u.shieldHp > 0 && u.shieldRemainSec > 0) {
       ctx.save();
@@ -1250,6 +1326,78 @@ export class ArenaRenderer {
       ctx.fillText(ft.text, ft.x, ft.y);
       ctx.restore();
     });
+  }
+
+  private drawFormationComboDomain(
+    ctx: CanvasRenderingContext2D,
+    mapSpec: ArenaMapSpec,
+    elapsedSec: number,
+    remainSec: number
+  ): void {
+    const cx = mapSpec.centralObjective.x;
+    const cy = mapSpec.centralObjective.y;
+    const radius = 250;
+    const pulse = Math.min(1, remainSec / 0.5) * (0.28 + 0.06 * Math.sin(elapsedSec * 5));
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.72;
+    ctx.rotate(elapsedSec * 0.45);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([14, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a1 = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+      const x1 = Math.cos(a1) * radius * 0.84;
+      const y1 = Math.sin(a1) * radius * 0.84;
+      if (i === 0) ctx.moveTo(x1, y1);
+      else ctx.lineTo(x1, y1);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawEnemyCoreLinkTether(
+    ctx: CanvasRenderingContext2D,
+    enemyWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[],
+    coreUnitId: string,
+    elapsedSec: number
+  ): void {
+    let coreUnit: SupportUnitState | null = null;
+    for (let i = 0; i < units.length; i++) {
+      if (units[i].id === coreUnitId && units[i].alive) {
+        coreUnit = units[i];
+        break;
+      }
+    }
+    if (!coreUnit) return;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -elapsedSec * 42;
+    ctx.beginPath();
+    ctx.moveTo(enemyWagon.x, enemyWagon.y);
+    ctx.lineTo(coreUnit.x, coreUnit.y);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private drawFullSynergySolarAura(

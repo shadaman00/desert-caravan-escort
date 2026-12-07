@@ -1,4 +1,6 @@
 import {
+  ARENA_WORLD_HEIGHT,
+  ARENA_WORLD_WIDTH,
   PLAYER_SPAWN,
   WAGON_BASE_HP,
   WAGON_HITBOX_H,
@@ -19,6 +21,33 @@ export const CAPTAIN_ULT_DURATION_SEC = 6.0;
 export const CAPTAIN_ULT_COOLDOWN_SEC = 14.0;
 export const WAGON_BASE_DEF = 12;
 export const WAGON_DEF_PER_ARMOR_LV = 2;
+export const WAGON_MAX_TURN_RATE_RAD_SEC = 11.0;
+export const WAGON_TURN_BOUNCE_DURATION_SEC = 0.12;
+
+export type WagonTacticalStance = 'CHARGE' | 'ESCORT' | 'SPREAD';
+
+export interface WagonAutoPilotContext {
+  readonly enemyWagon: Readonly<WagonState>;
+  readonly mapSystem: ArenaMapSystem;
+  readonly stance: WagonTacticalStance;
+  readonly elapsedSec: number;
+}
+
+export function computeFacingQuadrant(rad: number): number {
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+  if (dx >= 0 && dy >= 0) return 0; // se
+  if (dx < 0 && dy >= 0) return 1; // sw
+  if (dx >= 0 && dy < 0) return 2; // ne
+  return 3; // nw
+}
+
+function normalizeAngleDelta(delta: number): number {
+  let d = delta;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 
 /**
  * Pure PRD v3.0 Wagon Velocity Formula:
@@ -68,6 +97,10 @@ export interface WagonState {
   ultCooldownSec: number;
   weakMarkRemainSec: number;
   hitFlashSec: number;
+  turningTiltRad: number;
+  turnBounceSec: number;
+  lastFacingQuadrant: number;
+  dirChangedThisFrame: boolean;
 }
 
 export interface WagonStepConfig {
@@ -122,6 +155,10 @@ export class WagonController {
       ultCooldownSec: 0,
       weakMarkRemainSec: 0,
       hitFlashSec: 0,
+      turningTiltRad: 0,
+      turnBounceSec: 0,
+      lastFacingQuadrant: computeFacingQuadrant(config?.headingRad ?? 0),
+      dirChangedThisFrame: false,
     };
   }
 
@@ -129,12 +166,13 @@ export class WagonController {
     const engineLv = Math.max(1, config.engineLv);
     const armorLv = Math.max(1, config.armorLv);
     const maxHp = computeWagonMaxHp(armorLv);
+    const initHeading = config.headingRad ?? 0;
 
     this.state.x = config.spawnX ?? PLAYER_SPAWN.x;
     this.state.y = config.spawnY ?? PLAYER_SPAWN.y;
     this.state.vx = 0;
     this.state.vy = 0;
-    this.state.headingRad = config.headingRad ?? 0;
+    this.state.headingRad = initHeading;
     this.state.hp = maxHp;
     this.state.maxHp = maxHp;
     this.state.def = computeWagonDef(armorLv);
@@ -154,6 +192,10 @@ export class WagonController {
     this.state.ultCooldownSec = 0;
     this.state.weakMarkRemainSec = 0;
     this.state.hitFlashSec = 0;
+    this.state.turningTiltRad = 0;
+    this.state.turnBounceSec = 0;
+    this.state.lastFacingQuadrant = computeFacingQuadrant(initHeading);
+    this.state.dirChangedThisFrame = false;
   }
 
   public getState(): Readonly<WagonState> {
@@ -237,6 +279,162 @@ export class WagonController {
     }
   }
 
+  /**
+   * Computes zero-GC tactical Auto-Pilot steering vector:
+   * - Maintains optimal engagement distance + central objective control by stance
+   * - Steers around obstacles & QUICKSAND terrain zones
+   * - Snaps heading toward 8 preferred vectors to eliminate 4-dir sprite jitter
+   */
+  public computeAutoPilotInput(
+    ctx: WagonAutoPilotContext,
+    outVec: { x: number; y: number }
+  ): void {
+    const mapSpec = ctx.mapSystem.getMapSpec();
+    const wx = this.state.x;
+    const wy = this.state.y;
+    const ex = ctx.enemyWagon.x;
+    const ey = ctx.enemyWagon.y;
+
+    const toEnemyX = ex - wx;
+    const toEnemyY = ey - wy;
+    const distEnemy = Math.max(1, Math.hypot(toEnemyX, toEnemyY));
+    const nx = toEnemyX / distEnemy;
+    const ny = toEnemyY / distEnemy;
+
+    const hpRatio = this.state.maxHp > 0 ? this.state.hp / this.state.maxHp : 1;
+    let preferredDist = hpRatio < 0.3 ? 295 : 235;
+    let strafeAmp = 0.42;
+    if (ctx.stance === 'CHARGE') {
+      preferredDist = 165;
+      strafeAmp = 0.25;
+    } else if (ctx.stance === 'SPREAD') {
+      preferredDist = 300;
+      strafeAmp = 0.75;
+    }
+
+    let radial = 0;
+    if (distEnemy > preferredDist + 22) radial = 0.9;
+    else if (distEnemy < preferredDist - 22) radial = -0.7;
+
+    const strafe = Math.sin(ctx.elapsedSec * 0.72) * strafeAmp;
+    let steerX = nx * radial - ny * strafe;
+    let steerY = ny * radial + nx * strafe;
+
+    // Pull gently toward central objective when outside capture ring
+    const obj = mapSpec.centralObjective;
+    const toObjX = obj.x - wx;
+    const toObjY = obj.y - wy;
+    const distObj = Math.hypot(toObjX, toObjY);
+    if (ctx.stance !== 'SPREAD' && distObj > obj.radius * 0.75) {
+      steerX += (toObjX / distObj) * 0.32;
+      steerY += (toObjY / distObj) * 0.32;
+    }
+
+    const baseMag = Math.max(0.001, Math.hypot(steerX, steerY));
+    const probeDirX = steerX / baseMag;
+    const probeDirY = steerY / baseMag;
+
+    // Obstacle avoidance (current + 48px + 82px lookahead probes)
+    const obsMarginX = WAGON_HITBOX_W * 0.5 + 32;
+    const obsMarginY = WAGON_HITBOX_H * 0.5 + 32;
+    const obstacles = mapSpec.obstacles;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      const ocx = obs.x + obs.width * 0.5;
+      const ocy = obs.y + obs.height * 0.5;
+      const halfW = obs.width * 0.5 + obsMarginX;
+      const halfH = obs.height * 0.5 + obsMarginY;
+
+      for (let p = 0; p < 3; p++) {
+        const probeDist = p === 0 ? 0 : p === 1 ? 48 : 82;
+        const px = wx + probeDirX * probeDist;
+        const py = wy + probeDirY * probeDist;
+        const dx = px - ocx;
+        const dy = py - ocy;
+        const penX = halfW - Math.abs(dx);
+        const penY = halfH - Math.abs(dy);
+        if (penX > 0 && penY > 0) {
+          const weight = p === 0 ? 1.55 : p === 1 ? 1.15 : 0.75;
+          const outLen = Math.max(1, Math.hypot(dx, dy));
+          steerX += (dx / outLen) * weight;
+          steerY += (dy / outLen) * weight;
+          // Tangential skirt around center of obstacle
+          const tangSign = dx * -probeDirY + dy * probeDirX >= 0 ? 1 : -1;
+          steerX += -probeDirY * tangSign * 0.55 * weight;
+          steerY += probeDirX * tangSign * 0.55 * weight;
+        }
+      }
+    }
+
+    // Quicksand avoidance & slight water-stream affinity
+    const zones = mapSpec.terrainZones;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const zcx = z.x + z.width * 0.5;
+      const zcy = z.y + z.height * 0.5;
+      if (z.kind === 'QUICKSAND') {
+        const halfW = z.width * 0.5 + 26;
+        const halfH = z.height * 0.5 + 26;
+        for (let p = 0; p < 2; p++) {
+          const probeDist = p === 0 ? 0 : 56;
+          const px = wx + probeDirX * probeDist;
+          const py = wy + probeDirY * probeDist;
+          const dx = px - zcx;
+          const dy = py - zcy;
+          if (Math.abs(dx) < halfW && Math.abs(dy) < halfH) {
+            const weight = p === 0 ? 1.5 : 1.15;
+            const outLen = Math.max(1, Math.hypot(dx, dy));
+            steerX += (dx / outLen) * weight;
+            steerY += (dy / outLen) * weight;
+            const tangSign = dx * -probeDirY + dy * probeDirX >= 0 ? 1 : -1;
+            steerX += -probeDirY * tangSign * 0.45 * weight;
+            steerY += probeDirX * tangSign * 0.45 * weight;
+          }
+        }
+      } else if (z.kind === 'WATER_STREAM') {
+        const dx = zcx - wx;
+        const dy = zcy - wy;
+        const d = Math.hypot(dx, dy);
+        if (d > 24 && d < 220) {
+          steerX += (dx / d) * 0.12;
+          steerY += (dy / d) * 0.12;
+        }
+      }
+    }
+
+    // Arena wall clearance (keep away from 74px margin)
+    const wallPad = 74;
+    if (wx < wallPad) steerX += (wallPad - wx) / wallPad;
+    else if (wx > ARENA_WORLD_WIDTH - wallPad) {
+      steerX -= (wx - (ARENA_WORLD_WIDTH - wallPad)) / wallPad;
+    }
+    if (wy < wallPad) steerY += (wallPad - wy) / wallPad;
+    else if (wy > ARENA_WORLD_HEIGHT - wallPad) {
+      steerY -= (wy - (ARENA_WORLD_HEIGHT - wallPad)) / wallPad;
+    }
+
+    const finalMag = Math.hypot(steerX, steerY);
+    if (finalMag < 0.04) {
+      outVec.x = 0;
+      outVec.y = 0;
+      return;
+    }
+
+    const rawUx = steerX / finalMag;
+    const rawUy = steerY / finalMag;
+
+    // 8-direction preferred vector snap (45-deg sectors blended 65% / 35%)
+    const rawAng = Math.atan2(rawUy, rawUx);
+    const snapAng = Math.round(rawAng / (Math.PI / 4)) * (Math.PI / 4);
+    const blendedX = Math.cos(snapAng) * 0.65 + rawUx * 0.35;
+    const blendedY = Math.sin(snapAng) * 0.65 + rawUy * 0.35;
+    const blendMag = Math.max(0.001, Math.hypot(blendedX, blendedY));
+    const speedScale = Math.min(1, finalMag);
+
+    outVec.x = (blendedX / blendMag) * speedScale;
+    outVec.y = (blendedY / blendMag) * speedScale;
+  }
+
   public update(
     dtSec: number,
     inputX: number,
@@ -245,6 +443,8 @@ export class WagonController {
     speedBonusMult = 1.0
   ): void {
     if (dtSec <= 0) return;
+
+    this.state.dirChangedThisFrame = false;
 
     if (this.state.dashRemainSec > 0) {
       this.state.dashRemainSec = Math.max(0, this.state.dashRemainSec - dtSec);
@@ -271,6 +471,9 @@ export class WagonController {
     }
     if (this.state.hitFlashSec > 0) {
       this.state.hitFlashSec = Math.max(0, this.state.hitFlashSec - dtSec);
+    }
+    if (this.state.turnBounceSec > 0) {
+      this.state.turnBounceSec = Math.max(0, this.state.turnBounceSec - dtSec);
     }
 
     const terrainKind = mapSystem.getTerrainZoneAt(this.state.x, this.state.y);
@@ -329,8 +532,26 @@ export class WagonController {
     this.state.vy = Math.abs(resolved.vy) < 0.05 ? 0 : resolved.vy;
 
     const speed = Math.hypot(this.state.vx, this.state.vy);
+    const tiltLerp = Math.min(1, 14 * dtSec);
     if (speed > 4) {
-      this.state.headingRad = Math.atan2(this.state.vy, this.state.vx);
+      const targetHeading = Math.atan2(this.state.vy, this.state.vx);
+      const delta = normalizeAngleDelta(targetHeading - this.state.headingRad);
+      const maxTurn = WAGON_MAX_TURN_RATE_RAD_SEC * dtSec;
+      const appliedTurn = Math.max(-maxTurn, Math.min(maxTurn, delta));
+      this.state.headingRad = normalizeAngleDelta(this.state.headingRad + appliedTurn);
+
+      const turnRate = appliedTurn / Math.max(dtSec, 0.001);
+      const desiredTilt = Math.max(-0.09, Math.min(0.09, turnRate * 0.014));
+      this.state.turningTiltRad += (desiredTilt - this.state.turningTiltRad) * tiltLerp;
+
+      const nextQuad = computeFacingQuadrant(this.state.headingRad);
+      if (nextQuad !== this.state.lastFacingQuadrant) {
+        this.state.lastFacingQuadrant = nextQuad;
+        this.state.turnBounceSec = WAGON_TURN_BOUNCE_DURATION_SEC;
+        this.state.dirChangedThisFrame = true;
+      }
+    } else {
+      this.state.turningTiltRad += (0 - this.state.turningTiltRad) * tiltLerp;
     }
   }
 }

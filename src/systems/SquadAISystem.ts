@@ -1,4 +1,4 @@
-import { ENEMY_SPAWN, PLAYER_SPAWN } from '@/data/arenaMapData';
+import { ARENA_WORLD_HEIGHT, ARENA_WORLD_WIDTH, ENEMY_SPAWN, PLAYER_SPAWN } from '@/data/arenaMapData';
 import {
   AI_EVAL_INTERVAL_SEC,
   ENEMY_UNIT_DISPLAY_SPECS,
@@ -16,10 +16,24 @@ import type { MercenaryKey } from '@/data/saveStore';
 import type { GearRarity } from '@/data/upgradeItemData';
 import { getGearStatMultiplier } from '@/systems/UpgradeEconomy';
 import { ArenaMapSystem, type SlideResult } from './ArenaMapSystem';
-import type { WagonState } from './WagonController';
+import type { WagonState, WagonTacticalStance } from './WagonController';
 
 export const ENEMY_WAGON_TARGET_ID = 'ENEMY_WAGON';
 export const PLAYER_WAGON_TARGET_ID = 'PLAYER_WAGON';
+
+export type UnitAIState =
+  | 'ADVANCE'
+  | 'INTERCEPT'
+  | 'FLANK_CORE'
+  | 'KITE_RETREAT'
+  | 'HEAL_RETREAT'
+  | 'SUPPORT_ANCHOR';
+
+export interface SquadTacticalOptions {
+  readonly playerStance?: WagonTacticalStance;
+  readonly enemyCoreUnitId?: string | null;
+  readonly allyAtkSpeedMult?: number;
+}
 
 export interface SupportUnitState {
   id: string;
@@ -59,6 +73,8 @@ export interface SupportUnitState {
   shieldRemainSec: number;
   hitFlashSec: number;
   facingRad: number;
+  aiState: UnitAIState;
+  isKitingRetreat: boolean;
 }
 
 export interface SquadGearEntry {
@@ -119,6 +135,8 @@ function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUni
     shieldRemainSec: 0,
     hitFlashSec: 0,
     facingRad: team === 'PLAYER' ? 0 : Math.PI,
+    aiState: 'ADVANCE',
+    isKitingRetreat: false,
   };
 }
 
@@ -215,6 +233,8 @@ export class SquadAISystem {
       u.shieldRemainSec = 0;
       u.hitFlashSec = 0;
       u.facingRad = isPlayer ? 0 : Math.PI;
+      u.aiState = 'ADVANCE';
+      u.isKitingRetreat = false;
     }
 
     this.evalAccumSec = AI_EVAL_INTERVAL_SEC;
@@ -248,13 +268,14 @@ export class SquadAISystem {
 
   public forceEvaluate(
     playerWagon: Readonly<WagonState>,
-    enemyWagon: Readonly<WagonState>
+    enemyWagon: Readonly<WagonState>,
+    tacticalOpts?: SquadTacticalOptions
   ): void {
     this.evalAccumSec = 0;
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive) continue;
-      this.evaluateUnitFsm(u, playerWagon, enemyWagon);
+      this.evaluateUnitFsm(u, playerWagon, enemyWagon, tacticalOpts);
     }
   }
 
@@ -274,6 +295,8 @@ export class SquadAISystem {
     unit.weakMarkRemainSec = 0;
     unit.shieldHp = 0;
     unit.shieldRemainSec = 0;
+    unit.aiState = 'ADVANCE';
+    unit.isKitingRetreat = false;
   }
 
   public update(
@@ -282,7 +305,8 @@ export class SquadAISystem {
     enemyWagon: Readonly<WagonState>,
     mapSystem: ArenaMapSystem,
     playerSpeedBonusMult = 1.0,
-    playerLiliCooldownReduction = 0
+    playerLiliCooldownReduction = 0,
+    tacticalOpts?: SquadTacticalOptions
   ): void {
     if (dtSec <= 0) return;
     this.strafeClockSec += dtSec;
@@ -301,6 +325,9 @@ export class SquadAISystem {
 
       const ownWagon = u.team === 'PLAYER' ? playerWagon : enemyWagon;
       let timerSpeed = ownWagon.ultActiveSec > 0 ? 1.35 : 1.0;
+      if (u.team === 'PLAYER' && tacticalOpts?.allyAtkSpeedMult && tacticalOpts.allyAtkSpeedMult > 1) {
+        timerSpeed *= tacticalOpts.allyAtkSpeedMult;
+      }
       if (u.team === 'PLAYER' && u.charId === 'lili' && safeLiliCdr > 0) {
         timerSpeed /= 1 - safeLiliCdr;
       }
@@ -330,19 +357,22 @@ export class SquadAISystem {
       }
     }
 
-    // 2. Evaluate tactical AI targets every 0.15s
+    // 2. Evaluate tactical AI targets every 0.15s (plus immediate emergency kiting checks for ranged units)
     this.evalAccumSec += dtSec;
-    if (this.evalAccumSec >= AI_EVAL_INTERVAL_SEC) {
+    const periodicEvalDue = this.evalAccumSec >= AI_EVAL_INTERVAL_SEC;
+    if (periodicEvalDue) {
       this.evalAccumSec -= AI_EVAL_INTERVAL_SEC;
-      for (let i = 0; i < this.units.length; i++) {
-        const u = this.units[i];
-        if (u.alive) {
-          this.evaluateUnitFsm(u, playerWagon, enemyWagon);
-        }
+    }
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.alive) continue;
+      if (periodicEvalDue || u.archetype === 'SNIPER' || u.archetype === 'MAGE') {
+        this.evaluateUnitFsm(u, playerWagon, enemyWagon, tacticalOpts);
       }
     }
 
-    // 3. Move alive units with separation & circle-vs-AABB slide collision
+    // 3. Move alive units with quicksand skirt, separation & circle-vs-AABB slide collision
+    const playerSpread = tacticalOpts?.playerStance === 'SPREAD';
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       if (!u.alive) continue;
@@ -354,16 +384,32 @@ export class SquadAISystem {
       const terrainMult = mapSystem.getTerrainSpeedMultiplier(u.x, u.y);
       const slowMult = u.slowRemainSec > 0 ? 0.7 : 1.0;
       const teamBonus = u.team === 'PLAYER' ? Math.max(1.0, playerSpeedBonusMult) : 1.0;
-      const speed = u.moveSpeed * terrainMult * slowMult * teamBonus;
+      const kiteAgility = u.isKitingRetreat ? 1.15 : 1.0;
+      const speed = u.moveSpeed * terrainMult * slowMult * teamBonus * kiteAgility;
 
       let dirX = 0;
       let dirY = 0;
-      if (destDist > 6) {
+      if (destDist > 5) {
         dirX = toDestX / destDist;
         dirY = toDestY / destDist;
+
+        // Avoid walking straight through QUICKSAND when detouring
+        if (u.archetype === 'ASSASSIN' || u.archetype === 'UTILITY' || u.archetype === 'SNIPER' || u.archetype === 'MAGE') {
+          const probeX = u.x + dirX * 36;
+          const probeY = u.y + dirY * 36;
+          if (mapSystem.getTerrainZoneAt(probeX, probeY) === 'QUICKSAND') {
+            const perpSign = u.y < ARENA_WORLD_HEIGHT * 0.5 ? -1 : 1;
+            const avoidX = dirX * 0.55 - dirY * 0.8 * perpSign;
+            const avoidY = dirY * 0.55 + dirX * 0.8 * perpSign;
+            const len = Math.max(0.001, Math.hypot(avoidX, avoidY));
+            dirX = avoidX / len;
+            dirY = avoidY / len;
+          }
+        }
       }
 
       // Gentle separation force so 8 units don't overlap on the same point
+      const sepScale = u.team === 'PLAYER' && playerSpread ? 95 : 65;
       let sepX = 0;
       let sepY = 0;
       for (let j = 0; j < this.units.length; j++) {
@@ -373,7 +419,7 @@ export class SquadAISystem {
         const dx = u.x - other.x;
         const dy = u.y - other.y;
         const dSq = dx * dx + dy * dy;
-        const minGap = u.radius + other.radius + 4;
+        const minGap = u.radius + other.radius + (u.team === 'PLAYER' && playerSpread ? 14 : 4);
         if (dSq > 0.01 && dSq < minGap * minGap) {
           const d = Math.sqrt(dSq);
           const push = (minGap - d) / minGap;
@@ -382,8 +428,8 @@ export class SquadAISystem {
         }
       }
 
-      const rawVx = dirX * speed + sepX * 65;
-      const rawVy = dirY * speed + sepY * 65;
+      const rawVx = dirX * speed + sepX * sepScale;
+      const rawVy = dirY * speed + sepY * sepScale;
       const nextX = u.x + rawVx * dtSec;
       const nextY = u.y + rawVy * dtSec;
 
@@ -433,23 +479,107 @@ export class SquadAISystem {
     u.shieldRemainSec = 0;
     u.hitFlashSec = 0;
     u.attackTimerSec = 0.2;
+    u.aiState = 'ADVANCE';
+    u.isKitingRetreat = false;
+  }
+
+  private findAliveHealer(team: TeamSide): SupportUnitState | null {
+    for (let i = 0; i < this.units.length; i++) {
+      const cand = this.units[i];
+      if (cand.alive && cand.team === team && cand.archetype === 'HEALER') {
+        return cand;
+      }
+    }
+    return null;
+  }
+
+  private findNearestThreat(
+    u: SupportUnitState,
+    foeWagon: Readonly<WagonState>
+  ): { x: number; y: number; dist: number } {
+    let bestDistSq = Number.POSITIVE_INFINITY;
+    let bestX = foeWagon.x;
+    let bestY = foeWagon.y;
+
+    if (foeWagon.hp > 0) {
+      const dx = foeWagon.x - u.x;
+      const dy = foeWagon.y - u.y;
+      bestDistSq = dx * dx + dy * dy;
+    }
+
+    for (let i = 0; i < this.units.length; i++) {
+      const cand = this.units[i];
+      if (!cand.alive || cand.team === u.team) continue;
+      const dx = cand.x - u.x;
+      const dy = cand.y - u.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestX = cand.x;
+        bestY = cand.y;
+      }
+    }
+
+    return {
+      x: bestX,
+      y: bestY,
+      dist: Math.sqrt(bestDistSq),
+    };
+  }
+
+  private assignRangedKiteRetreat(
+    u: SupportUnitState,
+    ownWagon: Readonly<WagonState>,
+    threatX: number,
+    threatY: number,
+    signX: number
+  ): void {
+    const awayX = u.x - threatX;
+    const awayY = u.y - threatY;
+    const len = Math.max(1, Math.hypot(awayX, awayY));
+    const nx = awayX / len;
+    const ny = awayY / len;
+
+    // Anchor rear behind own wagon with Y offset away from danger
+    const rearX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, ownWagon.x - 105 * signX));
+    const safeYOffset = u.y < threatY ? -55 : 55;
+    const rearY = Math.max(48, Math.min(ARENA_WORLD_HEIGHT - 48, ownWagon.y + safeYOffset));
+
+    let destX = (u.x + nx * 135) * 0.72 + rearX * 0.28;
+    let destY = (u.y + ny * 135) * 0.72 + rearY * 0.28;
+
+    // Corner-escape vertical slide when pressed against East/West boundary
+    if (destX < 84 || destX > ARENA_WORLD_WIDTH - 84) {
+      const yEsc = u.y <= threatY ? -140 : 140;
+      destY = Math.max(52, Math.min(ARENA_WORLD_HEIGHT - 52, u.y + yEsc));
+      destX = Math.max(52, Math.min(ARENA_WORLD_WIDTH - 52, rearX));
+    }
+
+    u.desiredX = Math.max(40, Math.min(ARENA_WORLD_WIDTH - 40, destX));
+    u.desiredY = Math.max(40, Math.min(ARENA_WORLD_HEIGHT - 40, destY));
   }
 
   private evaluateUnitFsm(
     u: SupportUnitState,
     playerWagon: Readonly<WagonState>,
-    enemyWagonState: Readonly<WagonState>
+    enemyWagonState: Readonly<WagonState>,
+    tacticalOpts?: SquadTacticalOptions
   ): void {
     const isPlayer = u.team === 'PLAYER';
     const ownWagon = isPlayer ? playerWagon : enemyWagonState;
     const foeWagon = isPlayer ? enemyWagonState : playerWagon;
     const foeWagonId = isPlayer ? ENEMY_WAGON_TARGET_ID : PLAYER_WAGON_TARGET_ID;
     const signX = isPlayer ? 1 : -1;
+    const stance = isPlayer ? tacticalOpts?.playerStance ?? 'ESCORT' : 'ESCORT';
+    const stanceAdvanceBias = stance === 'CHARGE' ? 40 : stance === 'SPREAD' ? -15 : 0;
 
-    // 0. Taunt override forces engagement with taunter
+    u.isKitingRetreat = false;
+
+    // 0. Taunt override forces engagement with taunter (unless ranged unit must kite)
     if (u.tauntRemainSec > 0 && u.tauntSourceId) {
       const taunter = this.getUnitById(u.tauntSourceId);
       if (taunter && taunter.alive) {
+        u.aiState = 'INTERCEPT';
         u.targetId = taunter.id;
         u.desiredX = taunter.x;
         u.desiredY = taunter.y;
@@ -457,17 +587,8 @@ export class SquadAISystem {
       }
     }
 
-    // 0b. Captain Ultimate: Tarek/Sera/Zara focus-fire the enemy wagon
-    if (ownWagon.ultActiveSec > 0 && u.archetype !== 'HEALER') {
-      u.targetId = foeWagonId;
-      const optDist =
-        u.archetype === 'TANK' ? 46 : u.archetype === 'SNIPER' ? 180 : 155;
-      this.setApproachPoint(u, foeWagon.x, foeWagon.y, optDist);
-      return;
-    }
-
+    // 1. Frontline TANK (Tarek): screen 70..110px ahead of own wagon, intercept <140px, heal retreat <25% HP
     if (u.archetype === 'TANK') {
-      // Tarek: 1) Intercept enemy within 140px of own wagon 2) Nearest alive enemy unit 3) Advance/Wagon
       let threat: SupportUnitState | null = null;
       let threatDistSq = 140 * 140;
       let nearestEnemy: SupportUnitState | null = null;
@@ -493,27 +614,61 @@ export class SquadAISystem {
       }
 
       if (threat) {
+        u.aiState = 'INTERCEPT';
         u.targetId = threat.id;
         u.desiredX = threat.x;
         u.desiredY = threat.y;
         return;
       }
 
+      if (u.maxHp > 0 && u.hp / u.maxHp < 0.25) {
+        const healer = this.findAliveHealer(u.team);
+        if (healer && Math.hypot(healer.x - u.x, healer.y - u.y) > 85) {
+          u.aiState = 'HEAL_RETREAT';
+          u.targetId = nearestEnemy ? nearestEnemy.id : foeWagonId;
+          u.desiredX = healer.x;
+          u.desiredY = healer.y;
+          return;
+        }
+      }
+
+      if (ownWagon.ultActiveSec > 0) {
+        u.aiState = 'ADVANCE';
+        u.targetId = foeWagonId;
+        this.setApproachPoint(u, foeWagon.x, foeWagon.y, 46);
+        return;
+      }
+
       const dFoeWagon = Math.hypot(foeWagon.x - u.x, foeWagon.y - u.y);
-      if (nearestEnemy && (Math.sqrt(nearestDistSq) <= 260 || dFoeWagon > 220)) {
+      if (nearestEnemy && (Math.sqrt(nearestDistSq) <= 230 || dFoeWagon > 220)) {
+        u.aiState = 'INTERCEPT';
         u.targetId = nearestEnemy.id;
         u.desiredX = nearestEnemy.x;
         u.desiredY = nearestEnemy.y;
         return;
       }
 
+      // Hold 70..110px frontline screen between own wagon and foe wagon
+      const fwDx = foeWagon.x - ownWagon.x;
+      const fwDy = foeWagon.y - ownWagon.y;
+      const fwDist = Math.max(1, Math.hypot(fwDx, fwDy));
+      if (fwDist > 210) {
+        const screenDist = Math.min(110, 75 + stanceAdvanceBias * 0.7);
+        u.aiState = 'INTERCEPT';
+        u.targetId = foeWagonId;
+        u.desiredX = ownWagon.x + (fwDx / fwDist) * screenDist;
+        u.desiredY = ownWagon.y + (fwDy / fwDist) * screenDist;
+        return;
+      }
+
+      u.aiState = 'ADVANCE';
       u.targetId = foeWagonId;
       this.setApproachPoint(u, foeWagon.x, foeWagon.y, 44);
       return;
     }
 
+    // 2. Ranged DPS (SNIPER Sera / MAGE Zara): Strict Kiting (<152px trigger, 180px hysteresis) + 75..95% max range
     if (u.archetype === 'SNIPER') {
-      // Sera: 1) Target with weakMark 2) Enemy wagon (180px kite) 3) Nearest enemy unit
       let markedUnit: SupportUnitState | null = null;
       let markedDistSq = Number.POSITIVE_INFINITY;
       for (let i = 0; i < this.units.length; i++) {
@@ -526,25 +681,32 @@ export class SquadAISystem {
         }
       }
 
+      let targetX = foeWagon.x;
+      let targetY = foeWagon.y;
       if (markedUnit) {
         u.targetId = markedUnit.id;
-        this.setApproachPoint(u, markedUnit.x, markedUnit.y, 180);
-        return;
-      }
-
-      if (foeWagon.weakMarkRemainSec > 0) {
+        targetX = markedUnit.x;
+        targetY = markedUnit.y;
+      } else {
         u.targetId = foeWagonId;
-        this.setApproachPoint(u, foeWagon.x, foeWagon.y, 180);
+      }
+
+      const threat = this.findNearestThreat(u, foeWagon);
+      const dangerThreshold = u.isKitingRetreat ? 176 : 148;
+      if (threat.dist < dangerThreshold) {
+        u.aiState = 'KITE_RETREAT';
+        u.isKitingRetreat = true;
+        this.assignRangedKiteRetreat(u, ownWagon, threat.x, threat.y, signX);
         return;
       }
 
-      u.targetId = foeWagonId;
-      this.setApproachPoint(u, foeWagon.x, foeWagon.y, 180);
+      u.aiState = 'ADVANCE';
+      const preferredDist = ownWagon.ultActiveSec > 0 ? 185 : Math.round(u.attackRangePx * 0.85);
+      this.setApproachPoint(u, targetX, targetY, preferredDist);
       return;
     }
 
-    if (u.archetype === 'MAGE' || u.archetype === 'CONTROLLER') {
-      // Zara / Aziz: 1) Cluster >=2 enemies within 75px or enemy wagon 2) Escort 100px behind own wagon
+    if (u.archetype === 'MAGE') {
       let bestClusterCenter: SupportUnitState | null = null;
       let bestCount = 0;
       for (let i = 0; i < this.units.length; i++) {
@@ -565,27 +727,57 @@ export class SquadAISystem {
         }
       }
 
+      const dFoeWagon = Math.hypot(foeWagon.x - ownWagon.x, foeWagon.y - ownWagon.y);
+      let hasActiveTarget = false;
+      let targetX = foeWagon.x;
+      let targetY = foeWagon.y;
+
       if (bestClusterCenter) {
         u.targetId = bestClusterCenter.id;
-        this.setApproachPoint(u, bestClusterCenter.x, bestClusterCenter.y, 155);
-        return;
-      }
-
-      const dFoeWagon = Math.hypot(foeWagon.x - ownWagon.x, foeWagon.y - ownWagon.y);
-      if (dFoeWagon <= 520) {
+        targetX = bestClusterCenter.x;
+        targetY = bestClusterCenter.y;
+        hasActiveTarget = true;
+      } else if (ownWagon.ultActiveSec > 0 || dFoeWagon <= 540) {
         u.targetId = foeWagonId;
-        this.setApproachPoint(u, foeWagon.x, foeWagon.y, 155);
+        hasActiveTarget = true;
+      } else {
+        u.targetId = foeWagonId;
+      }
+
+      const threat = this.findNearestThreat(u, foeWagon);
+      const dangerThreshold = u.isKitingRetreat ? 170 : 142;
+      if (threat.dist < dangerThreshold) {
+        u.aiState = 'KITE_RETREAT';
+        u.isKitingRetreat = true;
+        this.assignRangedKiteRetreat(u, ownWagon, threat.x, threat.y, signX);
         return;
       }
 
-      u.targetId = foeWagonId;
-      u.desiredX = ownWagon.x - 100 * signX;
-      u.desiredY = ownWagon.y + 40;
+      if (hasActiveTarget) {
+        u.aiState = 'ADVANCE';
+        this.setApproachPoint(u, targetX, targetY, Math.round(u.attackRangePx * 0.85));
+        return;
+      }
+
+      u.aiState = 'SUPPORT_ANCHOR';
+      u.desiredX = ownWagon.x - 95 * signX;
+      u.desiredY = ownWagon.y + 42;
       return;
     }
 
+    // 3. Bruiser / Flanker (ASSASSIN Nadia, UTILITY Harun): Flank enemy synergy core first, then backline
     if (u.archetype === 'ASSASSIN') {
-      // Nadia: dives opposing backline (HEALER/MAGE/SNIPER/CONTROLLER), fallback nearest enemy or wagon
+      if (isPlayer && tacticalOpts?.enemyCoreUnitId) {
+        const coreUnit = this.getUnitById(tacticalOpts.enemyCoreUnitId);
+        if (coreUnit && coreUnit.alive && coreUnit.team !== u.team) {
+          u.aiState = 'FLANK_CORE';
+          u.targetId = coreUnit.id;
+          u.desiredX = coreUnit.x;
+          u.desiredY = coreUnit.y;
+          return;
+        }
+      }
+
       let priorityTarget: SupportUnitState | null = null;
       let bestScore = -1;
       for (let i = 0; i < this.units.length; i++) {
@@ -605,18 +797,29 @@ export class SquadAISystem {
         }
       }
       if (priorityTarget) {
+        u.aiState = 'FLANK_CORE';
         u.targetId = priorityTarget.id;
         u.desiredX = priorityTarget.x;
         u.desiredY = priorityTarget.y;
         return;
       }
+      u.aiState = 'ADVANCE';
       u.targetId = foeWagonId;
       this.setApproachPoint(u, foeWagon.x, foeWagon.y, 44);
       return;
     }
 
     if (u.archetype === 'UTILITY') {
-      // Harun: mid-range caravan escort throwing supply bombs at nearest enemy unit or opposing wagon
+      if (isPlayer && tacticalOpts?.enemyCoreUnitId) {
+        const coreUnit = this.getUnitById(tacticalOpts.enemyCoreUnitId);
+        if (coreUnit && coreUnit.alive && coreUnit.team !== u.team) {
+          u.aiState = 'FLANK_CORE';
+          u.targetId = coreUnit.id;
+          this.setApproachPoint(u, coreUnit.x, coreUnit.y, 118);
+          return;
+        }
+      }
+
       let nearestEnemy: SupportUnitState | null = null;
       let nearestDistSq = 280 * 280;
       for (let i = 0; i < this.units.length; i++) {
@@ -629,40 +832,66 @@ export class SquadAISystem {
         }
       }
       if (nearestEnemy) {
+        u.aiState = 'ADVANCE';
         u.targetId = nearestEnemy.id;
-        this.setApproachPoint(u, nearestEnemy.x, nearestEnemy.y, 130);
+        this.setApproachPoint(u, nearestEnemy.x, nearestEnemy.y, 128);
         return;
       }
+      u.aiState = 'ADVANCE';
       u.targetId = foeWagonId;
-      this.setApproachPoint(u, foeWagon.x, foeWagon.y, 135);
+      this.setApproachPoint(u, foeWagon.x, foeWagon.y, Math.max(95, 132 - stanceAdvanceBias));
       return;
     }
 
-    // HEALER (Lili): 1) Evade enemies within 120px toward own wagon 2) Follow lowest HP% ally or own wagon
-    let dangerEnemy: SupportUnitState | null = null;
-    let dangerDistSq = 120 * 120;
-    for (let i = 0; i < this.units.length; i++) {
-      const cand = this.units[i];
-      if (!cand.alive || cand.team === u.team) continue;
-      const dSq = (cand.x - u.x) ** 2 + (cand.y - u.y) ** 2;
-      if (dSq < dangerDistSq) {
-        dangerDistSq = dSq;
-        dangerEnemy = cand;
+    // 4. Support / Controller (CONTROLLER Aziz, HEALER Lili): Never advance head-on, anchor 60..100px safe zone
+    if (u.archetype === 'CONTROLLER') {
+      const threat = this.findNearestThreat(u, foeWagon);
+      if (threat.dist < 130) {
+        u.aiState = 'KITE_RETREAT';
+        u.isKitingRetreat = true;
+        this.assignRangedKiteRetreat(u, ownWagon, threat.x, threat.y, signX);
+        return;
       }
+
+      let nearestEnemy: SupportUnitState | null = null;
+      let nearestDistSq = 320 * 320;
+      for (let i = 0; i < this.units.length; i++) {
+        const cand = this.units[i];
+        if (!cand.alive || cand.team === u.team) continue;
+        const dSq = (cand.x - ownWagon.x) ** 2 + (cand.y - ownWagon.y) ** 2;
+        if (dSq < nearestDistSq) {
+          nearestDistSq = dSq;
+          nearestEnemy = cand;
+        }
+      }
+      if (nearestEnemy) {
+        u.aiState = 'SUPPORT_ANCHOR';
+        u.targetId = nearestEnemy.id;
+        this.setApproachPoint(u, nearestEnemy.x, nearestEnemy.y, Math.round(u.attackRangePx * 0.85));
+        return;
+      }
+      u.aiState = 'SUPPORT_ANCHOR';
+      u.targetId = foeWagonId;
+      u.desiredX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, ownWagon.x - 80 * signX));
+      u.desiredY = Math.max(48, Math.min(ARENA_WORLD_HEIGHT - 48, ownWagon.y - 45));
+      return;
     }
 
-    if (dangerEnemy) {
-      const awayX = u.x - dangerEnemy.x;
-      const awayY = u.y - dangerEnemy.y;
+    // HEALER (Lili): Evade enemies within 130px toward own wagon rear; otherwise anchor midpoint of lowest-HP ally & wagon
+    const healerThreat = this.findNearestThreat(u, foeWagon);
+    if (healerThreat.dist < 130) {
+      const awayX = u.x - healerThreat.x;
+      const awayY = u.y - healerThreat.y;
       const len = Math.max(1, Math.hypot(awayX, awayY));
-      u.desiredX = ownWagon.x * 0.6 + (u.x + (awayX / len) * 110) * 0.4;
-      u.desiredY = ownWagon.y * 0.6 + (u.y + (awayY / len) * 110) * 0.4;
+      u.aiState = 'KITE_RETREAT';
+      u.desiredX = ownWagon.x * 0.6 + (u.x + (awayX / len) * 115) * 0.4;
+      u.desiredY = ownWagon.y * 0.6 + (u.y + (awayY / len) * 115) * 0.4;
       u.targetId = null;
       return;
     }
 
     let lowestRatio = ownWagon.maxHp > 0 ? ownWagon.hp / ownWagon.maxHp : 1;
-    let healX = ownWagon.x - 55 * signX;
+    let healX = ownWagon.x - 75 * signX;
     let healY = ownWagon.y;
 
     for (let i = 0; i < this.units.length; i++) {
@@ -676,7 +905,13 @@ export class SquadAISystem {
       }
     }
 
-    this.setApproachPoint(u, healX, healY, 120);
+    const safeRearX = ownWagon.x - 75 * signX;
+    const midX = healX * 0.45 + safeRearX * 0.55;
+    const midY = healY * 0.5 + ownWagon.y * 0.5;
+    u.aiState = 'SUPPORT_ANCHOR';
+    u.targetId = null;
+    u.desiredX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, midX));
+    u.desiredY = Math.max(48, Math.min(ARENA_WORLD_HEIGHT - 48, midY));
   }
 
   private setApproachPoint(
@@ -693,12 +928,12 @@ export class SquadAISystem {
       u.desiredY = targetY;
       return;
     }
-    if (dist > desiredDist + 16) {
+    if (dist > desiredDist + 10) {
       u.desiredX = targetX - (dx / dist) * desiredDist;
       u.desiredY = targetY - (dy / dist) * desiredDist;
-    } else if (dist < desiredDist - 22) {
-      u.desiredX = u.x - (dx / dist) * 60;
-      u.desiredY = u.y - (dy / dist) * 60;
+    } else if (dist < desiredDist - 12) {
+      u.desiredX = u.x - (dx / dist) * 70;
+      u.desiredY = u.y - (dy / dist) * 70;
     } else {
       u.desiredX = u.x;
       u.desiredY = u.y;

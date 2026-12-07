@@ -1,8 +1,12 @@
+import type { ArenaMapId } from '@/data/arenaMapData';
 import { ObjectPool, type Poolable } from '@/core/ObjectPool';
 import {
   CHARACTER_ELEMENT_MAP,
   ELEMENT_ORDER,
   ELEMENT_SYNERGY_PAIRS,
+  FORMATION_COMBO_SPEC,
+  PAIR_LINK_SKILL_SPECS,
+  SOLO_RESONANCE_SPECS,
   SUPPORT_ORDER,
   SYNERGY_BEAM_DURATION_SEC,
   SYNERGY_BEAM_POOL_CAPACITY,
@@ -15,14 +19,26 @@ import {
   WEAK_MARK_DURATION_SEC,
   computeSynergyLinkTier,
   computeSynergyScale,
+  getEnemyStageSynergySpec,
   type CharacterId,
   type ElementPairId,
   type ElementType,
   type SupportCharacterId,
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
+import type { ArenaMapSystem } from './ArenaMapSystem';
 import type { SupportUnitState } from './SquadAISystem';
 import type { WagonController, WagonState } from './WagonController';
+
+export interface PairSkillTriggerEvent {
+  readonly pairId: ElementPairId;
+  readonly label: string;
+  readonly colorHex: string;
+  readonly fromX: number;
+  readonly fromY: number;
+  readonly toX: number;
+  readonly toY: number;
+}
 
 export interface SynergyBeamVfx extends Poolable {
   linkId: SynergyLinkId;
@@ -66,6 +82,20 @@ export interface SynergyModifiers {
   activeElementPairs: Record<ElementPairId, boolean>;
   aliveElements: Record<ElementType, boolean>;
   brokenElements: Record<ElementType, boolean>;
+  // v3.5 3-Tier Synergy & Enemy Counter-Synergy
+  soloResonanceActive: Record<CharacterId, boolean>;
+  recentPairSkillTrigger: PairSkillTriggerEvent | null;
+  comboGauge: number;
+  comboActiveRemainSec: number;
+  comboAllyAtkSpeedMult: number;
+  comboEnemyDefReduction: number;
+  enemyCoreElement: ElementType;
+  enemyLinkName: string;
+  enemyLinkActive: boolean;
+  enemyLinkBroken: boolean;
+  enemyCoreSupportUnitId: string | null;
+  enemyWagonDmgReduction: number;
+  enemyWagonAtkMult: number;
 }
 
 export interface WuXingDeckPreview {
@@ -165,6 +195,29 @@ const DEFAULT_STARS: Record<CharacterId, number> = {
   aziz: 1,
 };
 
+function makeFalseSoloMap(): Record<CharacterId, boolean> {
+  return {
+    kasim: false,
+    tarek: false,
+    sera: false,
+    zara: false,
+    lili: false,
+    harun: false,
+    nadia: false,
+    aziz: false,
+  };
+}
+
+function makeZeroPairCooldowns(): Record<ElementPairId, number> {
+  return {
+    WIND_SUN: 0,
+    SUN_SAND: 0,
+    SAND_STEEL: 0,
+    STEEL_OASIS: 0,
+    OASIS_WIND: 0,
+  };
+}
+
 function makeFalseElements(): Record<ElementType, boolean> {
   return { SUN: false, SAND: false, STEEL: false, OASIS: false, WIND: false };
 }
@@ -243,9 +296,26 @@ export class SynergySystem {
     activeElementPairs: makeFalsePairs(),
     aliveElements: makeFalseElements(),
     brokenElements: makeFalseElements(),
+    soloResonanceActive: makeFalseSoloMap(),
+    recentPairSkillTrigger: null,
+    comboGauge: 0,
+    comboActiveRemainSec: 0,
+    comboAllyAtkSpeedMult: 1.0,
+    comboEnemyDefReduction: 0,
+    enemyCoreElement: 'OASIS',
+    enemyLinkName: '신기루 수막 링크',
+    enemyLinkActive: false,
+    enemyLinkBroken: false,
+    enemyCoreSupportUnitId: null,
+    enemyWagonDmgReduction: 0,
+    enemyWagonAtkMult: 1.0,
   };
 
   private deckElements: Record<ElementType, boolean> = makeFalseElements();
+  private readonly pairSkillCooldowns: Record<ElementPairId, number> = makeZeroPairCooldowns();
+  private pairGlobalCooldownSec = 0;
+  private enemyConfiguredDmgReduction = 0;
+  private enemyConfiguredAtkMult = 1.0;
   private ironBeamCooldownSec = 0;
   private heatBeamCooldownSec = 0;
   private efficiencyMult = 1.0;
@@ -279,6 +349,26 @@ export class SynergySystem {
       this.activeMap[spec.id] = false;
     }
 
+    for (const pair of ELEMENT_SYNERGY_PAIRS) {
+      this.pairSkillCooldowns[pair.id] = 0;
+    }
+    this.pairGlobalCooldownSec = 0;
+    this.modifiers.soloResonanceActive = makeFalseSoloMap();
+    this.modifiers.recentPairSkillTrigger = null;
+    this.modifiers.comboGauge = 0;
+    this.modifiers.comboActiveRemainSec = 0;
+    this.modifiers.comboAllyAtkSpeedMult = 1.0;
+    this.modifiers.comboEnemyDefReduction = 0;
+    this.modifiers.enemyCoreElement = 'OASIS';
+    this.modifiers.enemyLinkName = '신기루 수막 링크';
+    this.modifiers.enemyLinkActive = false;
+    this.modifiers.enemyLinkBroken = false;
+    this.modifiers.enemyCoreSupportUnitId = null;
+    this.modifiers.enemyWagonDmgReduction = 0;
+    this.modifiers.enemyWagonAtkMult = 1.0;
+    this.enemyConfiguredDmgReduction = 0;
+    this.enemyConfiguredAtkMult = 1.0;
+
     this.modifiers.fullSynergyActive = false;
     this.modifiers.teamSpeedMult = 1.0;
     this.modifiers.teamAtkMult = 1.0;
@@ -296,6 +386,60 @@ export class SynergySystem {
     this.heatBeamCooldownSec = 0;
     this.efficiencyMult = 1.0;
     this.recomputeScaledModifiers();
+  }
+
+  public configureEnemyStageSynergy(
+    mapId: ArenaMapId,
+    stage: number,
+    units: readonly SupportUnitState[]
+  ): void {
+    const spec = getEnemyStageSynergySpec(mapId, stage);
+    const enemyUnits = units.filter((u) => u.team === 'ENEMY');
+    const coreUnit = enemyUnits[spec.coreSupportSlotIdx] ?? enemyUnits[0] ?? null;
+
+    this.modifiers.enemyCoreElement = spec.coreElement;
+    this.modifiers.enemyLinkName = spec.linkName;
+    this.modifiers.enemyCoreSupportUnitId = coreUnit ? coreUnit.id : null;
+    this.enemyConfiguredDmgReduction = spec.wagonDmgReduction;
+    this.enemyConfiguredAtkMult = spec.wagonAtkBonusMult;
+
+    const active = Boolean(coreUnit && coreUnit.alive);
+    this.modifiers.enemyLinkActive = active;
+    this.modifiers.enemyLinkBroken = Boolean(coreUnit && !coreUnit.alive);
+    this.modifiers.enemyWagonDmgReduction = active ? this.enemyConfiguredDmgReduction : 0;
+    this.modifiers.enemyWagonAtkMult = active ? this.enemyConfiguredAtkMult : 1.0;
+  }
+
+  public onEnemyUnitKilled(unitId: string): boolean {
+    if (
+      this.modifiers.enemyLinkActive &&
+      this.modifiers.enemyCoreSupportUnitId !== null &&
+      this.modifiers.enemyCoreSupportUnitId === unitId
+    ) {
+      this.modifiers.enemyLinkActive = false;
+      this.modifiers.enemyLinkBroken = true;
+      this.modifiers.enemyWagonDmgReduction = 0;
+      this.modifiers.enemyWagonAtkMult = 1.0;
+      return true;
+    }
+    return false;
+  }
+
+  public tryActivateFormationCombo(): boolean {
+    if (
+      this.modifiers.comboActiveRemainSec > 0 ||
+      this.modifiers.comboGauge < 100 ||
+      this.modifiers.wuXingResonanceTier < FORMATION_COMBO_SPEC.minElements
+    ) {
+      return false;
+    }
+    this.modifiers.comboGauge = 0;
+    this.modifiers.comboActiveRemainSec = FORMATION_COMBO_SPEC.durationSec;
+    this.modifiers.comboAllyAtkSpeedMult = FORMATION_COMBO_SPEC.allyAtkSpeedMult;
+    this.modifiers.comboEnemyDefReduction = FORMATION_COMBO_SPEC.enemyDefReduction;
+    this.modifiers.totalTriggersCount += 1;
+    this.modifiers.triggeredThisFrame = true;
+    return true;
   }
 
   public getModifiers(): Readonly<SynergyModifiers> {
@@ -318,9 +462,11 @@ export class SynergySystem {
     dtSec: number,
     playerWagon: Readonly<WagonState>,
     units: readonly SupportUnitState[],
-    arenaEfficiencyMult = 1.0
+    arenaEfficiencyMult = 1.0,
+    mapSystem?: ArenaMapSystem
   ): void {
     this.modifiers.triggeredThisFrame = false;
+    this.modifiers.recentPairSkillTrigger = null;
     this.efficiencyMult = Math.max(1.0, arenaEfficiencyMult);
 
     if (dtSec > 0) {
@@ -329,6 +475,24 @@ export class SynergySystem {
       }
       if (this.heatBeamCooldownSec > 0) {
         this.heatBeamCooldownSec = Math.max(0, this.heatBeamCooldownSec - dtSec);
+      }
+      if (this.pairGlobalCooldownSec > 0) {
+        this.pairGlobalCooldownSec = Math.max(0, this.pairGlobalCooldownSec - dtSec);
+      }
+      for (const pair of ELEMENT_SYNERGY_PAIRS) {
+        if (this.pairSkillCooldowns[pair.id] > 0) {
+          this.pairSkillCooldowns[pair.id] = Math.max(0, this.pairSkillCooldowns[pair.id] - dtSec);
+        }
+      }
+      if (this.modifiers.comboActiveRemainSec > 0) {
+        this.modifiers.comboActiveRemainSec = Math.max(
+          0,
+          this.modifiers.comboActiveRemainSec - dtSec
+        );
+        if (this.modifiers.comboActiveRemainSec <= 0) {
+          this.modifiers.comboAllyAtkSpeedMult = 1.0;
+          this.modifiers.comboEnemyDefReduction = 0;
+        }
       }
       if (this.modifiers.guardianBlessingRemainSec > 0) {
         this.modifiers.guardianBlessingRemainSec = Math.max(
@@ -381,6 +545,21 @@ export class SynergySystem {
       }
     }
 
+    // Sync enemy core support link status
+    if (this.modifiers.enemyCoreSupportUnitId) {
+      let coreAlive = false;
+      for (let i = 0; i < units.length; i++) {
+        if (units[i].id === this.modifiers.enemyCoreSupportUnitId) {
+          coreAlive = units[i].alive;
+          break;
+        }
+      }
+      this.modifiers.enemyLinkActive = coreAlive;
+      this.modifiers.enemyLinkBroken = !coreAlive;
+      this.modifiers.enemyWagonDmgReduction = coreAlive ? this.enemyConfiguredDmgReduction : 0;
+      this.modifiers.enemyWagonAtkMult = coreAlive ? this.enemyConfiguredAtkMult : 1.0;
+    }
+
     let uniqueAliveEl = 0;
     for (const el of ELEMENT_ORDER) {
       const alive = this.modifiers.aliveElements[el];
@@ -410,6 +589,24 @@ export class SynergySystem {
         this.modifiers.aliveElements[pair.a] && this.modifiers.aliveElements[pair.b];
     }
 
+    // Tier 1: Solo Resonance evaluation (equipment & terrain alignment)
+    this.evaluateSoloResonances(playerWagon, units, mapSystem);
+
+    // Tier 2: Pair Link auto-trigger within 240px (at most 1 trigger per 2.0s global pacing)
+    if (dtSec > 0 && this.pairGlobalCooldownSec <= 0) {
+      this.evaluatePairLinkSkills(playerWagon, units);
+    }
+
+    // Tier 3: 3~5 Element Formation Combo ([태양 오행진]) gauge charging
+    if (
+      dtSec > 0 &&
+      this.modifiers.comboActiveRemainSec <= 0 &&
+      uniqueAliveEl >= FORMATION_COMBO_SPEC.minElements
+    ) {
+      const ratePerSec = uniqueAliveEl >= 5 ? 12 : 8;
+      this.modifiers.comboGauge = Math.min(100, this.modifiers.comboGauge + ratePerSec * dtSec);
+    }
+
     const fullAlive = playerWagon.hp > 0 && alivePlayerAllies === 4;
     this.modifiers.fullSynergyActive = fullAlive;
     this.modifiers.teamSpeedMult = fullAlive ? 1 + SYNERGY_FULL_SURVIVAL_SPEED_BONUS : 1.0;
@@ -431,6 +628,105 @@ export class SynergySystem {
     }
 
     this.recomputeScaledModifiers();
+  }
+
+  private evaluateSoloResonances(
+    playerWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[],
+    mapSystem?: ArenaMapSystem
+  ): void {
+    const soloMap = this.modifiers.soloResonanceActive;
+    soloMap.kasim =
+      playerWagon.hp > 0 && playerWagon.equippedTurret === SOLO_RESONANCE_SPECS.kasim.requiredTurret;
+    soloMap.tarek = false;
+    soloMap.sera = false;
+    soloMap.zara = false;
+    soloMap.lili = false;
+    soloMap.harun = false;
+    soloMap.nadia = false;
+    soloMap.aziz = false;
+
+    const playerOwnsObjective = mapSystem?.getObjectiveState().owner === 'PLAYER';
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u.alive || u.team !== 'PLAYER') continue;
+      const spec = SOLO_RESONANCE_SPECS[u.charId];
+      if (!spec) continue;
+      if (spec.conditionType === 'TURRET_MATCH') {
+        soloMap[u.charId] = playerWagon.equippedTurret === spec.requiredTurret;
+      } else if (spec.conditionType === 'TERRAIN_OBJECTIVE') {
+        const inObj = mapSystem ? mapSystem.isPointInCentralObjective(u.x, u.y) : false;
+        soloMap[u.charId] = playerWagon.equippedTurret === spec.requiredTurret || inObj;
+      } else if (spec.conditionType === 'TERRAIN_WATER') {
+        const onWater = mapSystem
+          ? mapSystem.getTerrainZoneAt(u.x, u.y) === 'WATER_STREAM'
+          : false;
+        soloMap[u.charId] = onWater || Boolean(playerOwnsObjective);
+      }
+    }
+  }
+
+  private findElementAnchor(
+    element: ElementType,
+    playerWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[]
+  ): { x: number; y: number } | null {
+    if (element === 'SUN' && playerWagon.hp > 0) {
+      return { x: playerWagon.x, y: playerWagon.y };
+    }
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.alive && u.team === 'PLAYER' && u.element === element) {
+        return { x: u.x, y: u.y };
+      }
+    }
+    return null;
+  }
+
+  private evaluatePairLinkSkills(
+    playerWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[]
+  ): void {
+    for (let i = 0; i < PAIR_LINK_SKILL_SPECS.length; i++) {
+      const spec = PAIR_LINK_SKILL_SPECS[i];
+      if (this.pairSkillCooldowns[spec.id] > 0) continue;
+      const posA = this.findElementAnchor(spec.elementA, playerWagon, units);
+      const posB = this.findElementAnchor(spec.elementB, playerWagon, units);
+      if (!posA || !posB) continue;
+
+      const distSq = (posA.x - posB.x) ** 2 + (posA.y - posB.y) ** 2;
+      if (distSq > spec.triggerRangePx * spec.triggerRangePx) continue;
+
+      this.pairSkillCooldowns[spec.id] = spec.cooldownSec;
+      this.pairGlobalCooldownSec = 2.0;
+      this.modifiers.comboGauge = Math.min(100, this.modifiers.comboGauge + 12);
+      this.modifiers.totalTriggersCount += 1;
+      this.modifiers.triggeredThisFrame = true;
+      this.modifiers.recentPairSkillTrigger = {
+        pairId: spec.id,
+        label: spec.name,
+        colorHex: spec.colorHex,
+        fromX: posA.x,
+        fromY: posA.y,
+        toX: posB.x,
+        toY: posB.y,
+      };
+
+      const b = this.beamPool.acquire();
+      if (b) {
+        b.linkId = 'IRON_ESCORT';
+        b.label = spec.name;
+        b.colorHex = spec.colorHex;
+        b.fromX = posA.x;
+        b.fromY = posA.y;
+        b.toX = posB.x;
+        b.toY = posB.y;
+        b.maxDurationSec = spec.beamDurationSec;
+        b.remainSec = spec.beamDurationSec;
+      }
+      return;
+    }
   }
 
   public onTarekAbsorbOrTaunt(
