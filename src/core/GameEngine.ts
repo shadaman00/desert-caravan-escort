@@ -14,8 +14,10 @@ import { CAMERA_LERP_LAMBDA, MAX_DT_SEC, TURRET_TABLE } from '@/data/masterData'
 import type { MiniGameType } from '@/data/miniGameData';
 import {
   BOSS_SHOCKWAVE_INTERVAL_SEC,
+  COMBAT_TEMPO_SCALE,
   ELEMENT_META,
   FINAL_CAMPAIGN_STAGE,
+  MAX_MOVE_SPEED_MULT,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
   computeEnemyScenarioWagonDef,
@@ -635,6 +637,8 @@ export class GameEngine {
           enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
           stanceRingRemainSec: Number(this.stanceRingRemainSec.toFixed(2)),
           showMinimap: this.showMinimap,
+          combatTempoScale: COMBAT_TEMPO_SCALE,
+          activeFloatingTexts: this.combatSystem.floatingTextPool.getActiveCount(),
           activeHealOrbs: this.combatSystem.healOrbPool.getActiveCount(),
           activeBlockWaves: this.combatSystem.blockWavePool.getActiveCount(),
           kitingUnitCount: this.squadAI
@@ -868,9 +872,9 @@ export class GameEngine {
     this.rafId = window.requestAnimationFrame(tick);
   }
 
-  private update(dt: number): void {
+  private update(rawDt: number): void {
     if (this.scene === 'MINIGAME') {
-      this.miniGameManager.update(dt);
+      this.miniGameManager.update(rawDt);
       this.syncHudSnapshot();
       return;
     }
@@ -880,7 +884,8 @@ export class GameEngine {
       return;
     }
 
-    this.input.tick(dt);
+    this.input.tick(rawDt);
+    const dt = rawDt * COMBAT_TEMPO_SCALE;
     this.matchElapsedSec = Math.min(MATCH_DURATION_SEC, this.matchElapsedSec + dt);
     if (this.openingOverchargeSec > 0) {
       this.openingOverchargeSec = Math.max(0, this.openingOverchargeSec - dt);
@@ -983,8 +988,11 @@ export class GameEngine {
       this.audioManager.playSynthCue('synergyChime');
     }
 
-    // 1. Update Player & Enemy Wagons (Auto-Pilot default + instant manual override)
-    const effTeamSpeedMult = Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult);
+    // 1. Update Player & Enemy Wagons (Auto-Pilot default + instant manual override, capped speed mult)
+    const effTeamSpeedMult = Math.min(
+      MAX_MOVE_SPEED_MULT,
+      Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult)
+    );
     const hasManualInput = Math.hypot(mv.x, mv.y) > 0.08;
     if (hasManualInput) {
       this.manualOverrideHoldSec = 0.35;
@@ -1030,7 +1038,7 @@ export class GameEngine {
       this.enemyInputBuf.x,
       this.enemyInputBuf.y,
       this.mapSystem,
-      synMods.enemyMoveSpeedMult
+      Math.min(MAX_MOVE_SPEED_MULT, synMods.enemyMoveSpeedMult)
     );
 
     const wState = this.playerWagon.getState();

@@ -4,6 +4,7 @@ interface MinimalHudSnapshot {
   scene: string;
   playerX: number;
   playerY: number;
+  combatTempoScale: number;
   tacticalStance: string;
   stanceRingRemainSec: number;
   showMinimap: boolean;
@@ -103,13 +104,14 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(300);
 
-    // 1. Minimap is OFF by default and toggleable via Pause overlay (alongside Wu Xing summary)
+    // 1. Minimap is OFF by default, combat tempo is 0.75x, and Pause overlay hides Wu Xing summary
     const initSnap = await readSnapshot(page);
     expect(initSnap.showMinimap).toBe(false);
+    expect(initSnap.combatTempoScale).toBe(0.75);
 
     await page.getByTestId('btn-pause').click();
-    await expect(page.getByTestId('pause-synergy-summary')).toBeVisible();
-    await expect(page.getByTestId('hud-wuxing-wheel')).toBeVisible();
+    await expect(page.getByTestId('pause-synergy-summary')).toHaveCount(0);
+    await expect(page.getByTestId('hud-wuxing-wheel')).toHaveCount(0);
     await page.getByTestId('btn-toggle-minimap').click();
     await expect(page.getByTestId('btn-toggle-minimap')).toContainText('미니맵: ON');
     await page.getByTestId('btn-resume-match').click();

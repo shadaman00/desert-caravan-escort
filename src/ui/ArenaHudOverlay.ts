@@ -12,7 +12,6 @@ import {
   FINAL_CAMPAIGN_STAGE,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
-  SYNERGY_LINK_SPECS,
   TURRET_ELEMENT_MAP,
   getStageEnemyScout,
   type CharacterId,
@@ -34,7 +33,6 @@ import { CampUpgradeModal, type CampTabId, type CampUpgradeCallbacks } from './C
 import { MiniGameModal, type MiniGameModalCallbacks } from './MiniGameModal';
 import { PauseAudioControls } from './PauseAudioControls';
 import { VictoryRewardModal, type VictoryRewardState } from './VictoryRewardModal';
-import { createWuXingPentagonWidget, type WuXingPentagonWidget } from './WuXingPentagonSvg';
 
 export type EngineScene =
   | 'BOOT'
@@ -205,10 +203,6 @@ export class ArenaHudOverlay {
   private readonly miniGameModal: MiniGameModal;
   private readonly campModal: CampUpgradeModal;
 
-  private readonly wuXingWheel: WuXingPentagonWidget;
-  private readonly wuXingTierBadgeEl: HTMLElement;
-  private readonly synergyFullBadgeEl: HTMLElement;
-  private readonly synergyChipEls = new Map<SynergyLinkId, HTMLElement>();
   private readonly stanceButtons = new Map<WagonTacticalStance, HTMLButtonElement>();
   private readonly turretSubEl: HTMLElement;
   private readonly btnSynergyCombo: HTMLButtonElement;
@@ -593,43 +587,6 @@ export class ArenaHudOverlay {
     });
     this.pauseAudioControls.syncSettings(initialAudio);
 
-    const pauseSynergySummary = document.createElement('div');
-    pauseSynergySummary.className = 'pause-synergy-summary';
-    pauseSynergySummary.dataset.testid = 'pause-synergy-summary';
-
-    this.wuXingWheel = createWuXingPentagonWidget({
-      compact: true,
-      testId: 'hud-wuxing-wheel',
-    });
-
-    const synInfoCol = document.createElement('div');
-    synInfoCol.className = 'arena-synergy-info-col';
-
-    const synTopRow = document.createElement('div');
-    synTopRow.className = 'arena-synergy-top';
-    const fullBadge = document.createElement('span');
-    fullBadge.className = 'arena-synergy-full-badge';
-    fullBadge.dataset.testid = 'synergy-full-badge';
-    const wuXingTierBadge = document.createElement('span');
-    wuXingTierBadge.className = 'arena-wuxing-tier-badge';
-    wuXingTierBadge.dataset.testid = 'wuxing-tier-badge';
-    synTopRow.append(fullBadge, wuXingTierBadge);
-
-    const synChipRow = document.createElement('div');
-    synChipRow.className = 'arena-synergy-chips';
-    for (const spec of SYNERGY_LINK_SPECS) {
-      const chip = document.createElement('span');
-      chip.className = 'arena-synergy-chip';
-      chip.dataset.testid = `synergy-chip-${spec.id}`;
-      chip.style.setProperty('--syn-color', spec.colorHex);
-      chip.textContent = spec.shortLabel;
-      chip.title = `${spec.name}: ${spec.baseEffectDesc}`;
-      synChipRow.appendChild(chip);
-      this.synergyChipEls.set(spec.id, chip);
-    }
-    synInfoCol.append(synTopRow, synChipRow);
-    pauseSynergySummary.append(this.wuXingWheel.svg, synInfoCol);
-
     const minimapToggleBtn = document.createElement('button');
     minimapToggleBtn.type = 'button';
     minimapToggleBtn.className = 'arena-secondary-btn pause-minimap-btn';
@@ -662,7 +619,7 @@ export class ArenaHudOverlay {
     });
 
     pauseActions.append(minimapToggleBtn, resumeBtn, quitBtn);
-    pauseCard.append(pauseTitle, pauseSynergySummary, audioSlot, pauseActions);
+    pauseCard.append(pauseTitle, audioSlot, pauseActions);
     pauseOverlay.appendChild(pauseCard);
     layer2.appendChild(pauseOverlay);
 
@@ -801,8 +758,6 @@ export class ArenaHudOverlay {
     this.btnToggleMinimap = minimapToggleBtn;
     this.allyStatusBar = allyBar;
 
-    this.wuXingTierBadgeEl = wuXingTierBadge;
-    this.synergyFullBadgeEl = fullBadge;
     this.turretSubEl = turretCtl.sub;
     this.btnSynergyCombo = comboCtl.btn;
     this.comboBtnSubEl = comboCtl.sub;
@@ -1025,26 +980,6 @@ export class ArenaHudOverlay {
     this.titleFullscreenBtn.textContent = snap.fullscreenActive ? '⤢' : '⛶';
     this.titleFullscreenBtn.title = snap.fullscreenActive ? '창모드 전환 (V)' : '전체화면 전환 (V)';
     this.titleFullscreenBtn.classList.toggle('is-active', snap.fullscreenActive);
-
-    // Pause Overlay Wu Xing Synergy Wheel & Summary
-    this.synergyFullBadgeEl.textContent = snap.fullSynergyActive
-      ? '☀ 완전 상생 +15%ATK/+10%SPD'
-      : '완전 상생 대기';
-    this.synergyFullBadgeEl.classList.toggle('is-active', snap.fullSynergyActive);
-    this.wuXingTierBadgeEl.textContent = `오행 ${snap.wuXingResonanceTier}/5`;
-    this.wuXingTierBadgeEl.classList.toggle('is-full', snap.wuXingResonanceTier >= 5);
-    this.wuXingWheel.sync({
-      activePairs: snap.activeElementPairs,
-      presentElements: snap.aliveElements,
-      brokenElements: snap.brokenElements,
-      viewMode: 'SYNERGY',
-      comboActive: snap.comboActiveRemainSec > 0,
-      enemyCoreElement: snap.enemyCoreElement,
-      enemyCoreElements: snap.enemyCoreElements,
-    });
-    this.synergyChipEls.forEach((chip, id) => {
-      chip.classList.toggle('is-active', Boolean(snap.activeSynergyLinks[id]));
-    });
 
     this.stanceButtons.forEach((btn, stance) => {
       btn.classList.toggle('is-active', stance === snap.tacticalStance);

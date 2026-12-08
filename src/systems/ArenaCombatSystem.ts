@@ -11,8 +11,13 @@ import {
   BOSS_SHOCKWAVE_RADIUS_PX,
   ENDGAME_BASE_TURRET_SCALE,
   MANUAL_LOCKON_DAMAGE_MULT,
+  MAX_FIRE_RATE_MULT,
+  PROJECTILE_SPEED_SCALE,
   SUDDEN_DEATH_DAMAGE_MULT,
+  SUPPORT_UNIT_DAMAGE_TAKEN_MULT,
   TURRET_ELEMENT_MAP,
+  TURRET_VS_UNIT_DAMAGE_MULT,
+  WAGON_FLOAT_TEXT_BATCH_SEC,
   WAGON_TURRET_COMBAT_SPECS,
   WEAK_MARK_DURATION_SEC,
   WEAK_MARK_SERA_CRIT_MULT,
@@ -366,6 +371,10 @@ export class ArenaCombatSystem {
   private phase2Announced = false;
   private phase2Toggle = false;
   private burnTickAccumSec = 0;
+  private playerWagonBatchDmg = 0;
+  private playerWagonBatchTimerSec = 0;
+  private enemyWagonBatchDmg = 0;
+  private enemyWagonBatchTimerSec = 0;
 
   public reset(): void {
     this.projectilePool.releaseAll();
@@ -387,6 +396,10 @@ export class ArenaCombatSystem {
     this.phase2Announced = false;
     this.phase2Toggle = false;
     this.burnTickAccumSec = 0;
+    this.playerWagonBatchDmg = 0;
+    this.playerWagonBatchTimerSec = 0;
+    this.enemyWagonBatchDmg = 0;
+    this.enemyWagonBatchTimerSec = 0;
     this.clearEvents();
   }
 
@@ -479,12 +492,14 @@ export class ArenaCombatSystem {
     const synMods = ctx.synergySystem?.getModifiers();
     const windSunBonus = synMods?.activeElementPairs.WIND_SUN ? 1.18 : 1.0;
     const comboAtkSpd = synMods?.comboAllyAtkSpeedMult ?? 1.0;
-    const pFireRate =
+    const pFireRate = Math.min(
+      MAX_FIRE_RATE_MULT,
       (playerWState.ultActiveSec > 0 ? 1.35 : 1.0) *
-      (synMods?.kasimFireRateMult ?? 1.0) *
-      windSunBonus *
-      comboAtkSpd *
-      (ctx.playerFireRateMult ?? 1.0);
+        (synMods?.kasimFireRateMult ?? 1.0) *
+        windSunBonus *
+        comboAtkSpd *
+        (ctx.playerFireRateMult ?? 1.0)
+    );
     this.playerTurretCdSec = Math.max(0, this.playerTurretCdSec - dtSec * pFireRate);
     if (this.playerTurretCdSec <= 0) {
       this.tryFireWagonTurret('PLAYER', ctx);
@@ -495,8 +510,10 @@ export class ArenaCombatSystem {
       this.processPairSkillTrigger(synMods.recentPairSkillTrigger, ctx);
     }
 
-    const eFireRate =
-      (enemyWState.ultActiveSec > 0 ? 1.35 : 1.0) * (synMods?.enemyFireRateMult ?? 1.0);
+    const eFireRate = Math.min(
+      MAX_FIRE_RATE_MULT,
+      (enemyWState.ultActiveSec > 0 ? 1.35 : 1.0) * (synMods?.enemyFireRateMult ?? 1.0)
+    );
     this.enemyTurretCdSec = Math.max(0, this.enemyTurretCdSec - dtSec * eFireRate);
     if (this.enemyTurretCdSec <= 0 && enemyWState.stunRemainSec <= 0) {
       this.tryFireWagonTurret('ENEMY', ctx);
@@ -551,6 +568,8 @@ export class ArenaCombatSystem {
         this.blockWavePool.release(w);
       }
     });
+
+    this.tickAndFlushWagonDamageBatch(dtSec, playerWState, enemyWState);
   }
 
   private tryFireWagonTurret(team: TeamSide, ctx: CombatStepContext): void {
@@ -942,13 +961,14 @@ export class ArenaCombatSystem {
         const proj = this.projectilePool.acquire();
         if (proj) {
           const d = Math.max(1, dist);
+          const orbSpd = Math.round(390 * PROJECTILE_SPEED_SCALE);
           proj.team = u.team;
           proj.kind = 'ZARA_ORB';
           proj.element = u.element;
           proj.x = u.x;
           proj.y = u.y;
-          proj.vx = (dx / d) * 390;
-          proj.vy = (dy / d) * 390;
+          proj.vx = (dx / d) * orbSpd;
+          proj.vy = (dy / d) * orbSpd;
           proj.radius = 6;
           proj.atk = u.atk;
           proj.turretMult = 1.0;
@@ -959,7 +979,7 @@ export class ArenaCombatSystem {
           proj.splashRadius = 48;
           proj.blocksOnObstacle = false;
           proj.appliesWeakMark = true;
-          proj.lifeSec = (effectiveRange + 50) / 390;
+          proj.lifeSec = (effectiveRange + 50) / orbSpd;
           proj.colorHex = '#a855f7';
         }
       }
@@ -1061,13 +1081,14 @@ export class ArenaCombatSystem {
         const proj = this.projectilePool.acquire();
         if (proj) {
           const d = Math.max(1, dist);
+          const boltSpd = Math.round(430 * PROJECTILE_SPEED_SCALE);
           proj.team = u.team;
           proj.kind = 'AZIZ_BOLT';
           proj.element = u.element;
           proj.x = u.x;
           proj.y = u.y;
-          proj.vx = (dx / d) * 430;
-          proj.vy = (dy / d) * 430;
+          proj.vx = (dx / d) * boltSpd;
+          proj.vy = (dy / d) * boltSpd;
           proj.radius = 5;
           proj.atk = u.atk;
           proj.turretMult = 1.0;
@@ -1078,7 +1099,7 @@ export class ArenaCombatSystem {
           proj.splashRadius = 0;
           proj.blocksOnObstacle = false;
           proj.appliesWeakMark = false;
-          proj.lifeSec = (effectiveRange + 60) / 430;
+          proj.lifeSec = (effectiveRange + 60) / boltSpd;
           proj.colorHex = '#38bdf8';
         }
       }
@@ -1111,13 +1132,14 @@ export class ArenaCombatSystem {
         const proj = this.projectilePool.acquire();
         if (proj) {
           const d = Math.max(1, dist);
+          const bombSpd = Math.round(380 * PROJECTILE_SPEED_SCALE);
           proj.team = u.team;
           proj.kind = 'HARUN_BOMB';
           proj.element = u.element;
           proj.x = u.x;
           proj.y = u.y;
-          proj.vx = (dx / d) * 380;
-          proj.vy = (dy / d) * 380;
+          proj.vx = (dx / d) * bombSpd;
+          proj.vy = (dy / d) * bombSpd;
           proj.radius = 6;
           proj.atk = u.atk;
           proj.turretMult = 1.0;
@@ -1128,7 +1150,7 @@ export class ArenaCombatSystem {
           proj.splashRadius = Math.round(46 * soloHarunRadiusMult);
           proj.blocksOnObstacle = false;
           proj.appliesWeakMark = false;
-          proj.lifeSec = (effectiveRange + 50) / 380;
+          proj.lifeSec = (effectiveRange + 50) / bombSpd;
           proj.colorHex = '#facc15';
         }
       }
@@ -1147,13 +1169,14 @@ export class ArenaCombatSystem {
   ): void {
     const proj = this.projectilePool.acquire();
     if (!proj) return;
+    const arrowSpd = Math.round(560 * PROJECTILE_SPEED_SCALE);
     proj.team = u.team;
     proj.kind = 'SERA_ARROW';
     proj.element = u.element;
     proj.x = u.x;
     proj.y = u.y;
-    proj.vx = Math.cos(angleRad) * 560;
-    proj.vy = Math.sin(angleRad) * 560;
+    proj.vx = Math.cos(angleRad) * arrowSpd;
+    proj.vy = Math.sin(angleRad) * arrowSpd;
     proj.radius = 4;
     proj.atk = u.atk;
     proj.turretMult = wagonBonusMult;
@@ -1164,7 +1187,7 @@ export class ArenaCombatSystem {
     proj.splashRadius = 0;
     proj.blocksOnObstacle = true;
     proj.appliesWeakMark = false;
-    proj.lifeSec = (u.attackRangePx + 65) / 560;
+    proj.lifeSec = (u.attackRangePx + 65) / arrowSpd;
     proj.colorHex = isWeakMarked ? '#22c55e' : '#86efac';
   }
 
@@ -1373,7 +1396,15 @@ export class ArenaCombatSystem {
               lockOnMult: p.lockOnMult,
               counterMult,
             });
-            this.damageUnit(u, dmg, seraCrit > 1.0 || p.lockOnMult > 1.0, ctx, counterMult > 1.0);
+            const isTurretProj = p.kind === 'HARPOON' || p.kind === 'LASER' || p.kind === 'MORTAR';
+            this.damageUnit(
+              u,
+              dmg,
+              seraCrit > 1.0 || p.lockOnMult > 1.0,
+              ctx,
+              counterMult > 1.0,
+              isTurretProj
+            );
             if (p.kind === 'HARPOON' || p.kind === 'AZIZ_BOLT') {
               u.slowRemainSec = Math.max(u.slowRemainSec, 1.2);
             }
@@ -1472,7 +1503,8 @@ export class ArenaCombatSystem {
           armorPen: p.armorPen,
           lockOnMult: p.lockOnMult,
         });
-        this.damageUnit(u, dmg, false, ctx);
+        const isTurretSplash = p.kind === 'HARPOON' || p.kind === 'LASER' || p.kind === 'MORTAR';
+        this.damageUnit(u, dmg, false, ctx, false, isTurretSplash);
         if (p.appliesWeakMark) {
           u.weakMarkRemainSec = WEAK_MARK_DURATION_SEC;
           markedAny = true;
@@ -1584,10 +1616,12 @@ export class ArenaCombatSystem {
     amount: number,
     isCrit: boolean,
     ctx: CombatStepContext,
-    isCounterWeakness = false
+    isCounterWeakness = false,
+    fromTurret = false
   ): void {
     if (!u.alive || amount <= 0) return;
-    let remaining = amount;
+    const ttkMult = SUPPORT_UNIT_DAMAGE_TAKEN_MULT * (fromTurret ? TURRET_VS_UNIT_DAMAGE_MULT : 1.0);
+    let remaining = Math.max(1, Math.round(amount * ttkMult));
     if (u.team === 'PLAYER' && ctx.synergySystem) {
       const mods = ctx.synergySystem.getModifiers();
       const sandMitigation = mods.activeElementPairs.SUN_SAND ? 0.15 : 0;
@@ -1607,9 +1641,11 @@ export class ArenaCombatSystem {
     if (remaining > 0) {
       u.hp = Math.max(0, u.hp - remaining);
       u.hitFlashSec = 0.12;
-      const label = isCounterWeakness ? `약점 ${remaining}!` : isCrit ? `${remaining}!` : `${remaining}`;
-      const color = isCounterWeakness ? '#4ade80' : isCrit ? '#facc15' : '#ffffff';
-      this.spawnFloatingText(u.x, u.y - 22, label, color, isCrit || isCounterWeakness);
+      if (isCrit || isCounterWeakness) {
+        const label = isCounterWeakness ? `약점 ${remaining}!` : `${remaining}!`;
+        const color = isCounterWeakness ? '#4ade80' : '#facc15';
+        this.spawnFloatingText(u.x, u.y - 22, label, color, true);
+      }
       if (isCrit) this.events.critHit = true;
 
       if (u.id === 'player_tarek' && u.hp > 0) {
@@ -1737,23 +1773,66 @@ export class ArenaCombatSystem {
       this.events.armorBreakHit = true;
     }
     const ws = wagon.getState();
-    const text =
-      targetTeam === 'ENEMY' && isCounterWeakness
-        ? `장갑 파괴 ${dealt}!`
-        : isCounterWeakness
-          ? `약점 ${dealt}!`
-          : isCrit
-            ? `${dealt}!`
-            : `${dealt}`;
-    const color =
-      targetTeam === 'ENEMY' && isCounterWeakness
-        ? '#fbbf24'
-        : isCounterWeakness
-          ? '#4ade80'
-          : isCrit
-            ? '#fde047'
-            : '#fca5a5';
-    this.spawnFloatingText(ws.x, ws.y - 42, text, color, isCrit || isCounterWeakness);
+    if (isCrit || isCounterWeakness || afterHp <= 0) {
+      const text =
+        targetTeam === 'ENEMY' && isCounterWeakness
+          ? `장갑 파괴 ${dealt}!`
+          : isCounterWeakness
+            ? `약점 ${dealt}!`
+            : `${dealt}!`;
+      const color =
+        targetTeam === 'ENEMY' && isCounterWeakness
+          ? '#fbbf24'
+          : isCounterWeakness
+            ? '#4ade80'
+            : '#fde047';
+      this.spawnFloatingText(ws.x, ws.y - 42, text, color, true);
+    } else if (targetTeam === 'PLAYER') {
+      this.playerWagonBatchDmg += dealt;
+      if (this.playerWagonBatchTimerSec <= 0) {
+        this.playerWagonBatchTimerSec = WAGON_FLOAT_TEXT_BATCH_SEC;
+      }
+    } else {
+      this.enemyWagonBatchDmg += dealt;
+      if (this.enemyWagonBatchTimerSec <= 0) {
+        this.enemyWagonBatchTimerSec = WAGON_FLOAT_TEXT_BATCH_SEC;
+      }
+    }
+  }
+
+  private tickAndFlushWagonDamageBatch(
+    dtSec: number,
+    pw: Readonly<WagonState>,
+    ew: Readonly<WagonState>
+  ): void {
+    if (this.playerWagonBatchTimerSec > 0) {
+      this.playerWagonBatchTimerSec -= dtSec;
+      if (this.playerWagonBatchTimerSec <= 0 && this.playerWagonBatchDmg > 0) {
+        this.spawnFloatingText(
+          pw.x,
+          pw.y - 42,
+          `${Math.round(this.playerWagonBatchDmg)}`,
+          '#fca5a5',
+          false
+        );
+        this.playerWagonBatchDmg = 0;
+        this.playerWagonBatchTimerSec = 0;
+      }
+    }
+    if (this.enemyWagonBatchTimerSec > 0) {
+      this.enemyWagonBatchTimerSec -= dtSec;
+      if (this.enemyWagonBatchTimerSec <= 0 && this.enemyWagonBatchDmg > 0) {
+        this.spawnFloatingText(
+          ew.x,
+          ew.y - 42,
+          `${Math.round(this.enemyWagonBatchDmg)}`,
+          '#fca5a5',
+          false
+        );
+        this.enemyWagonBatchDmg = 0;
+        this.enemyWagonBatchTimerSec = 0;
+      }
+    }
   }
 
   private processPairSkillTrigger(
@@ -1778,8 +1857,9 @@ export class ArenaCombatSystem {
         proj.element = trigger.pairId === 'WIND_SUN' ? 'SUN' : 'WIND';
         proj.x = trigger.fromX;
         proj.y = trigger.fromY;
-        proj.vx = (dx / dist) * 520;
-        proj.vy = (dy / dist) * 520;
+        const pairOrbSpd = Math.round(520 * PROJECTILE_SPEED_SCALE);
+        proj.vx = (dx / dist) * pairOrbSpd;
+        proj.vy = (dy / dist) * pairOrbSpd;
         proj.radius = 6;
         proj.atk = 44;
         proj.turretMult = 1.0;
@@ -1790,7 +1870,7 @@ export class ArenaCombatSystem {
         proj.splashRadius = 0;
         proj.blocksOnObstacle = false;
         proj.appliesWeakMark = trigger.pairId === 'WIND_SUN';
-        proj.lifeSec = 1.5;
+        proj.lifeSec = 1.5 / PROJECTILE_SPEED_SCALE;
         proj.colorHex = trigger.colorHex;
       }
     } else if (trigger.pairId === 'SUN_SAND') {
@@ -1803,8 +1883,9 @@ export class ArenaCombatSystem {
         proj.element = 'STEEL';
         proj.x = trigger.fromX;
         proj.y = trigger.fromY;
-        proj.vx = (dx / dist) * 580;
-        proj.vy = (dy / dist) * 580;
+        const pairArrowSpd = Math.round(580 * PROJECTILE_SPEED_SCALE);
+        proj.vx = (dx / dist) * pairArrowSpd;
+        proj.vy = (dy / dist) * pairArrowSpd;
         proj.radius = 5;
         proj.atk = 42;
         proj.turretMult = 1.0;
@@ -1815,7 +1896,7 @@ export class ArenaCombatSystem {
         proj.splashRadius = 0;
         proj.blocksOnObstacle = false;
         proj.appliesWeakMark = false;
-        proj.lifeSec = 1.4;
+        proj.lifeSec = 1.4 / PROJECTILE_SPEED_SCALE;
         proj.colorHex = '#fbbf24';
       }
     } else if (trigger.pairId === 'STEEL_OASIS') {
@@ -1982,8 +2063,9 @@ export class ArenaCombatSystem {
           proj.element = 'WIND';
           proj.x = ew.x;
           proj.y = ew.y;
-          proj.vx = (dx / dist) * 520;
-          proj.vy = (dy / dist) * 520;
+          const volleySpd = Math.round(520 * PROJECTILE_SPEED_SCALE);
+          proj.vx = (dx / dist) * volleySpd;
+          proj.vy = (dy / dist) * volleySpd;
           proj.radius = 7;
           proj.atk = 62;
           proj.turretMult = 1.0;
@@ -1994,7 +2076,7 @@ export class ArenaCombatSystem {
           proj.splashRadius = 0;
           proj.blocksOnObstacle = false;
           proj.appliesWeakMark = false;
-          proj.lifeSec = 1.8;
+          proj.lifeSec = 2.4;
           proj.colorHex = '#22c55e';
         }
       }

@@ -724,17 +724,6 @@ body,
   gap: 10px;
 }
 
-.pause-synergy-summary {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(250, 204, 21, 0.28);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .pause-minimap-btn.is-active {
   border-color: #38bdf8;
   color: #bae6fd;

@@ -1,6 +1,7 @@
 import { ARENA_WORLD_HEIGHT, ARENA_WORLD_WIDTH, ENEMY_SPAWN, PLAYER_SPAWN } from '@/data/arenaMapData';
 import {
   AI_EVAL_INTERVAL_SEC,
+  MAX_MOVE_SPEED_MULT,
   RESPAWN_DURATION_SEC,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
@@ -445,7 +446,8 @@ export class SquadAISystem {
       const teamBonus = u.team === 'PLAYER' ? Math.max(1.0, playerSpeedBonusMult) : 1.0;
       const kiteAgility = u.isKitingRetreat ? 1.15 : 1.0;
       const stanceBoost = u.stanceBoostRemainSec > 0 ? 1.28 : 1.0;
-      const speed = u.moveSpeed * terrainMult * slowMult * teamBonus * kiteAgility * stanceBoost;
+      const cappedBuffMult = Math.min(MAX_MOVE_SPEED_MULT, teamBonus * kiteAgility * stanceBoost);
+      const speed = u.moveSpeed * terrainMult * slowMult * cappedBuffMult;
 
       let dirX = 0;
       let dirY = 0;

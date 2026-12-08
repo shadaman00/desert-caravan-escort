@@ -104,7 +104,7 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     // Drive diagonally East-North (D + W)
     await page.keyboard.down('KeyD');
     await page.keyboard.down('KeyW');
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(650);
     await page.keyboard.up('KeyW');
     await page.keyboard.up('KeyD');
 
@@ -166,7 +166,7 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     await page.mouse.down();
     await page.mouse.move(startX + 42, startY + 28, { steps: 6 });
     await expect(page.getByTestId('virtual-joystick-base')).toHaveClass(/is-visible/);
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(650);
     await page.mouse.up();
     await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
 

@@ -41,7 +41,7 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await page.reload();
     await expect(page.getByTestId('lobby-hero-strip')).toContainText('하룬');
 
-    // Launch Battle & verify compact top Wu Xing summary + 5-hero portrait strip + Pause Wu Xing Wheel
+    // Launch Battle & verify compact top Wu Xing summary + 5-hero portrait strip + Pause menu cleanup
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('btn-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('ally-card-kasim')).toBeVisible();
@@ -49,8 +49,9 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await expect(page.getByTestId('hud-wuxing-mini-badge')).toContainText('5/5');
 
     await page.getByTestId('btn-pause').click();
-    await expect(page.getByTestId('hud-wuxing-wheel')).toBeVisible();
-    await expect(page.getByTestId('wuxing-tier-badge')).toContainText('오행 5/5');
+    await expect(page.getByTestId('pause-synergy-summary')).toHaveCount(0);
+    await expect(page.getByTestId('hud-wuxing-wheel')).toHaveCount(0);
+    await expect(page.getByTestId('btn-toggle-minimap')).toBeVisible();
     await page.getByTestId('btn-resume-match').click();
 
     await page.waitForTimeout(400);

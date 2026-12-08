@@ -517,6 +517,14 @@ export interface WagonTurretCombatSpec {
   readonly colorHex: string;
 }
 
+export const COMBAT_TEMPO_SCALE = 0.75;
+export const PROJECTILE_SPEED_SCALE = 0.7;
+export const MAX_FIRE_RATE_MULT = 1.45;
+export const MAX_MOVE_SPEED_MULT = 1.3;
+export const SUPPORT_UNIT_DAMAGE_TAKEN_MULT = 0.7;
+export const TURRET_VS_UNIT_DAMAGE_MULT = 0.65;
+export const WAGON_FLOAT_TEXT_BATCH_SEC = 0.35;
+
 export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretCombatSpec> = {
   HARPOON: {
     type: 'HARPOON',
@@ -525,7 +533,7 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
     atkPerLv: 5,
     cooldownSec: 0.8,
     rangePx: 360,
-    projSpeed: 560,
+    projSpeed: Math.round(560 * PROJECTILE_SPEED_SCALE),
     splashRadius: 0,
     armorPen: 0.4,
     blocksOnObstacle: true,
@@ -534,11 +542,11 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
   LASER: {
     type: 'LASER',
     name: '열선 레이저',
-    atk: 13,
-    atkPerLv: 1.9,
-    cooldownSec: 0.25,
+    atk: 23.4,
+    atkPerLv: 3.42,
+    cooldownSec: 0.45,
     rangePx: 320,
-    projSpeed: 840,
+    projSpeed: Math.round(840 * PROJECTILE_SPEED_SCALE),
     splashRadius: 0,
     armorPen: 0.35,
     blocksOnObstacle: true,
@@ -551,7 +559,7 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
     atkPerLv: 8,
     cooldownSec: 1.35,
     rangePx: 390,
-    projSpeed: 430,
+    projSpeed: Math.round(430 * PROJECTILE_SPEED_SCALE),
     splashRadius: 82,
     armorPen: 0.3,
     blocksOnObstacle: false,

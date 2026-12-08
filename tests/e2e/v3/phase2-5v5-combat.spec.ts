@@ -94,7 +94,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     // Dash forward via Spacebar
     await page.keyboard.down('KeyD');
     await page.keyboard.press('Space');
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(700);
     await page.keyboard.up('KeyD');
 
     const moved = await readSnapshot(page);
@@ -115,7 +115,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     await page.keyboard.down('KeyD');
 
     let finalScene = 'MATCH';
-    const deadline = Date.now() + 35000;
+    const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       const snap = await readSnapshot(page);
       finalScene = snap.scene;
