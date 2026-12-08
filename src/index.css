@@ -234,8 +234,6 @@ body,
   display: block;
   width: 100%;
   height: 100%;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 /* Title & Pause Overlays inside Zone 2 */

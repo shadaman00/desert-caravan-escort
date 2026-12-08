@@ -12,9 +12,6 @@ export type DirectionalUnitId =
   | 'sera'
   | 'zara'
   | 'lili'
-  | 'harun'
-  | 'nadia'
-  | 'aziz'
   | 'sand_raider';
 
 export const FACING_DIRS: readonly FacingDir4[] = ['se', 'sw', 'ne', 'nw'];
@@ -26,9 +23,6 @@ export const DIRECTIONAL_UNIT_IDS: readonly DirectionalUnitId[] = [
   'sera',
   'zara',
   'lili',
-  'harun',
-  'nadia',
-  'aziz',
   'sand_raider',
 ];
 
@@ -64,8 +58,6 @@ export interface AssetLoadSummary {
 export interface ExtendedAssetLoadSummary {
   directionalUnitsLoaded: number;
   directionalUnitsTotal: number;
-  directionalStripsLoaded: number;
-  directionalStripsTotal: number;
   turretsLoaded: number;
   turretsTotal: number;
   tiledTilesetLoaded: boolean;
@@ -102,7 +94,6 @@ export class AssetLoader {
   private readonly images = new Map<AssetKey, HTMLImageElement>();
   private readonly statuses = new Map<AssetKey, AssetLoadStatus>();
   private readonly directionalImages = new Map<string, HTMLImageElement>();
-  private readonly directionalStripImages = new Map<string, HTMLImageElement>();
   private readonly turretModuleImages = new Map<TurretId, HTMLImageElement>();
   private tiledTilesetImage: HTMLImageElement | null = null;
   private readonly tiledMaps = new Map<ArenaMapId, TiledMapData>();
@@ -129,15 +120,6 @@ export class AssetLoader {
   ): HTMLImageElement | null {
     const img = this.directionalImages.get(`${unitId}_${dir}`);
     return isValidLoadedImage(img) ? img : null;
-  }
-
-  public getDirectionalStrip(unitId: DirectionalUnitId, dir: FacingDir4): HTMLImageElement | null {
-    const img = this.directionalStripImages.get(`${unitId}_${dir}`);
-    return isValidLoadedImage(img) ? img : null;
-  }
-
-  public hasDirectionalStrip(unitId: DirectionalUnitId, dir: FacingDir4): boolean {
-    return this.getDirectionalStrip(unitId, dir) !== null;
   }
 
   public getTurretModuleImage(turretId: TurretId): HTMLImageElement | null {
@@ -173,18 +155,12 @@ export class AssetLoader {
 
   public getExtendedSummary(): ExtendedAssetLoadSummary {
     const directionalUnitsTotal = DIRECTIONAL_UNIT_IDS.length * FACING_DIRS.length;
-    const directionalStripsTotal = DIRECTIONAL_UNIT_IDS.length * FACING_DIRS.length;
     let directionalUnitsLoaded = 0;
-    let directionalStripsLoaded = 0;
     for (let i = 0; i < DIRECTIONAL_UNIT_IDS.length; i++) {
       const unitId = DIRECTIONAL_UNIT_IDS[i];
       for (let d = 0; d < FACING_DIRS.length; d++) {
-        const dir = FACING_DIRS[d];
-        if (this.getDirectionalImage(unitId, dir) !== null) {
+        if (this.getDirectionalImage(unitId, FACING_DIRS[d]) !== null) {
           directionalUnitsLoaded += 1;
-        }
-        if (this.hasDirectionalStrip(unitId, dir)) {
-          directionalStripsLoaded += 1;
         }
       }
     }
@@ -206,20 +182,13 @@ export class AssetLoader {
       }
     }
 
-    const totalExpected =
-      directionalUnitsTotal + directionalStripsTotal + turretsTotal + 1 + tiledMapsTotal;
+    const totalExpected = directionalUnitsTotal + turretsTotal + 1 + tiledMapsTotal;
     const totalLoaded =
-      directionalUnitsLoaded +
-      directionalStripsLoaded +
-      turretsLoaded +
-      (tiledTilesetLoaded ? 1 : 0) +
-      tiledMapsLoaded;
+      directionalUnitsLoaded + turretsLoaded + (tiledTilesetLoaded ? 1 : 0) + tiledMapsLoaded;
 
     return {
       directionalUnitsLoaded,
       directionalUnitsTotal,
-      directionalStripsLoaded,
-      directionalStripsTotal,
       turretsLoaded,
       turretsTotal,
       tiledTilesetLoaded,
@@ -292,26 +261,14 @@ export class AssetLoader {
         const dir = FACING_DIRS[d];
         const mapKey = `${unitId}_${dir}`;
         const relPath = `assets/units/${mapKey}.png`;
-        if (isAvailable(relPath)) {
-          tasks.push(
-            loadImageUrl(`${cleanBase}${relPath}`).then((img) => {
-              if (img) {
-                this.directionalImages.set(mapKey, img);
-              }
-            })
-          );
-        }
-
-        const stripRelPath = `assets/units/${mapKey}_strip4.png`;
-        if (isAvailable(stripRelPath)) {
-          tasks.push(
-            loadImageUrl(`${cleanBase}${stripRelPath}`).then((img) => {
-              if (img) {
-                this.directionalStripImages.set(mapKey, img);
-              }
-            })
-          );
-        }
+        if (!isAvailable(relPath)) continue;
+        tasks.push(
+          loadImageUrl(`${cleanBase}${relPath}`).then((img) => {
+            if (img) {
+              this.directionalImages.set(mapKey, img);
+            }
+          })
+        );
       }
     }
 
