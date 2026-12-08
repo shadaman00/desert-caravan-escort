@@ -39,7 +39,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     // 1. Switch to Wagon Tab -> Upgrade Wagon Armor Lv.1 -> Lv.2
     await page.getByTestId('camp-tab-wagon').click();
     await page.getByTestId('btn-upgrade-armor').click();
-    await expect(page.getByTestId('camp-gold')).toContainText('210');
+    await expect(page.getByTestId('camp-gold')).toContainText('215');
 
     // 2. Switch to Squad Tab -> Level up Tarek + Promote Tarek + Open Common Chest
     await page.getByTestId('camp-tab-squad').click();
@@ -74,7 +74,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     expect(consoleErrors).toEqual([]);
   });
 
-  test('TC-V3-P4-02: Departing from Camp applies upgraded Wagon Armor HP (1380) directly in battle', async ({
+  test('TC-V3-P4-02: Departing from Camp applies upgraded Wagon Armor HP (1600) directly in battle', async ({
     page,
   }) => {
     await page.goto('/');
@@ -84,10 +84,10 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
 
     await page.getByTestId('btn-camp-depart').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeHidden();
-    await expect(page.getByTestId('hud-player-hp-bar')).toContainText('1380');
+    await expect(page.getByTestId('hud-player-hp-bar')).toContainText('1600');
 
     const snap = await readSnapshot(page);
     expect(snap.scene).toBe('MATCH');
-    expect(snap.playerWagonHp).toBeGreaterThanOrEqual(1300);
+    expect(snap.playerWagonHp).toBeGreaterThanOrEqual(1500);
   });
 });

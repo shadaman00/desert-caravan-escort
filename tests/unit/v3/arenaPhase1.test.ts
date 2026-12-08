@@ -57,10 +57,10 @@ describe('PRD v3.0 Phase 1 — Arena Data, Physics & SaveStore', () => {
   });
 
   it('computes PRD v3.0 wagon speed and terrain modifiers accurately', () => {
-    expect(computeWagonSpeed(1, 1.0, 1.0)).toBe(115);
-    expect(computeWagonSpeed(6, 1.0, 1.0)).toBe(135);
-    expect(computeWagonSpeed(1, 0.65, 1.0)).toBeCloseTo(74.75, 2);
-    expect(computeWagonSpeed(1, 1.15, 2.0)).toBeCloseTo(264.5, 2);
+    expect(computeWagonSpeed(1, 1.0, 1.0)).toBe(108);
+    expect(computeWagonSpeed(6, 1.0, 1.0)).toBe(120.5);
+    expect(computeWagonSpeed(1, 0.65, 1.0)).toBeCloseTo(70.2, 2);
+    expect(computeWagonSpeed(1, 1.15, 2.0)).toBeCloseTo(248.4, 2);
 
     const mapSys = new ArenaMapSystem(ARENA_MAP_SPECS.ARENA_OASIS);
     expect(mapSys.getTerrainZoneAt(180, 360)).toBe('SAND_FLAT');

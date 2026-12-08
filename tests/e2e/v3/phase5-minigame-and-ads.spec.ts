@@ -36,11 +36,11 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.getByTestId('btn-open-camp').click();
     await page.getByTestId('camp-tab-wagon').click();
 
-    // Activate 30% discount ad & upgrade Armor (90G -> 63G, leaving 237G from 300G)
+    // Activate 30% discount ad & upgrade Armor (85G -> 59G, leaving 241G from 300G)
     await page.getByTestId('btn-ad-discount').click();
-    await expect(page.getByTestId('btn-upgrade-armor')).toContainText('63G');
+    await expect(page.getByTestId('btn-upgrade-armor')).toContainText('59G');
     await page.getByTestId('btn-upgrade-armor').click();
-    await expect(page.getByTestId('camp-gold')).toContainText('237');
+    await expect(page.getByTestId('camp-gold')).toContainText('241');
 
     // Switch to Squad tab -> Promote starter common chest to rare via Ad -> Open rare chest
     await page.getByTestId('camp-tab-squad').click();

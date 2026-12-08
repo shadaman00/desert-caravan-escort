@@ -2289,6 +2289,45 @@ body,
   color: #86efac;
 }
 
+.defeat-diagnosis-box {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.defeat-diagnosis-box.is-strategy {
+  border-color: rgba(56, 189, 248, 0.7);
+  background: rgba(12, 74, 110, 0.28);
+}
+
+.defeat-diagnosis-box.is-power {
+  border-color: rgba(245, 158, 11, 0.7);
+  background: rgba(120, 53, 15, 0.28);
+}
+
+.defeat-diagnosis-headline {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fde68a;
+}
+
+.defeat-diagnosis-detail {
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.4;
+}
+
+.defeat-diagnosis-btn {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 .arena-ending-banner {
   width: 100%;
   padding: 8px 12px;

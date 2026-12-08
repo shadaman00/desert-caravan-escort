@@ -35,16 +35,16 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     expect(ELEMENT_COUNTER_MAP.SAND).toBe('OASIS');
     expect(ELEMENT_COUNTER_MAP.OASIS).toBe('SUN');
 
-    // Advantage 1.30x
-    expect(computeElementCounterMult('SUN', 'STEEL')).toBeCloseTo(1.3, 4);
-    expect(computeElementCounterMult('STEEL', 'WIND')).toBeCloseTo(1.3, 4);
-    expect(computeElementCounterMult('WIND', 'SAND')).toBeCloseTo(1.3, 4);
-    expect(computeElementCounterMult('SAND', 'OASIS')).toBeCloseTo(1.3, 4);
-    expect(computeElementCounterMult('OASIS', 'SUN')).toBeCloseTo(1.3, 4);
+    // Advantage 1.38x
+    expect(computeElementCounterMult('SUN', 'STEEL')).toBeCloseTo(1.38, 4);
+    expect(computeElementCounterMult('STEEL', 'WIND')).toBeCloseTo(1.38, 4);
+    expect(computeElementCounterMult('WIND', 'SAND')).toBeCloseTo(1.38, 4);
+    expect(computeElementCounterMult('SAND', 'OASIS')).toBeCloseTo(1.38, 4);
+    expect(computeElementCounterMult('OASIS', 'SUN')).toBeCloseTo(1.38, 4);
 
-    // Disadvantage 0.85x
-    expect(computeElementCounterMult('STEEL', 'SUN')).toBeCloseTo(0.85, 4);
-    expect(computeElementCounterMult('SAND', 'WIND')).toBeCloseTo(0.85, 4);
+    // Disadvantage 0.78x
+    expect(computeElementCounterMult('STEEL', 'SUN')).toBeCloseTo(0.78, 4);
+    expect(computeElementCounterMult('SAND', 'WIND')).toBeCloseTo(0.78, 4);
 
     // Neutral 1.00x
     expect(computeElementCounterMult('SUN', 'SAND')).toBeCloseTo(1.0, 4);
@@ -57,11 +57,11 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
       MORTAR: 'SAND',
     });
     const base = computeArenaDamage({ atk: 100, targetDef: 0, counterMult: 1.0 });
-    const adv = computeArenaDamage({ atk: 100, targetDef: 0, counterMult: 1.3 });
-    const dis = computeArenaDamage({ atk: 100, targetDef: 0, counterMult: 0.85 });
+    const adv = computeArenaDamage({ atk: 100, targetDef: 0, counterMult: 1.38 });
+    const dis = computeArenaDamage({ atk: 100, targetDef: 0, counterMult: 0.78 });
     expect(base).toBe(100);
-    expect(adv).toBe(130);
-    expect(dis).toBe(85);
+    expect(adv).toBe(138);
+    expect(dis).toBe(78);
   });
 
   it('computes Wu Xing deck preview, tiered live resonance, and broken elements on death', () => {

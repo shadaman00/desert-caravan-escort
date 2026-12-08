@@ -11,8 +11,10 @@ import {
 import type { WagonTurretType } from '@/data/saveStore';
 import { ArenaMapSystem, type SlideResult } from './ArenaMapSystem';
 
-export const WAGON_BASE_SPEED_PX = 115;
-export const WAGON_ENGINE_SPEED_STEP_PX = 4;
+export const WAGON_BASE_SPEED_PX = 108;
+export const WAGON_ENGINE_SPEED_STEP_PX = 2.5;
+export const ENEMY_WAGON_BASE_SPEED_PX = 100;
+export const ENEMY_WAGON_SPEED_STEP_PX = 2.0;
 export const WAGON_INERTIA_RATE = 9;
 export const WAGON_DASH_DURATION_SEC = 0.4;
 export const WAGON_DASH_COOLDOWN_SEC = 5.0;
@@ -50,8 +52,8 @@ function normalizeAngleDelta(delta: number): number {
 }
 
 /**
- * Pure PRD v3.0 Wagon Velocity Formula:
- * V_wagon = (115 + 4 * (L_engine - 1)) * M_terrain * M_dash
+ * Pure Player Wagon Velocity Formula:
+ * V_wagon = (108 + 2.5 * (L_engine - 1)) * M_terrain * M_dash
  */
 export function computeWagonSpeed(
   engineLv: number,
@@ -60,6 +62,23 @@ export function computeWagonSpeed(
 ): number {
   const safeLv = Math.max(1, Math.floor(engineLv));
   return (WAGON_BASE_SPEED_PX + WAGON_ENGINE_SPEED_STEP_PX * (safeLv - 1)) * terrainMult * dashMult;
+}
+
+/**
+ * Enemy Wagon Velocity Formula:
+ * V_enemy = (100 + 2.0 * (Stage - 1)) * M_terrain * M_dash
+ */
+export function computeEnemyWagonSpeed(
+  stage: number,
+  terrainMult: number,
+  dashMult: number
+): number {
+  const safeStage = Math.max(1, Math.floor(stage));
+  return (
+    (ENEMY_WAGON_BASE_SPEED_PX + ENEMY_WAGON_SPEED_STEP_PX * (safeStage - 1)) *
+    terrainMult *
+    dashMult
+  );
 }
 
 export function computeWagonMaxHp(armorLv: number): number {
@@ -116,6 +135,7 @@ export interface WagonStepConfig {
   equippedTurret: WagonTurretType;
   maxHpOverride?: number;
   defOverride?: number;
+  isEnemy?: boolean;
 }
 
 /**
@@ -123,6 +143,7 @@ export interface WagonStepConfig {
  */
 export class WagonController {
   private readonly state: WagonState;
+  private isEnemyWagon = false;
   private readonly slideBuf: SlideResult = {
     x: 0,
     y: 0,
@@ -133,6 +154,7 @@ export class WagonController {
   private readonly whirlwindBuf = { dx: 0, dy: 0 };
 
   constructor(config?: WagonStepConfig) {
+    this.isEnemyWagon = Boolean(config?.isEnemy);
     const engineLv = Math.max(1, config?.engineLv ?? 1);
     const armorLv = Math.max(1, config?.armorLv ?? 1);
     const maxHp =
@@ -180,6 +202,7 @@ export class WagonController {
   }
 
   public reset(config: WagonStepConfig): void {
+    this.isEnemyWagon = Boolean(config.isEnemy);
     const engineLv = Math.max(1, config.engineLv);
     const armorLv = Math.max(1, config.armorLv);
     const maxHp =
@@ -569,8 +592,10 @@ export class WagonController {
     }
 
     const dashMult = this.state.dashRemainSec > 0 ? WAGON_DASH_SPEED_MULT : 1.0;
-    const maxSpeed =
-      computeWagonSpeed(this.state.engineLv, terrainMult, dashMult) * Math.max(1.0, speedBonusMult);
+    const baseSpeed = this.isEnemyWagon
+      ? computeEnemyWagonSpeed(this.state.engineLv, terrainMult, dashMult)
+      : computeWagonSpeed(this.state.engineLv, terrainMult, dashMult);
+    const maxSpeed = baseSpeed * Math.max(1.0, speedBonusMult);
 
     const targetVx = ux * maxSpeed;
     const targetVy = uy * maxSpeed;

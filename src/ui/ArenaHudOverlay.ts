@@ -109,6 +109,7 @@ export interface ArenaHudCallbacks {
   onRematch: () => void;
   onOpenCamp: () => void;
   onOpenFormation: () => void;
+  onOpenUpgrade?: () => void;
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
@@ -627,6 +628,11 @@ export class ArenaHudOverlay {
       onLaunchMiniGame: () => this.callbacks.onLaunchMiniGame(),
       onAmplifyViaAd: () => this.callbacks.onAmplifyViaAd(),
       onOpenCamp: () => this.callbacks.onOpenCamp(),
+      onOpenFormation: () => this.callbacks.onOpenFormation(),
+      onOpenUpgrade: () =>
+        this.callbacks.onOpenUpgrade
+          ? this.callbacks.onOpenUpgrade()
+          : this.callbacks.onOpenCamp(),
       onRematch: () => this.callbacks.onRematch(),
       onQuitToTitle: () => this.callbacks.onQuitToTitle(),
     });

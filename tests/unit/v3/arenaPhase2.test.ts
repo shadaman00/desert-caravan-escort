@@ -26,8 +26,8 @@ describe('PRD v3.0 Phase 2 — Roster, 5v5 AI FSM, Combat & Victory Resolution',
     const eTarekS1 = computeSupportStats('tarek', 1, 'ENEMY', 1);
     const eTarekS4 = computeSupportStats('tarek', 4, 'ENEMY', 4);
 
-    expect(pTarek.hp).toBe(420);
-    expect(pTarek.atk).toBe(24);
+    expect(pTarek.hp).toBe(460);
+    expect(pTarek.atk).toBe(25);
     expect(eTarekS1.hp).toBeLessThan(pTarek.hp);
     expect(eTarekS4.hp).toBeGreaterThan(eTarekS1.hp);
   });

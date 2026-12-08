@@ -14,14 +14,17 @@ import { CAMERA_LERP_LAMBDA, MAX_DT_SEC, TURRET_TABLE } from '@/data/masterData'
 import type { MiniGameType } from '@/data/miniGameData';
 import {
   BOSS_SHOCKWAVE_INTERVAL_SEC,
+  CHARACTER_ELEMENT_MAP,
   COMBAT_TEMPO_SCALE,
   ELEMENT_META,
   FINAL_CAMPAIGN_STAGE,
   MAX_MOVE_SPEED_MULT,
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
+  TURRET_ELEMENT_MAP,
   computeEnemyScenarioWagonDef,
   computeEnemyScenarioWagonHp,
+  computeMultiCoreCounterMult,
   getEnemyStageSynergySpec,
   getStageScenarioSpec,
 } from '@/data/rosterSynergyData';
@@ -97,7 +100,10 @@ export interface ArenaDebugApi {
     equippedTurret: WagonTurretType;
     loadedAssetsCount: number;
     playerWagonHp: number;
+    playerWagonMaxHp: number;
     enemyWagonHp: number;
+    enemyWagonMaxHp: number;
+    matchElapsedSec: number;
     allyAliveCount: number;
     enemyAliveCount: number;
     activeProjectiles: number;
@@ -123,6 +129,7 @@ export interface ArenaDebugApi {
     tacticalBriefingVisible: boolean;
     comboGauge: number;
     comboActive: boolean;
+    combatTempoScale: number;
     enemyCoreElement: string;
     enemyLinkActive: boolean;
     enemyLinkBroken: boolean;
@@ -151,6 +158,7 @@ export class GameEngine {
     engineLv: 1,
     armorLv: 1,
     equippedTurret: 'HARPOON',
+    isEnemy: true,
   });
   private readonly squadAI = new SquadAISystem();
   private readonly combatSystem = new ArenaCombatSystem();
@@ -235,6 +243,7 @@ export class GameEngine {
           ),
         onOpenCamp: () => this.openCamp('FORMATION'),
         onOpenFormation: () => this.openCamp('FORMATION'),
+        onOpenUpgrade: () => this.openCamp('WAGON'),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),
         onSelectMap: (mapId) => {
@@ -597,7 +606,10 @@ export class GameEngine {
           equippedTurret: w.equippedTurret,
           loadedAssetsCount: this.assetLoader.getSummary().loaded,
           playerWagonHp: Math.ceil(w.hp),
+          playerWagonMaxHp: Math.ceil(w.maxHp),
           enemyWagonHp: Math.ceil(ew.hp),
+          enemyWagonMaxHp: Math.ceil(ew.maxHp),
+          matchElapsedSec: Number(this.matchElapsedSec.toFixed(2)),
           allyAliveCount: this.squadAI.getAliveCount('PLAYER'),
           enemyAliveCount: this.squadAI.getAliveCount('ENEMY'),
           activeProjectiles: this.combatSystem.projectilePool.getActiveCount(),
@@ -769,6 +781,7 @@ export class GameEngine {
       equippedTurret: scenarioSpec.primaryTurret,
       maxHpOverride: computeEnemyScenarioWagonHp(stage),
       defOverride: computeEnemyScenarioWagonDef(stage),
+      isEnemy: true,
     });
 
     this.squadAI.reset({
@@ -802,7 +815,7 @@ export class GameEngine {
     const counterMeta = ELEMENT_META[enemySpec.counterElement];
     const counterTurretName = TURRET_TABLE[turretTypeToId(enemySpec.counterTurret)].name;
     this.tacticalBriefingRemainSec = 2.2;
-    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · [${enemySpec.linkName}] — 추천: ${counterMeta.icon}${counterTurretName} (+30%)`;
+    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · [${enemySpec.linkName}] — 추천: ${counterMeta.icon}${counterTurretName} (+38%)`;
     if (stage === 1 && save.matchStats.winsCount === 0) {
       this.openingOverchargeSec = 10.0;
       this.hookBannerRemainSec = 6.0;
@@ -1323,6 +1336,43 @@ export class GameEngine {
     this.hudSnapshot.aliveElements = synModsNow.aliveElements;
     this.hudSnapshot.brokenElements = synModsNow.brokenElements;
     this.hudSnapshot.activeSquadIds = save.activeSquadIds;
+    let defeatDiagnosis: HudSnapshot['victoryReward']['defeatDiagnosis'] = null;
+    if (this.scene === 'MATCH_DEFEAT') {
+      const hasFullWuXing = synModsNow.wuXingResonanceTier >= 5;
+      const turretCounter =
+        computeMultiCoreCounterMult(
+          TURRET_ELEMENT_MAP[w.equippedTurret],
+          synModsNow.enemyCoreElements
+        ) > 1.0;
+      const slot1Id = save.activeSquadIds[0];
+      const slot1El = slot1Id ? CHARACTER_ELEMENT_MAP[slot1Id] : null;
+      const resonanceCounter =
+        (slot1El === 'WIND' || slot1El === 'OASIS') &&
+        computeMultiCoreCounterMult(slot1El, synModsNow.enemyCoreElements) > 1.0;
+      const hasCounterStrategy = turretCounter || resonanceCounter;
+
+      if (!hasFullWuXing || !hasCounterStrategy) {
+        const scenarioInfo = getStageScenarioSpec(this.lastPlayedStage);
+        const recTurretName = TURRET_TABLE[turretTypeToId(scenarioInfo.recommendedTurret)].name;
+        const missingParts: string[] = [];
+        if (!hasFullWuXing) missingParts.push('5원소 완전 상생(5/5)');
+        if (!hasCounterStrategy) missingParts.push(`약점 상극 포탑(${recTurretName}) 또는 1번 호위 공명`);
+        defeatDiagnosis = {
+          tier: 'STRATEGY_MISSING',
+          headline: '1차 진단: 상생·상극 전략 미충족',
+          detail: `${missingParts.join(' 및 ')}이(가) 비어 있어 효율이 크게 떨어졌습니다. 편성에서 속성과 주포를 맞춰 보세요.`,
+          actionLabel: '편성 이동',
+        };
+      } else {
+        defeatDiagnosis = {
+          tier: 'POWER_GAP',
+          headline: '2차 진단: 전략 충족 · 기본 스펙 부족',
+          detail: '5원소 상생과 상극 카운터는 충족했으나 마차 장갑·주포·영웅 성장 수치가 적 단계보다 낮습니다. 정비소에서 강화하세요.',
+          actionLabel: '정비소 강화 이동',
+        };
+      }
+    }
+
     this.hudSnapshot.victoryReward = {
       visible: this.scene === 'MATCH_VICTORY' || this.scene === 'MATCH_DEFEAT',
       won: this.scene === 'MATCH_VICTORY',
@@ -1339,6 +1389,7 @@ export class GameEngine {
       miniGameSummary: this.miniGameSummary,
       adAmplified: this.adAmplified,
       endingCelebration: this.endingCelebration,
+      defeatDiagnosis,
     };
     this.hudSnapshot.miniGameState = this.miniGameManager.getState();
     this.hudSnapshot.saveState = save;

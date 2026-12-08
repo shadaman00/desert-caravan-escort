@@ -55,6 +55,7 @@ export interface ArenaProjectile extends Poolable {
   team: TeamSide;
   kind: ProjectileKind;
   element: ElementType;
+  resonanceElement: ElementType | null;
   x: number;
   y: number;
   vx: number;
@@ -188,6 +189,7 @@ function createProjectile(): ArenaProjectile {
     team: 'PLAYER',
     kind: 'HARPOON',
     element: 'STEEL',
+    resonanceElement: null,
     x: 0,
     y: 0,
     vx: 0,
@@ -209,6 +211,7 @@ function createProjectile(): ArenaProjectile {
 
 function resetProjectile(p: ArenaProjectile): void {
   p.active = false;
+  p.resonanceElement = null;
   p.lifeSec = 0;
   p.splashRadius = 0;
   p.appliesWeakMark = false;
@@ -660,7 +663,7 @@ export class ArenaCombatSystem {
         (1 + (scenarioSpec.difficultyMult - 1) * 0.16)
       : 1.0;
     const enemyScale = !isPlayer
-      ? Math.max(ENDGAME_BASE_TURRET_SCALE, getEnemyTurretAtkScale(Math.min(6, ctx.stage)))
+      ? Math.max(ENDGAME_BASE_TURRET_SCALE, getEnemyTurretAtkScale(Math.min(10, ctx.stage)))
       : 1.0;
     const atkScaled = isPlayer
       ? atkRaw * kasimMult * soloKasimMult
@@ -674,6 +677,13 @@ export class ArenaCombatSystem {
     proj.element = isPlayer
       ? TURRET_ELEMENT_MAP[shooterWagon.equippedTurret]
       : synMods?.enemyCoreElement ?? getStageEnemyScout(ctx.stage).leaderElement;
+    if (isPlayer) {
+      const slot1 = units.find((u) => u.team === 'PLAYER');
+      proj.resonanceElement =
+        slot1 && (slot1.element === 'WIND' || slot1.element === 'OASIS') ? slot1.element : null;
+    } else {
+      proj.resonanceElement = null;
+    }
     proj.x = shooterWagon.x + (dx / dist) * 28;
     proj.y = shooterWagon.y + (dy / dist) * 28;
     proj.vx = (dx / dist) * spec.projSpeed;
@@ -1326,10 +1336,19 @@ export class ArenaCombatSystem {
               : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
           const enemyDefMult =
             targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
-          const counterMult =
+          const baseCounterMult =
             targetTeam === 'ENEMY'
               ? computeMultiCoreCounterMult(p.element, enemyCoreList)
               : computeElementCounterMult(p.element, enemyCoreList[0]);
+          const resCounterMult =
+            p.team === 'PLAYER' && p.resonanceElement
+              ? computeMultiCoreCounterMult(p.resonanceElement, enemyCoreList)
+              : 1.0;
+          const counterMult = Math.max(baseCounterMult, resCounterMult);
+          const effectiveElement =
+            p.resonanceElement && resCounterMult > baseCounterMult && resCounterMult > 1.0
+              ? p.resonanceElement
+              : p.element;
           const dmg = computeArenaDamage({
             atk: p.atk,
             turretMult: p.turretMult,
@@ -1352,7 +1371,7 @@ export class ArenaCombatSystem {
             counterMult > 1.0,
             originX,
             originY,
-            p.element
+            effectiveElement
           );
           if (p.appliesWeakMark) {
             targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);
@@ -1386,7 +1405,12 @@ export class ArenaCombatSystem {
             const targetDefEff =
               (u.id === 'player_tarek' && synMods ? u.def * synMods.tarekDefBonusMult : u.def) *
               (targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0);
-            const counterMult = computeElementCounterMult(p.element, u.element);
+            const baseCounterMult = computeElementCounterMult(p.element, u.element);
+            const resCounterMult =
+              p.team === 'PLAYER' && p.resonanceElement
+                ? computeElementCounterMult(p.resonanceElement, u.element)
+                : 1.0;
+            const counterMult = Math.max(baseCounterMult, resCounterMult);
             const dmg = computeArenaDamage({
               atk: p.atk,
               synergyMult: p.synergyMult,
@@ -1457,10 +1481,19 @@ export class ArenaCombatSystem {
       targetTeam === 'ENEMY'
         ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
         : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
-    const wagonCounterMult =
+    const baseWagonCounterMult =
       targetTeam === 'ENEMY'
         ? computeMultiCoreCounterMult(p.element, wagonCoreList)
         : computeElementCounterMult(p.element, wagonCoreList[0]);
+    const resWagonCounterMult =
+      p.team === 'PLAYER' && p.resonanceElement
+        ? computeMultiCoreCounterMult(p.resonanceElement, wagonCoreList)
+        : 1.0;
+    const wagonCounterMult = Math.max(baseWagonCounterMult, resWagonCounterMult);
+    const effectiveSplashElement =
+      p.resonanceElement && resWagonCounterMult > baseWagonCounterMult && resWagonCounterMult > 1.0
+        ? p.resonanceElement
+        : p.element;
     let markedAny = false;
     if ((p.x - targetWagon.x) ** 2 + (p.y - targetWagon.y) ** 2 <= (p.splashRadius + 30) ** 2) {
       const dmg = computeArenaDamage({
@@ -1481,7 +1514,7 @@ export class ArenaCombatSystem {
         wagonCounterMult > 1.0,
         p.x,
         p.y,
-        p.element
+        effectiveSplashElement
       );
       if (p.appliesWeakMark) {
         targetWagonCtrl.applyWeakMark(WEAK_MARK_DURATION_SEC);

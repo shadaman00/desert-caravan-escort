@@ -39,7 +39,7 @@ describe('PRD v3.0 Phase A — Enemy Identity, Rebalance, Final Boss & Ending', 
   it('keeps Stage 1 stats baseline while scaling Stage 3-6 difficulty and turret balance', () => {
     const s1 = computeSupportStats('tarek', 1, 'ENEMY', 1);
     const s6 = computeSupportStats('tarek', 6, 'ENEMY', 6);
-    expect(s1.hp).toBe(Math.round(420 * 0.85));
+    expect(s1.hp).toBe(Math.round(460 * 0.85));
     expect(s6.atk).toBeGreaterThan(s1.atk * 2);
     expect(getEnemyTurretAtkScale(1)).toBeCloseTo(0.72, 2);
     expect(getEnemyTurretAtkScale(6)).toBeCloseTo(1.27, 2);

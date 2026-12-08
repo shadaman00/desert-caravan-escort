@@ -10,6 +10,13 @@ export interface EndingCelebrationState {
   bonusText: string;
 }
 
+export interface DefeatDiagnosisState {
+  readonly tier: 'STRATEGY_MISSING' | 'POWER_GAP';
+  readonly headline: string;
+  readonly detail: string;
+  readonly actionLabel: string;
+}
+
 export interface VictoryRewardState {
   visible: boolean;
   won: boolean;
@@ -26,12 +33,15 @@ export interface VictoryRewardState {
   miniGameSummary: string | null;
   adAmplified: boolean;
   endingCelebration?: EndingCelebrationState | null;
+  defeatDiagnosis?: DefeatDiagnosisState | null;
 }
 
 export interface VictoryRewardCallbacks {
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
   onOpenCamp: () => void;
+  onOpenFormation?: () => void;
+  onOpenUpgrade?: () => void;
   onRematch: () => void;
   onQuitToTitle: () => void;
 }
@@ -46,12 +56,17 @@ export class VictoryRewardModal {
   private readonly summaryEl: HTMLElement;
   private readonly rewardsEl: HTMLElement;
   private readonly bonusNoteEl: HTMLElement;
+  private readonly defeatDiagEl: HTMLElement;
+  private readonly defeatDiagHeadlineEl: HTMLElement;
+  private readonly defeatDiagDetailEl: HTMLElement;
+  private readonly defeatDiagActionBtn: HTMLButtonElement;
   private readonly endingBannerEl: HTMLElement;
   private readonly endingStatsEl: HTMLElement;
   private readonly endingBonusEl: HTMLElement;
   private readonly btnMiniGame: HTMLButtonElement;
   private readonly btnAdAmplify: HTMLButtonElement;
   private readonly btnRematch: HTMLButtonElement;
+  private currentDefeatTier: DefeatDiagnosisState['tier'] | null = null;
   private readonly cleanups: Array<() => void> = [];
 
   constructor(containerEl: HTMLElement, callbacks: VictoryRewardCallbacks) {
@@ -78,6 +93,32 @@ export class VictoryRewardModal {
     const bonusNote = document.createElement('p');
     bonusNote.className = 'arena-result-bonus-note hidden';
     bonusNote.dataset.testid = 'match-result-bonus-note';
+
+    const defeatDiag = document.createElement('div');
+    defeatDiag.className = 'defeat-diagnosis-box hidden';
+    defeatDiag.dataset.testid = 'defeat-diagnosis-box';
+    const defeatDiagHeadline = document.createElement('div');
+    defeatDiagHeadline.className = 'defeat-diagnosis-headline';
+    defeatDiagHeadline.dataset.testid = 'defeat-diagnosis-headline';
+    const defeatDiagDetail = document.createElement('div');
+    defeatDiagDetail.className = 'defeat-diagnosis-detail';
+    defeatDiagDetail.dataset.testid = 'defeat-diagnosis-detail';
+    const defeatDiagBtn = document.createElement('button');
+    defeatDiagBtn.type = 'button';
+    defeatDiagBtn.className = 'arena-primary-btn defeat-diagnosis-btn';
+    defeatDiagBtn.dataset.testid = 'btn-defeat-diagnosis-action';
+    const onDefeatDiagAction = () => {
+      if (this.currentDefeatTier === 'STRATEGY_MISSING' && callbacks.onOpenFormation) {
+        callbacks.onOpenFormation();
+      } else if (callbacks.onOpenUpgrade) {
+        callbacks.onOpenUpgrade();
+      } else {
+        callbacks.onOpenCamp();
+      }
+    };
+    defeatDiagBtn.addEventListener('click', onDefeatDiagAction);
+    this.cleanups.push(() => defeatDiagBtn.removeEventListener('click', onDefeatDiagAction));
+    defeatDiag.append(defeatDiagHeadline, defeatDiagDetail, defeatDiagBtn);
 
     const endingBanner = document.createElement('div');
     endingBanner.className = 'arena-ending-banner hidden';
@@ -153,7 +194,7 @@ export class VictoryRewardModal {
     });
 
     navActions.append(campBtn, rematchBtn, titleBtn);
-    card.append(title, summary, rewards, bonusNote, endingBanner, specialRow, navActions);
+    card.append(title, summary, rewards, bonusNote, defeatDiag, endingBanner, specialRow, navActions);
     overlay.appendChild(card);
     containerEl.appendChild(overlay);
 
@@ -161,6 +202,10 @@ export class VictoryRewardModal {
     this.summaryEl = summary;
     this.rewardsEl = rewards;
     this.bonusNoteEl = bonusNote;
+    this.defeatDiagEl = defeatDiag;
+    this.defeatDiagHeadlineEl = defeatDiagHeadline;
+    this.defeatDiagDetailEl = defeatDiagDetail;
+    this.defeatDiagActionBtn = defeatDiagBtn;
     this.endingBannerEl = endingBanner;
     this.endingStatsEl = endingStats;
     this.endingBonusEl = endingBonus;
@@ -205,11 +250,27 @@ export class VictoryRewardModal {
 
     if (!state.won) {
       this.bonusNoteEl.classList.remove('hidden');
-      this.bonusNoteEl.textContent = '이탈 방지 가드레일: 패배 시 강제 전면 광고 0회 · 참가 보상 30% 지급';
+      this.bonusNoteEl.textContent = '이탈 방지 가드레일: 패배 시 강제 전면 광고 0회 · 참가 보상 45% 지급';
+      const diag = state.defeatDiagnosis;
+      if (diag) {
+        this.currentDefeatTier = diag.tier;
+        this.defeatDiagEl.classList.remove('hidden');
+        this.defeatDiagEl.classList.toggle('is-strategy', diag.tier === 'STRATEGY_MISSING');
+        this.defeatDiagEl.classList.toggle('is-power', diag.tier === 'POWER_GAP');
+        this.defeatDiagHeadlineEl.textContent = diag.headline;
+        this.defeatDiagDetailEl.textContent = diag.detail;
+        this.defeatDiagActionBtn.textContent = diag.actionLabel;
+      } else {
+        this.currentDefeatTier = null;
+        this.defeatDiagEl.classList.add('hidden');
+      }
       this.btnMiniGame.classList.add('hidden');
       this.btnAdAmplify.classList.add('hidden');
       return;
     }
+
+    this.currentDefeatTier = null;
+    this.defeatDiagEl.classList.add('hidden');
 
     if (state.miniGameSummary) {
       this.bonusNoteEl.classList.remove('hidden');

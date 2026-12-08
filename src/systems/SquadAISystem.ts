@@ -177,7 +177,6 @@ export class SquadAISystem {
     const py = config.playerWagonY ?? PLAYER_SPAWN.y;
     const ex = config.enemyWagonX ?? ENEMY_SPAWN.x;
     const ey = config.enemyWagonY ?? ENEMY_SPAWN.y;
-    const enemyLv = Math.max(1, Math.floor(config.stage));
     const playerRoster =
       config.activeSquadIds && config.activeSquadIds.length === 4
         ? config.activeSquadIds
@@ -210,14 +209,12 @@ export class SquadAISystem {
       const gear = isPlayer ? config.playerGear?.[charId] : undefined;
       const lv = isPlayer
         ? Math.max(1, gear?.level ?? config.playerLevels[charId]?.level ?? 1)
-        : enemyLv;
+        : 1;
       const stats = computeSupportStats(charId, lv, u.team, config.stage);
       const weaponMult = isPlayer && gear ? getGearStatMultiplier(gear.weaponRarity) : 1.0;
       const trinketMult = isPlayer && gear ? getGearStatMultiplier(gear.trinketRarity) : 1.0;
-      const scenarioHpMult = isPlayer ? 1.0 : 1 + (scenario.difficultyMult - 1) * 0.55;
-      const scenarioAtkMult = isPlayer ? 1.0 : 1 + (scenario.difficultyMult - 1) * 0.35;
-      const finalHp = Math.round(stats.hp * trinketMult * scenarioHpMult);
-      const finalAtk = Math.round(stats.atk * weaponMult * scenarioAtkMult);
+      const finalHp = Math.round(stats.hp * trinketMult);
+      const finalAtk = Math.round(stats.atk * weaponMult);
       const finalDef = Math.round(stats.def * trinketMult);
 
       const baseX = isPlayer ? px : ex;

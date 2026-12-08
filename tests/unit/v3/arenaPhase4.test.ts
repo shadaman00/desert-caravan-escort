@@ -24,7 +24,7 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
 
   it('calculates win/defeat reward settlement with stage & streak multipliers', () => {
     const winS1 = computeMatchReward(1, 0, true, 1.0);
-    expect(winS1.gold).toBe(150);
+    expect(winS1.gold).toBe(180);
     expect(winS1.gears).toBe(3);
     expect(winS1.steelPlates).toBe(1);
     expect(winS1.trainingTomes).toBe(1);
@@ -32,27 +32,27 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
 
     // Streak capped at 5 (+50% max)
     const winS3Streak6 = computeMatchReward(3, 6, true, 1.0);
-    // base = 150 + 90 = 240; * 1.5 = 360
-    expect(winS3Streak6.gold).toBe(360);
+    // base = 180 + 150 = 330; * 1.5 = 495
+    expect(winS3Streak6.gold).toBe(495);
     expect(winS3Streak6.gears).toBe(4);
     expect(winS3Streak6.chestTier).toBe('rare');
 
-    // Defeat pays 30% gold consolation and resets streak
+    // Defeat pays 45% gold consolation and resets streak
     const lossS2 = computeMatchReward(2, 4, false);
     expect(lossS2.won).toBe(false);
     expect(lossS2.winStreakAfter).toBe(0);
-    expect(lossS2.gold).toBe(Math.floor(195 * 0.3));
+    expect(lossS2.gold).toBe(Math.floor(255 * 0.45));
     expect(lossS2.chestTier).toBeNull();
   });
 
-  it('calculates PRD v3.0 wagon, hero level, promote costs & 30% discount', () => {
-    expect(computeWagonUpgradeCost(1).gold).toBe(90);
+  it('calculates rebalanced wagon, hero level, promote costs & 30% discount', () => {
+    expect(computeWagonUpgradeCost(1).gold).toBe(85);
     expect(computeWagonUpgradeCost(1).steelPlates).toBe(0);
     expect(computeWagonUpgradeCost(5).steelPlates).toBe(1);
-    expect(computeWagonUpgradeCost(1, true).gold).toBe(63);
+    expect(computeWagonUpgradeCost(1, true).gold).toBe(59);
 
-    expect(computeHeroLevelCost(1).gold).toBe(75);
-    expect(computeHeroLevelCost(1, true).gold).toBe(52);
+    expect(computeHeroLevelCost(1).gold).toBe(70);
+    expect(computeHeroLevelCost(1, true).gold).toBe(49);
 
     const p1 = computeHeroPromoteCost(1);
     expect(p1.gears).toBe(3);
@@ -66,16 +66,16 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     const store = createArenaSaveStore(createInitialArenaSaveStateV3());
     expect(store.getState().currencies.gold).toBe(300);
 
-    // Upgrade Armor Lv.1 -> Lv.2 (-90G)
+    // Upgrade Armor Lv.1 -> Lv.2 (-85G)
     expect(store.getState().upgradeWagonArmor()).toBe(true);
     expect(store.getState().wagon.armorLv).toBe(2);
-    expect(store.getState().currencies.gold).toBe(210);
+    expect(store.getState().currencies.gold).toBe(215);
 
-    // Upgrade Tarek Lv.1 -> Lv.2 (-75G)
+    // Upgrade Tarek Lv.1 -> Lv.2 (-70G)
     expect(store.getState().upgradeCharacterLevel('tarek')).toBe(true);
     expect(store.getState().squadGear.tarek.level).toBe(2);
     expect(store.getState().mercenaries.tarek.level).toBe(2);
-    expect(store.getState().currencies.gold).toBe(135);
+    expect(store.getState().currencies.gold).toBe(145);
 
     // Promote Tarek 1★ -> 2★ (-3 gears, -1 tome)
     expect(store.getState().promoteCharacterStar('tarek')).toBe(true);

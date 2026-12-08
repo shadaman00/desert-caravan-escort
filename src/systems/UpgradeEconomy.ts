@@ -42,10 +42,10 @@ export interface ChestRollResult {
 }
 
 /**
- * Pure PRD v3.0 Match Reward Settlement Formula:
- * Gold_win = floor((150 + 45*(K - 1)) * (1 + 0.10 * min(W_streak, 5)))
+ * Rebalanced Match Reward Settlement Formula:
+ * Gold_win = floor((180 + 75*(K - 1)) * (1 + 0.10 * min(W_streak, 5)))
  * Gears_win = 3 + floor(K / 2)
- * Defeat: 30% Gold consolation, 1 gear, 0 items/chests.
+ * Defeat: 45% Gold consolation, 1 gear, 0 items/chests.
  */
 export function computeMatchReward(
   stageTier: number,
@@ -57,13 +57,13 @@ export function computeMatchReward(
   const safeMult = Math.max(0.5, bonusMult);
 
   if (!won) {
-    const baseLossRef = Math.floor(150 + 45 * (k - 1));
+    const baseLossRef = Math.floor(180 + 75 * (k - 1));
     return {
       won: false,
       stagePlayed: k,
       winStreakAfter: 0,
       bonusMult: 1.0,
-      gold: Math.max(1, Math.floor(baseLossRef * 0.3)),
+      gold: Math.max(1, Math.floor(baseLossRef * 0.45)),
       gears: 1,
       steelPlates: 0,
       trainingTomes: 0,
@@ -73,7 +73,7 @@ export function computeMatchReward(
 
   const clampedStreak = Math.max(0, Math.min(5, Math.floor(winStreak)));
   const streakMult = 1 + 0.1 * clampedStreak;
-  const baseWinGold = Math.floor((150 + 45 * (k - 1)) * streakMult);
+  const baseWinGold = Math.floor((180 + 75 * (k - 1)) * streakMult);
   const gold = Math.floor(baseWinGold * safeMult);
   const baseGears = 3 + Math.floor(k / 2);
   const gears = Math.max(1, Math.floor(baseGears * (safeMult > 1 ? Math.max(1, safeMult * 0.75) : 1)));
@@ -95,7 +95,7 @@ export function computeMatchReward(
 }
 
 /**
- * Wagon 3-part upgrade cost: floor(90 * 1.24^(L-1)) Gold + steelPlates every 5 levels.
+ * Wagon 3-part upgrade cost: floor(85 * 1.16^(L-1)) Gold + steelPlates every 5 levels.
  */
 export function computeWagonUpgradeCost(
   currentLevel: number,
@@ -105,14 +105,14 @@ export function computeWagonUpgradeCost(
   if (lv >= MAX_UPGRADE_LEVEL) {
     return { gold: 0, steelPlates: 0, maxed: true };
   }
-  const baseGold = Math.floor(90 * Math.pow(1.24, lv - 1));
+  const baseGold = Math.floor(85 * Math.pow(1.16, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
   const steelPlates = lv % 5 === 0 ? Math.max(1, Math.floor(lv / 5)) : 0;
   return { gold, steelPlates, maxed: false };
 }
 
 /**
- * Hero level-up cost: floor(75 * 1.22^(L-1)) Gold.
+ * Hero level-up cost: floor(70 * 1.15^(L-1)) Gold.
  */
 export function computeHeroLevelCost(
   currentLevel: number,
@@ -122,7 +122,7 @@ export function computeHeroLevelCost(
   if (lv >= MAX_UPGRADE_LEVEL) {
     return { gold: 0, steelPlates: 0, maxed: true };
   }
-  const baseGold = Math.floor(75 * Math.pow(1.22, lv - 1));
+  const baseGold = Math.floor(70 * Math.pow(1.15, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
   return { gold, steelPlates: 0, maxed: false };
 }

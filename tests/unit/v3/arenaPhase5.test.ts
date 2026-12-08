@@ -109,16 +109,16 @@ describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity, Rewarded Ad & Synth Cues'
     expect(store.getState().currencies.unopenedChests.rare).toBe(1);
     expect(store.getState().monetization.totalRewardedWatched).toBe(1);
 
-    // Ad 30% discount reduces Lv.1 armor upgrade from 90G to 63G
+    // Ad 30% discount reduces Lv.1 armor upgrade from 85G to 59G
     expect(store.getState().activateUpgradeDiscount()).toBe(true);
-    expect(computeWagonUpgradeCost(1, store.getState().matchStats.discountActive).gold).toBe(63);
+    expect(computeWagonUpgradeCost(1, store.getState().matchStats.discountActive).gold).toBe(59);
     expect(store.getState().upgradeWagonArmor()).toBe(true);
-    expect(store.getState().currencies.gold).toBe(237);
+    expect(store.getState().currencies.gold).toBe(241);
 
     // Apply mini-game bonus onto settled win reward
     const baseReward = computeMatchReward(1, 0, true);
     const bonus = store.getState().applyMiniGameBonus(baseReward, evaluateClockworkCut(3));
-    expect(bonus.addedGold).toBe(Math.floor(150 * 2.5) - 150);
+    expect(bonus.addedGold).toBe(Math.floor(180 * 2.5) - 180);
     expect(bonus.addedChest).toBe('rare');
 
     // Defeat ad rule remains 0 forced interstitials

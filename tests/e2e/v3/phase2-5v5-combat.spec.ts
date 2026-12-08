@@ -143,6 +143,6 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     const resetSnap = await readSnapshot(page);
     expect(resetSnap.scene).toBe('MATCH');
     expect(resetSnap.enemyWagonHp).toBe(2460);
-    expect(resetSnap.playerWagonHp).toBe(1200);
+    expect(resetSnap.playerWagonHp).toBe(1350);
   });
 });

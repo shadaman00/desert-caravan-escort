@@ -167,8 +167,15 @@ export const ELEMENT_COUNTER_MAP: Record<ElementType, ElementType> = {
   OASIS: 'SUN',
 };
 
-export const COUNTER_ADVANTAGE_MULT = 1.3;
-export const COUNTER_DISADVANTAGE_MULT = 0.85;
+export const COUNTER_ADVANTAGE_MULT = 1.38;
+export const COUNTER_DISADVANTAGE_MULT = 0.78;
+
+export const ESCORT_HP_MULTS: readonly number[] = [
+  0.85, 1.05, 1.3, 1.6, 1.95, 2.35, 2.8, 3.3, 3.85, 4.45,
+];
+export const ESCORT_ATK_MULTS: readonly number[] = [
+  0.72, 0.88, 1.06, 1.26, 1.48, 1.72, 1.98, 2.26, 2.56, 2.9,
+];
 
 export function computeElementCounterMult(
   attacker: ElementType,
@@ -280,14 +287,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_TAREK',
     colorHex: '#E53935',
     radiusPx: 18,
-    baseHp: 420,
-    hpPerLv: 38,
-    baseAtk: 24,
-    atkPerLv: 3,
+    baseHp: 460,
+    hpPerLv: 56,
+    baseAtk: 25,
+    atkPerLv: 4.0,
     baseDef: 16,
     defPerLv: 1.5,
-    moveSpeed: 112,
-    attackRangePx: 42,
+    moveSpeed: 124,
+    attackRangePx: 48,
     attackCooldownSec: 0.95,
     skillName: '방패 충격파',
     skillCooldownSec: 7.0,
@@ -302,14 +309,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_SERA',
     colorHex: '#43A047',
     radiusPx: 18,
-    baseHp: 260,
-    hpPerLv: 22,
-    baseAtk: 26,
-    atkPerLv: 3.5,
+    baseHp: 280,
+    hpPerLv: 32,
+    baseAtk: 28,
+    atkPerLv: 4.8,
     baseDef: 8,
     defPerLv: 0.8,
-    moveSpeed: 118,
-    attackRangePx: 220,
+    moveSpeed: 136,
+    attackRangePx: 245,
     attackCooldownSec: 0.8,
     skillName: '관통 속사',
     skillCooldownSec: 6.0,
@@ -324,14 +331,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_ZARA',
     colorHex: '#8E24AA',
     radiusPx: 18,
-    baseHp: 250,
-    hpPerLv: 21,
-    baseAtk: 24,
-    atkPerLv: 3.2,
+    baseHp: 270,
+    hpPerLv: 30,
+    baseAtk: 27,
+    atkPerLv: 4.5,
     baseDef: 8,
     defPerLv: 0.8,
-    moveSpeed: 108,
-    attackRangePx: 180,
+    moveSpeed: 126,
+    attackRangePx: 205,
     attackCooldownSec: 1.1,
     skillName: '열사 모래폭풍',
     skillCooldownSec: 8.0,
@@ -346,14 +353,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_LILI',
     colorHex: '#FDD835',
     radiusPx: 18,
-    baseHp: 270,
-    hpPerLv: 24,
-    baseAtk: 14,
-    atkPerLv: 2,
+    baseHp: 300,
+    hpPerLv: 36,
+    baseAtk: 17,
+    atkPerLv: 2.8,
     baseDef: 9,
     defPerLv: 1,
-    moveSpeed: 114,
-    attackRangePx: 190,
+    moveSpeed: 132,
+    attackRangePx: 210,
     attackCooldownSec: 1.05,
     skillName: '태양빛 치유파',
     skillCooldownSec: 6.5,
@@ -368,14 +375,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_HARUN',
     colorHex: '#f59e0b',
     radiusPx: 18,
-    baseHp: 310,
-    hpPerLv: 28,
-    baseAtk: 22,
-    atkPerLv: 2.8,
+    baseHp: 340,
+    hpPerLv: 42,
+    baseAtk: 24,
+    atkPerLv: 3.8,
     baseDef: 11,
     defPerLv: 1.1,
-    moveSpeed: 115,
-    attackRangePx: 150,
+    moveSpeed: 130,
+    attackRangePx: 170,
     attackCooldownSec: 0.95,
     skillName: '황금 보급·모래지뢰',
     skillCooldownSec: 7.5,
@@ -390,14 +397,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_NADIA',
     colorHex: '#14b8a6',
     radiusPx: 17,
-    baseHp: 255,
-    hpPerLv: 22,
-    baseAtk: 31,
-    atkPerLv: 4.0,
+    baseHp: 275,
+    hpPerLv: 32,
+    baseAtk: 33,
+    atkPerLv: 5.4,
     baseDef: 7,
     defPerLv: 0.7,
-    moveSpeed: 142,
-    attackRangePx: 46,
+    moveSpeed: 154,
+    attackRangePx: 50,
     attackCooldownSec: 0.65,
     skillName: '질풍 쌍단검 난무',
     skillCooldownSec: 5.5,
@@ -412,14 +419,14 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     assetKey: 'CHAR_AZIZ',
     colorHex: '#0ea5e9',
     radiusPx: 18,
-    baseHp: 285,
-    hpPerLv: 25,
-    baseAtk: 20,
-    atkPerLv: 2.6,
+    baseHp: 310,
+    hpPerLv: 38,
+    baseAtk: 22,
+    atkPerLv: 3.6,
     baseDef: 11,
     defPerLv: 1.1,
-    moveSpeed: 110,
-    attackRangePx: 185,
+    moveSpeed: 128,
+    attackRangePx: 205,
     attackCooldownSec: 1.05,
     skillName: '수류 약화 결계',
     skillCooldownSec: 7.2,
@@ -499,7 +506,7 @@ export function getStageEnemyScout(stage: number): StageEnemyScoutInfo {
     ],
     recommendedCounter,
     recommendedTurret: spec.recommendedTurret,
-    hint: `코어 [${coreIcons}] 약점 → ${weakIcons}(+30%) · [${spec.linkName}]`,
+    hint: `코어 [${coreIcons}] 약점 → ${weakIcons}(+38%) · [${spec.linkName}]`,
   };
 }
 
@@ -530,7 +537,7 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
     type: 'HARPOON',
     name: '고대 작살포',
     atk: 44,
-    atkPerLv: 5,
+    atkPerLv: 7.2,
     cooldownSec: 0.8,
     rangePx: 360,
     projSpeed: Math.round(560 * PROJECTILE_SPEED_SCALE),
@@ -543,7 +550,7 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
     type: 'LASER',
     name: '열선 레이저',
     atk: 23.4,
-    atkPerLv: 3.42,
+    atkPerLv: 2.5,
     cooldownSec: 0.45,
     rangePx: 320,
     projSpeed: Math.round(840 * PROJECTILE_SPEED_SCALE),
@@ -556,7 +563,7 @@ export const WAGON_TURRET_COMBAT_SPECS: Record<WagonTurretType, WagonTurretComba
     type: 'MORTAR',
     name: '화염 박격포',
     atk: 74,
-    atkPerLv: 8,
+    atkPerLv: 12.0,
     cooldownSec: 1.35,
     rangePx: 390,
     projSpeed: Math.round(430 * PROJECTILE_SPEED_SCALE),
@@ -670,21 +677,28 @@ export function computeSupportStats(
   stage = 1
 ): ComputedSupportStats {
   const spec = SUPPORT_UNIT_SPECS[id];
+
+  if (team === 'ENEMY') {
+    const idx = Math.max(0, Math.floor(stage) - 1);
+    const hpMult =
+      idx < ESCORT_HP_MULTS.length
+        ? ESCORT_HP_MULTS[idx]
+        : ESCORT_HP_MULTS[ESCORT_HP_MULTS.length - 1] + (idx - (ESCORT_HP_MULTS.length - 1)) * 0.65;
+    const atkMult =
+      idx < ESCORT_ATK_MULTS.length
+        ? ESCORT_ATK_MULTS[idx]
+        : ESCORT_ATK_MULTS[ESCORT_ATK_MULTS.length - 1] + (idx - (ESCORT_ATK_MULTS.length - 1)) * 0.35;
+    return {
+      hp: Math.round(spec.baseHp * hpMult),
+      atk: Math.round(spec.baseAtk * atkMult),
+      def: Math.round(spec.baseDef * atkMult),
+    };
+  }
+
   const lv = Math.max(1, Math.floor(level));
   const rawHp = spec.baseHp + (lv - 1) * spec.hpPerLv;
   const rawAtk = spec.baseAtk + (lv - 1) * spec.atkPerLv;
   const rawDef = spec.baseDef + (lv - 1) * spec.defPerLv;
-
-  if (team === 'ENEMY') {
-    const safeStage = Math.max(1, Math.floor(stage));
-    const stageHpMult = safeStage === 1 ? 0.85 : 0.85 + (safeStage - 1) * 0.13;
-    const stageAtkMult = safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.11;
-    return {
-      hp: Math.round(rawHp * stageHpMult),
-      atk: Math.round(rawAtk * stageAtkMult),
-      def: Math.round(rawDef * stageHpMult),
-    };
-  }
 
   return {
     hp: Math.round(rawHp),

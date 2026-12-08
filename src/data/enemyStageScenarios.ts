@@ -102,7 +102,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT1',
     actTitle: '1부: 각성의 사막',
     wagonName: '붉은 협곡 약탈 기함',
-    difficultyMult: 1.35,
+    difficultyMult: 1.25,
     arenaMapId: 'ARENA_CANYON',
     coreElements: ['WIND'],
     weakElements: ['STEEL'],
@@ -131,7 +131,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT1',
     actTitle: '1부: 각성의 사막',
     wagonName: '신기루 오아시스 수송함',
-    difficultyMult: 1.75,
+    difficultyMult: 1.55,
     arenaMapId: 'ARENA_OASIS',
     coreElements: ['OASIS'],
     weakElements: ['SAND'],
@@ -158,7 +158,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT2',
     actTitle: '2부: 열사의 격돌',
     wagonName: '태양열 공성 화염차',
-    difficultyMult: 2.25,
+    difficultyMult: 1.95,
     arenaMapId: 'ARENA_CANYON',
     coreElements: ['SUN'],
     weakElements: ['OASIS'],
@@ -185,7 +185,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT2',
     actTitle: '2부: 열사의 격돌',
     wagonName: '철갑 전갈 중장갑차',
-    difficultyMult: 2.85,
+    difficultyMult: 2.45,
     arenaMapId: 'ARENA_TEMPLE',
     coreElements: ['STEEL'],
     weakElements: ['SUN'],
@@ -213,7 +213,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT2',
     actTitle: '2부: 열사의 격돌',
     wagonName: '쌍두 모래폭풍 요새',
-    difficultyMult: 3.6,
+    difficultyMult: 3.05,
     arenaMapId: 'ARENA_OASIS',
     coreElements: ['WIND', 'SUN'],
     weakElements: ['STEEL', 'OASIS'],
@@ -243,7 +243,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT3',
     actTitle: '3부: 오행의 심판',
     wagonName: '황금 신기루 왕실 마차',
-    difficultyMult: 4.5,
+    difficultyMult: 4.65,
     arenaMapId: 'ARENA_OASIS',
     coreElements: ['STEEL', 'OASIS'],
     weakElements: ['SUN', 'SAND'],
@@ -254,7 +254,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     coreSupportSlotIdx: 2,
     linkBreakKillsRequired: 1,
     wagonDmgReduction: 0.2,
-    wagonAtkBonusMult: 1.2,
+    wagonAtkBonusMult: 1.35,
     critDmgMult: 1.55,
     fireRateMult: 1.15,
     linkDesc: '강철(金)+오아시스(水) 복합 상생: 치명타 피해 1.55×, 쿨타임 -15%, 15초마다 12% 보호막',
@@ -272,7 +272,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT3',
     actTitle: '3부: 오행의 심판',
     wagonName: '심연의 열토 파쇄차',
-    difficultyMult: 5.6,
+    difficultyMult: 5.9,
     arenaMapId: 'ARENA_CANYON',
     coreElements: ['SUN', 'SAND'],
     weakElements: ['OASIS', 'WIND'],
@@ -283,7 +283,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     coreSupportSlotIdx: 3,
     linkBreakKillsRequired: 1,
     wagonDmgReduction: 0.22,
-    wagonAtkBonusMult: 1.24,
+    wagonAtkBonusMult: 1.42,
     armorPenBonus: 0.25,
     linkDesc: '태양→모래→강철 3원소 연쇄 상생: 12초마다 전방 지진(1.2s 기절) 후 용암 박격포 집중 포격',
     gimmickKind: 'ABYSS_EARTHQUAKE_COMBO',
@@ -300,7 +300,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT3',
     actTitle: '3부: 오행의 심판',
     wagonName: '고대 태양신전 근위 기함',
-    difficultyMult: 7.0,
+    difficultyMult: 6.4,
     arenaMapId: 'ARENA_TEMPLE',
     coreElements: ['SUN', 'SAND', 'STEEL', 'OASIS'],
     weakElements: ['OASIS', 'WIND', 'SUN', 'SAND'],
@@ -313,7 +313,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     coreSupportSlotIdx: 2,
     linkBreakKillsRequired: 1,
     wagonDmgReduction: 0.24,
-    wagonAtkBonusMult: 1.25,
+    wagonAtkBonusMult: 1.48,
     critChanceBonus: 0.15,
     fireRateMult: 1.2,
     linkDesc: '체력 50% 이하 진입 시 15초마다 코어 속성 시계방향 로테이션 + 3종 포탑 순환 스위칭',
@@ -331,7 +331,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     act: 'ACT3',
     actTitle: '3부: 오행의 심판 · 최종 보스',
     wagonName: '태초의 아포피스 오행 패왕차',
-    difficultyMult: 9.0,
+    difficultyMult: 9.2,
     arenaMapId: 'ARENA_TEMPLE',
     coreElements: ['WIND', 'SUN', 'SAND', 'STEEL', 'OASIS'],
     weakElements: ['STEEL', 'OASIS', 'WIND', 'SUN', 'SAND'],
@@ -343,7 +343,7 @@ export const STAGE_SPECS: readonly EnemyStageScenarioSpec[] = [
     coreSupportSlotIdx: 0,
     linkBreakKillsRequired: 2,
     wagonDmgReduction: 0.15,
-    wagonAtkBonusMult: 1.25,
+    wagonAtkBonusMult: 1.55,
     critChanceBonus: 0.18,
     fireRateMult: 1.22,
     armorPenBonus: 0.25,
@@ -383,11 +383,11 @@ export function computeMultiCoreCounterMult(
   const targetCounter = ELEMENT_COUNTER_MAP_LOCAL[attackerEl];
   for (let i = 0; i < coreElements.length; i++) {
     if (coreElements[i] === targetCounter) {
-      return 1.3;
+      return 1.38;
     }
   }
   if (coreElements.length === 1 && ELEMENT_COUNTER_MAP_LOCAL[coreElements[0]] === attackerEl) {
-    return 0.85;
+    return 0.78;
   }
   return 1.0;
 }

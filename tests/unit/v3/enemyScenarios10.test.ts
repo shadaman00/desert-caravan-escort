@@ -46,27 +46,27 @@ describe('10-Stage Enemy Wagon Scenario System (PRD Lv.1 - Lv.10)', () => {
     expect(getStageScenarioSpec(1).arenaMapId).toBe('ARENA_TEMPLE');
     expect(getStageScenarioSpec(2).arenaMapId).toBe('ARENA_CANYON');
     expect(getStageScenarioSpec(3).arenaMapId).toBe('ARENA_OASIS');
-    expect(getStageScenarioSpec(10).difficultyMult).toBeCloseTo(9.0, 2);
+    expect(getStageScenarioSpec(10).difficultyMult).toBeCloseTo(9.2, 2);
     expect(getStageScenarioSpec(10).coreElements).toHaveLength(5);
     expect(computeEnemyScenarioWagonHp(10)).toBeGreaterThan(computeEnemyScenarioWagonHp(1) * 8);
     expect(computeEnemyScenarioWagonDef(10)).toBeGreaterThan(computeEnemyScenarioWagonDef(1));
   });
 
   it('computes multi-core counter multipliers across single, dual, quad, and penta cores', () => {
-    // Single core (SAND): WIND counters (+30%), OASIS resisted (-15%), STEEL neutral (1.0)
-    expect(computeMultiCoreCounterMult('WIND', ['SAND'])).toBeCloseTo(1.3, 4);
-    expect(computeMultiCoreCounterMult('OASIS', ['SAND'])).toBeCloseTo(0.85, 4);
+    // Single core (SAND): WIND counters (+38%), OASIS resisted (-22%), STEEL neutral (1.0)
+    expect(computeMultiCoreCounterMult('WIND', ['SAND'])).toBeCloseTo(1.38, 4);
+    expect(computeMultiCoreCounterMult('OASIS', ['SAND'])).toBeCloseTo(0.78, 4);
     expect(computeMultiCoreCounterMult('STEEL', ['SAND'])).toBeCloseTo(1.0, 4);
 
-    // Dual core (WIND + SUN): STEEL counters WIND (+30%), OASIS counters SUN (+30%)
-    expect(computeMultiCoreCounterMult('STEEL', ['WIND', 'SUN'])).toBeCloseTo(1.3, 4);
-    expect(computeMultiCoreCounterMult('OASIS', ['WIND', 'SUN'])).toBeCloseTo(1.3, 4);
+    // Dual core (WIND + SUN): STEEL counters WIND (+38%), OASIS counters SUN (+38%)
+    expect(computeMultiCoreCounterMult('STEEL', ['WIND', 'SUN'])).toBeCloseTo(1.38, 4);
+    expect(computeMultiCoreCounterMult('OASIS', ['WIND', 'SUN'])).toBeCloseTo(1.38, 4);
     expect(computeMultiCoreCounterMult('SAND', ['WIND', 'SUN'])).toBeCloseTo(1.0, 4);
 
-    // Penta core (Lv.10 all 5 elements): every element hits a weakness (+30%)
+    // Penta core (Lv.10 all 5 elements): every element hits a weakness (+38%)
     const penta = getStageScenarioSpec(10).coreElements;
     for (const el of ['SUN', 'SAND', 'STEEL', 'OASIS', 'WIND'] as const) {
-      expect(computeMultiCoreCounterMult(el, penta)).toBeCloseTo(1.3, 4);
+      expect(computeMultiCoreCounterMult(el, penta)).toBeCloseTo(1.38, 4);
     }
   });
 
