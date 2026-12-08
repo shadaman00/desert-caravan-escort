@@ -362,9 +362,19 @@ export class ArenaRenderer {
       );
     }
 
-    // Tier-3 Formation Combo ([태양 오행진]) 5-Element Arena Magic Circle
+    // Tier-3 Formation Combo ([태양 오행진]) Mobile Magic Circle centered on Player Wagon
     if (synMods && synMods.comboActiveRemainSec > 0) {
-      this.drawFormationComboDomain(ctx, frame.mapSpec, frame.elapsedSec, synMods.comboActiveRemainSec);
+      const domainX = synMods.comboCenterX || frame.playerWagon.x;
+      const domainY = synMods.comboCenterY || frame.playerWagon.y;
+      const domainR = synMods.comboRadiusPx || 250;
+      this.drawFormationComboDomain(
+        ctx,
+        domainX,
+        domainY,
+        domainR,
+        frame.elapsedSec,
+        synMods.comboActiveRemainSec
+      );
     }
 
     // Enemy Wagon Core <-> Core Support Link Tether
@@ -1472,13 +1482,12 @@ export class ArenaRenderer {
 
   private drawFormationComboDomain(
     ctx: CanvasRenderingContext2D,
-    mapSpec: ArenaMapSpec,
+    cx: number,
+    cy: number,
+    radius: number,
     elapsedSec: number,
     remainSec: number
   ): void {
-    const cx = mapSpec.centralObjective.x;
-    const cy = mapSpec.centralObjective.y;
-    const radius = 250;
     const pulse = Math.min(1, remainSec / 0.5) * (0.28 + 0.06 * Math.sin(elapsedSec * 5));
 
     ctx.save();

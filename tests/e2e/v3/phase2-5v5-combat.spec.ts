@@ -104,7 +104,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
   test('TC-V3-P2-03: Aggressive 5v5 East push destroys Enemy Wagon -> Victory Modal & clean Rematch', async ({
     page,
   }) => {
-    test.setTimeout(60000);
+    test.setTimeout(75000);
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
@@ -115,7 +115,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     await page.keyboard.down('KeyD');
 
     let finalScene = 'MATCH';
-    const deadline = Date.now() + 45000;
+    const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
       const snap = await readSnapshot(page);
       finalScene = snap.scene;

@@ -4,6 +4,9 @@ import {
   CHARACTER_ELEMENT_MAP,
   ELEMENT_ORDER,
   ELEMENT_SYNERGY_PAIRS,
+  ENEMY_LINK_BREAK_DEF_REDUCTION,
+  ENEMY_LINK_BREAK_VULN_DURATION_SEC,
+  FORMATION_COMBO_RADIUS_PX,
   FORMATION_COMBO_SPEC,
   PAIR_LINK_SKILL_SPECS,
   SOLO_RESONANCE_SPECS,
@@ -90,6 +93,9 @@ export interface SynergyModifiers {
   comboActiveRemainSec: number;
   comboAllyAtkSpeedMult: number;
   comboEnemyDefReduction: number;
+  comboCenterX: number;
+  comboCenterY: number;
+  comboRadiusPx: number;
   enemyCoreElement: ElementType;
   enemyCoreElements: ElementType[];
   enemyCoreRotationRemainSec: number;
@@ -107,6 +113,8 @@ export interface SynergyModifiers {
   enemyLinkName: string;
   enemyLinkActive: boolean;
   enemyLinkBroken: boolean;
+  enemyLinkBreakVulnRemainSec: number;
+  enemyLinkBreakDefReduction: number;
   enemyCoreSupportUnitId: string | null;
   enemyWagonDmgReduction: number;
   enemyWagonAtkMult: number;
@@ -317,6 +325,9 @@ export class SynergySystem {
     comboActiveRemainSec: 0,
     comboAllyAtkSpeedMult: 1.0,
     comboEnemyDefReduction: 0,
+    comboCenterX: 0,
+    comboCenterY: 0,
+    comboRadiusPx: FORMATION_COMBO_RADIUS_PX,
     enemyCoreElement: 'SAND',
     enemyCoreElements: ['SAND'],
     enemyCoreRotationRemainSec: 0,
@@ -334,6 +345,8 @@ export class SynergySystem {
     enemyLinkName: '사막 외피',
     enemyLinkActive: false,
     enemyLinkBroken: false,
+    enemyLinkBreakVulnRemainSec: 0,
+    enemyLinkBreakDefReduction: 0,
     enemyCoreSupportUnitId: null,
     enemyWagonDmgReduction: 0,
     enemyWagonAtkMult: 1.0,
@@ -394,6 +407,9 @@ export class SynergySystem {
     this.modifiers.comboActiveRemainSec = 0;
     this.modifiers.comboAllyAtkSpeedMult = 1.0;
     this.modifiers.comboEnemyDefReduction = 0;
+    this.modifiers.comboCenterX = 0;
+    this.modifiers.comboCenterY = 0;
+    this.modifiers.comboRadiusPx = FORMATION_COMBO_RADIUS_PX;
     this.modifiers.enemyCoreElement = 'SAND';
     this.modifiers.enemyCoreElements = ['SAND'];
     this.modifiers.enemyCoreRotationRemainSec = 0;
@@ -411,6 +427,8 @@ export class SynergySystem {
     this.modifiers.enemyLinkName = '사막 외피';
     this.modifiers.enemyLinkActive = false;
     this.modifiers.enemyLinkBroken = false;
+    this.modifiers.enemyLinkBreakVulnRemainSec = 0;
+    this.modifiers.enemyLinkBreakDefReduction = 0;
     this.modifiers.enemyCoreSupportUnitId = null;
     this.modifiers.enemyWagonDmgReduction = 0;
     this.modifiers.enemyWagonAtkMult = 1.0;
@@ -483,6 +501,8 @@ export class SynergySystem {
         : Boolean(coreUnit && coreUnit.alive);
     this.modifiers.enemyLinkActive = active;
     this.modifiers.enemyLinkBroken = !active;
+    this.modifiers.enemyLinkBreakVulnRemainSec = 0;
+    this.modifiers.enemyLinkBreakDefReduction = 0;
     this.applyEnemyLinkModifiers(active);
   }
 
@@ -503,6 +523,8 @@ export class SynergySystem {
       if (this.modifiers.enemyEscortsDeadCount >= this.modifiers.enemyLinkRequiredKills) {
         this.modifiers.enemyLinkActive = false;
         this.modifiers.enemyLinkBroken = true;
+        this.modifiers.enemyLinkBreakVulnRemainSec = ENEMY_LINK_BREAK_VULN_DURATION_SEC;
+        this.modifiers.enemyLinkBreakDefReduction = ENEMY_LINK_BREAK_DEF_REDUCTION;
         this.applyEnemyLinkModifiers(false);
         return true;
       }
@@ -514,13 +536,15 @@ export class SynergySystem {
     ) {
       this.modifiers.enemyLinkActive = false;
       this.modifiers.enemyLinkBroken = true;
+      this.modifiers.enemyLinkBreakVulnRemainSec = ENEMY_LINK_BREAK_VULN_DURATION_SEC;
+      this.modifiers.enemyLinkBreakDefReduction = ENEMY_LINK_BREAK_DEF_REDUCTION;
       this.applyEnemyLinkModifiers(false);
       return true;
     }
     return false;
   }
 
-  public tryActivateFormationCombo(): boolean {
+  public tryActivateFormationCombo(playerWagon?: Readonly<WagonState>): boolean {
     if (
       this.modifiers.comboActiveRemainSec > 0 ||
       this.modifiers.comboGauge < 100 ||
@@ -532,6 +556,11 @@ export class SynergySystem {
     this.modifiers.comboActiveRemainSec = FORMATION_COMBO_SPEC.durationSec;
     this.modifiers.comboAllyAtkSpeedMult = FORMATION_COMBO_SPEC.allyAtkSpeedMult;
     this.modifiers.comboEnemyDefReduction = FORMATION_COMBO_SPEC.enemyDefReduction;
+    if (playerWagon) {
+      this.modifiers.comboCenterX = playerWagon.x;
+      this.modifiers.comboCenterY = playerWagon.y;
+      this.modifiers.comboRadiusPx = FORMATION_COMBO_RADIUS_PX;
+    }
     this.modifiers.totalTriggersCount += 1;
     this.modifiers.triggeredThisFrame = true;
     return true;
@@ -588,6 +617,15 @@ export class SynergySystem {
         if (this.modifiers.comboActiveRemainSec <= 0) {
           this.modifiers.comboAllyAtkSpeedMult = 1.0;
           this.modifiers.comboEnemyDefReduction = 0;
+        }
+      }
+      if (this.modifiers.enemyLinkBreakVulnRemainSec > 0) {
+        this.modifiers.enemyLinkBreakVulnRemainSec = Math.max(
+          0,
+          this.modifiers.enemyLinkBreakVulnRemainSec - dtSec
+        );
+        if (this.modifiers.enemyLinkBreakVulnRemainSec <= 0) {
+          this.modifiers.enemyLinkBreakDefReduction = 0;
         }
       }
       if (this.modifiers.guardianBlessingRemainSec > 0) {
@@ -652,6 +690,13 @@ export class SynergySystem {
         coreAlive = u.alive;
       }
     }
+    if (this.modifiers.comboActiveRemainSec > 0) {
+      this.modifiers.comboCenterX = playerWagon.x;
+      this.modifiers.comboCenterY = playerWagon.y;
+      this.modifiers.comboRadiusPx = FORMATION_COMBO_RADIUS_PX;
+    }
+
+    const wasLinkBroken = this.modifiers.enemyLinkBroken;
     this.modifiers.enemyEscortsDeadCount = deadEnemyCount;
     if (this.modifiers.enemyLinkRequiredKills >= 2) {
       const linkNow = deadEnemyCount < this.modifiers.enemyLinkRequiredKills;
@@ -662,6 +707,10 @@ export class SynergySystem {
       this.modifiers.enemyLinkActive = coreAlive;
       this.modifiers.enemyLinkBroken = !coreAlive;
       this.applyEnemyLinkModifiers(coreAlive);
+    }
+    if (!wasLinkBroken && this.modifiers.enemyLinkBroken) {
+      this.modifiers.enemyLinkBreakVulnRemainSec = ENEMY_LINK_BREAK_VULN_DURATION_SEC;
+      this.modifiers.enemyLinkBreakDefReduction = ENEMY_LINK_BREAK_DEF_REDUCTION;
     }
 
     if (dtSec > 0 && this.modifiers.enemyCoreExposedRemainSec > 0) {

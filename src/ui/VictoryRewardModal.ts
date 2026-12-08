@@ -250,7 +250,7 @@ export class VictoryRewardModal {
 
     if (!state.won) {
       this.bonusNoteEl.classList.remove('hidden');
-      this.bonusNoteEl.textContent = '이탈 방지 가드레일: 패배 시 강제 전면 광고 0회 · 참가 보상 45% 지급';
+      this.bonusNoteEl.textContent = '이탈 방지 가드레일: 패배 시 강제 전면 광고 0회 · 참가 보상 35% 지급';
       const diag = state.defeatDiagnosis;
       if (diag) {
         this.currentDefeatTier = diag.tier;

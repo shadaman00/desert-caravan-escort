@@ -28,6 +28,7 @@ import {
   type AdTier,
 } from '@/systems/AdTierManager';
 import {
+  computeGrowthLevelCap,
   computeHeroLevelCost,
   computeHeroPromoteCost,
   computeMatchReward,
@@ -101,6 +102,7 @@ export interface ArenaSaveStateV3 {
   squadGear: Record<CharacterId, SquadGearRecord>;
   matchStats: {
     currentStage: number;
+    highestUnlockedStage: number;
     winsCount: number;
     lossesCount: number;
     totalMatches: number;
@@ -175,6 +177,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
     },
     matchStats: {
       currentStage: 1,
+      highestUnlockedStage: 1,
       winsCount: 0,
       lossesCount: 0,
       totalMatches: 0,
@@ -305,6 +308,17 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     sanitizedStars[ch] = Math.min(MAX_STAR_TIER, clampInt(stars[ch], 1, 1));
   }
 
+  const migratedStage = clampInt(stats.currentStage, 1, 1);
+  const migratedEndless = clampInt(stats.bestEndlessStage, 0, 0);
+  const migratedCleared = Boolean(stats.campaignCleared);
+  const migratedHighestUnlocked = Math.max(
+    1,
+    clampInt(stats.highestUnlockedStage, 1, 1),
+    migratedStage,
+    migratedEndless,
+    migratedCleared ? 11 : 1
+  );
+
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION_V3,
     currencies: {
@@ -335,7 +349,8 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     starTiers: sanitizedStars,
     squadGear,
     matchStats: {
-      currentStage: clampInt(stats.currentStage, 1, 1),
+      currentStage: migratedStage,
+      highestUnlockedStage: migratedHighestUnlocked,
       winsCount: clampInt(stats.winsCount, 0, 0),
       lossesCount: clampInt(stats.lossesCount, 0, 0),
       totalMatches: clampInt(stats.totalMatches, 0, 0),
@@ -352,8 +367,8 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
         DAILY_FREE_SUPPLY_CHESTS,
         clampInt(stats.dailyFreeChestsRemaining, DAILY_FREE_SUPPLY_CHESTS, 0)
       ),
-      campaignCleared: Boolean(stats.campaignCleared),
-      bestEndlessStage: clampInt(stats.bestEndlessStage, 0, 0),
+      campaignCleared: migratedCleared,
+      bestEndlessStage: migratedEndless,
     },
     selectedMapId: sanitizeMapSelection(obj.selectedMapId),
     monetization: {
@@ -614,6 +629,9 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
             matchStats: {
               ...s.matchStats,
               currentStage: reward.won ? s.matchStats.currentStage + 1 : s.matchStats.currentStage,
+              highestUnlockedStage: reward.won
+                ? Math.max(s.matchStats.highestUnlockedStage, playedStage + 1)
+                : s.matchStats.highestUnlockedStage,
               winsCount: s.matchStats.winsCount + (reward.won ? 1 : 0),
               lossesCount: s.matchStats.lossesCount + (reward.won ? 0 : 1),
               totalMatches: s.matchStats.totalMatches + 1,
@@ -626,9 +644,18 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       upgradeWagonArmor: () => {
         const s = get();
-        const cost = computeWagonUpgradeCost(s.wagon.armorLv, s.matchStats.discountActive);
+        const cap = computeGrowthLevelCap(
+          s.matchStats.highestUnlockedStage,
+          s.matchStats.campaignCleared
+        );
+        const cost = computeWagonUpgradeCost(
+          s.wagon.armorLv,
+          s.matchStats.discountActive,
+          cap
+        );
         if (
           cost.maxed ||
+          cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
           s.currencies.steelPlates < cost.steelPlates
         ) {
@@ -655,9 +682,18 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       upgradeWagonEngine: () => {
         const s = get();
-        const cost = computeWagonUpgradeCost(s.wagon.engineLv, s.matchStats.discountActive);
+        const cap = computeGrowthLevelCap(
+          s.matchStats.highestUnlockedStage,
+          s.matchStats.campaignCleared
+        );
+        const cost = computeWagonUpgradeCost(
+          s.wagon.engineLv,
+          s.matchStats.discountActive,
+          cap
+        );
         if (
           cost.maxed ||
+          cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
           s.currencies.steelPlates < cost.steelPlates
         ) {
@@ -685,9 +721,14 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
       upgradeWagonTurret: (type) => {
         const s = get();
         const lv = s.wagon.turretLevels[type] ?? 1;
-        const cost = computeWagonUpgradeCost(lv, s.matchStats.discountActive);
+        const cap = computeGrowthLevelCap(
+          s.matchStats.highestUnlockedStage,
+          s.matchStats.campaignCleared
+        );
+        const cost = computeWagonUpgradeCost(lv, s.matchStats.discountActive, cap);
         if (
           cost.maxed ||
+          cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
           s.currencies.steelPlates < cost.steelPlates
         ) {
@@ -718,8 +759,12 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
       upgradeCharacterLevel: (id) => {
         const s = get();
         const gearEntry = s.squadGear[id];
-        const cost = computeHeroLevelCost(gearEntry.level, s.matchStats.discountActive);
-        if (cost.maxed || s.currencies.gold < cost.gold) {
+        const cap = computeGrowthLevelCap(
+          s.matchStats.highestUnlockedStage,
+          s.matchStats.campaignCleared
+        );
+        const cost = computeHeroLevelCost(gearEntry.level, s.matchStats.discountActive, cap);
+        if (cost.maxed || cost.cappedByStage || s.currencies.gold < cost.gold) {
           return false;
         }
         const nextLv = gearEntry.level + 1;
@@ -982,6 +1027,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           matchStats: {
             ...prev.matchStats,
             campaignCleared: true,
+            highestUnlockedStage: Math.max(prev.matchStats.highestUnlockedStage, safeStage + 1),
             bestEndlessStage: Math.max(prev.matchStats.bestEndlessStage, safeStage),
           },
         }));

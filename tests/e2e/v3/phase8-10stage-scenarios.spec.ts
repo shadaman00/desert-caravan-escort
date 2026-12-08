@@ -55,14 +55,28 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     // Click Stage 6 -> Dual core Twin Storm Fortress
     await page.getByTestId('btn-stage-6').click();
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 6/10 도전');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.6 쌍두 모래폭풍 요새 (3.05×)');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.6 쌍두 모래폭풍 요새 (4.95×)');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('풍화 공명');
 
     // Click Stage 10 -> Primordial Apophis Overlord
     await page.getByTestId('btn-stage-10').click();
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 10/10 도전');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.10 태초의 아포피스 오행 패왕차 (9.20×)');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.10 태초의 아포피스 오행 패왕차 (11.60×)');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('5인 완전 [태양 오행진]');
+
+    // 1-Tap Scout -> Formation Tab opens with Counter Hero highlight + Recommended Turret guide
+    await page.getByTestId('btn-stage-1').click();
+    await page.getByTestId('btn-scout-to-formation').click();
+    await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
+    await expect(page.getByTestId('formation-scout-guide')).toBeVisible();
+    await expect(page.getByTestId('formation-rec-hero-zara')).toBeVisible();
+
+    // Stage 1 Growth Cap (Lv.2): Lv.1->2 upgrade allowed, Lv.2->3 shows lock badge & disabled button
+    await page.getByTestId('camp-tab-wagon').click();
+    await page.getByTestId('btn-upgrade-armor').click();
+    await expect(page.getByTestId('btn-upgrade-armor')).toBeDisabled();
+    await expect(page.getByTestId('btn-upgrade-armor')).toContainText('상한 도달');
+    await expect(page.getByTestId('cap-lock-btn-upgrade-armor')).toContainText('적 마차 Lv.1 격파 시 상한 해금');
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

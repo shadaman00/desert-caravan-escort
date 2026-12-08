@@ -53,6 +53,7 @@ import {
 import { SquadAISystem } from '@/systems/SquadAISystem';
 import { SynergySystem } from '@/systems/SynergySystem';
 import {
+  computeGrowthLevelCap,
   getGearStatMultiplier,
   type MatchRewardSettlement,
 } from '@/systems/UpgradeEconomy';
@@ -129,10 +130,15 @@ export interface ArenaDebugApi {
     tacticalBriefingVisible: boolean;
     comboGauge: number;
     comboActive: boolean;
+    comboCenterX: number;
+    comboCenterY: number;
     combatTempoScale: number;
     enemyCoreElement: string;
     enemyLinkActive: boolean;
     enemyLinkBroken: boolean;
+    enemyLinkBreakVulnRemainSec: number;
+    highestUnlockedStage: number;
+    growthLevelCap: number;
   };
 }
 
@@ -243,6 +249,10 @@ export class GameEngine {
           ),
         onOpenCamp: () => this.openCamp('FORMATION'),
         onOpenFormation: () => this.openCamp('FORMATION'),
+        onOpenFormationFromScout: () => {
+          this.openCamp('FORMATION');
+          this.hud.triggerCampScoutHighlight();
+        },
         onOpenUpgrade: () => this.openCamp('WAGON'),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),
@@ -260,7 +270,7 @@ export class GameEngine {
         onEquipTurret: (turret) => this.equipTurretType(turret),
         onSetStance: (stance) => this.setTacticalStance(stance),
         onActivateFormationCombo: () => {
-          if (this.synergySystem.tryActivateFormationCombo()) {
+          if (this.synergySystem.tryActivateFormationCombo(this.playerWagon.getState())) {
             this.audioManager.playSfx('sfx_solar_shield');
             this.audioManager.playSynthCue('synergyChime');
             this.syncHudSnapshot();
@@ -635,6 +645,8 @@ export class GameEngine {
           tacticalBriefingVisible: this.scene === 'MATCH' && Boolean(this.tacticalBriefingText),
           comboGauge: Number(this.synergySystem.getModifiers().comboGauge.toFixed(1)),
           comboActive: this.synergySystem.getModifiers().comboActiveRemainSec > 0,
+          comboCenterX: Number(this.synergySystem.getModifiers().comboCenterX.toFixed(2)),
+          comboCenterY: Number(this.synergySystem.getModifiers().comboCenterY.toFixed(2)),
           enemyCoreElement: this.synergySystem.getModifiers().enemyCoreElement,
           enemyCoreElements: [...this.synergySystem.getModifiers().enemyCoreElements],
           enemyScenarioLevel: this.synergySystem.getModifiers().enemyScenarioLevel,
@@ -647,6 +659,14 @@ export class GameEngine {
           enemyLinkRequiredKills: this.synergySystem.getModifiers().enemyLinkRequiredKills,
           enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
           enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
+          enemyLinkBreakVulnRemainSec: Number(
+            this.synergySystem.getModifiers().enemyLinkBreakVulnRemainSec.toFixed(2)
+          ),
+          highestUnlockedStage: save.matchStats.highestUnlockedStage,
+          growthLevelCap: computeGrowthLevelCap(
+            save.matchStats.highestUnlockedStage,
+            save.matchStats.campaignCleared
+          ),
           stanceRingRemainSec: Number(this.stanceRingRemainSec.toFixed(2)),
           showMinimap: this.showMinimap,
           combatTempoScale: COMBAT_TEMPO_SCALE,
@@ -991,7 +1011,7 @@ export class GameEngine {
       this.mapSystem,
       this.enemyWagon.getState()
     );
-    if (this.synergySystem.tryActivateFormationCombo()) {
+    if (this.synergySystem.tryActivateFormationCombo(this.playerWagon.getState())) {
       this.audioManager.playSfx('sfx_solar_shield');
       this.audioManager.playSynthCue('synergyChime');
     }
@@ -1353,22 +1373,28 @@ export class GameEngine {
 
       if (!hasFullWuXing || !hasCounterStrategy) {
         const scenarioInfo = getStageScenarioSpec(this.lastPlayedStage);
+        const scoutInfo = getEnemyStageSynergySpec(mapSpec.id, this.lastPlayedStage);
+        const recCounterMeta = ELEMENT_META[scoutInfo.counterElement];
         const recTurretName = TURRET_TABLE[turretTypeToId(scenarioInfo.recommendedTurret)].name;
-        const missingParts: string[] = [];
-        if (!hasFullWuXing) missingParts.push('5원소 완전 상생(5/5)');
-        if (!hasCounterStrategy) missingParts.push(`약점 상극 포탑(${recTurretName}) 또는 1번 호위 공명`);
+        const detailText = !hasCounterStrategy
+          ? `상극 약점 미적용 — [${recCounterMeta.name}] 영웅 또는 ${recTurretName} 편성 시 피해량 +38%!`
+          : '5원소 완전 상생(5/5)이 비어 있어 효율이 저하되었습니다. 편성에서 5속성을 맞춰 보세요.';
         defeatDiagnosis = {
           tier: 'STRATEGY_MISSING',
           headline: '1차 진단: 상생·상극 전략 미충족',
-          detail: `${missingParts.join(' 및 ')}이(가) 비어 있어 효율이 크게 떨어졌습니다. 편성에서 속성과 주포를 맞춰 보세요.`,
-          actionLabel: '편성 이동',
+          detail: detailText,
+          actionLabel: '출전 편성 바로가기',
         };
       } else {
+        const enemyRemainPct = Math.max(
+          1,
+          Math.round((ew.hp / Math.max(1, ew.maxHp)) * 100)
+        );
         defeatDiagnosis = {
           tier: 'POWER_GAP',
           headline: '2차 진단: 전략 충족 · 기본 스펙 부족',
-          detail: '5원소 상생과 상극 카운터는 충족했으나 마차 장갑·주포·영웅 성장 수치가 적 단계보다 낮습니다. 정비소에서 강화하세요.',
-          actionLabel: '정비소 강화 이동',
+          detail: `상생 조합 완벽! 적 마차 잔여 HP ${enemyRemainPct}% — 장갑/포탑 강화 시 클리어 유력`,
+          actionLabel: '정비소 강화 바로가기',
         };
       }
     }

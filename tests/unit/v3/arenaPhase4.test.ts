@@ -37,11 +37,11 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     expect(winS3Streak6.gears).toBe(4);
     expect(winS3Streak6.chestTier).toBe('rare');
 
-    // Defeat pays 45% gold consolation and resets streak
+    // Defeat pays 35% gold consolation and resets streak
     const lossS2 = computeMatchReward(2, 4, false);
     expect(lossS2.won).toBe(false);
     expect(lossS2.winStreakAfter).toBe(0);
-    expect(lossS2.gold).toBe(Math.floor(255 * 0.45));
+    expect(lossS2.gold).toBe(Math.floor(255 * 0.35));
     expect(lossS2.chestTier).toBeNull();
   });
 

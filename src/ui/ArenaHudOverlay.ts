@@ -109,6 +109,7 @@ export interface ArenaHudCallbacks {
   onRematch: () => void;
   onOpenCamp: () => void;
   onOpenFormation: () => void;
+  onOpenFormationFromScout?: () => void;
   onOpenUpgrade?: () => void;
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
@@ -475,6 +476,18 @@ export class ArenaHudOverlay {
     const scoutCard = document.createElement('div');
     scoutCard.className = 'arena-lobby-scout';
     scoutCard.dataset.testid = 'lobby-enemy-scout';
+    const onScoutClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-testid="btn-scout-to-formation"]')) {
+        if (this.callbacks.onOpenFormationFromScout) {
+          this.callbacks.onOpenFormationFromScout();
+        } else {
+          this.callbacks.onOpenFormation();
+        }
+      }
+    };
+    scoutCard.addEventListener('click', onScoutClick);
+    this.cleanups.push(() => scoutCard.removeEventListener('click', onScoutClick));
     this.lobbyScoutEl = scoutCard;
 
     const stageRow = document.createElement('div');
@@ -783,6 +796,10 @@ export class ArenaHudOverlay {
     this.campModal.setActiveTab(tab);
   }
 
+  public triggerCampScoutHighlight(): void {
+    this.campModal.triggerScoutHighlight();
+  }
+
   public updateViewportScale(): void {
     // Full-bleed responsive viewport uses CSS 100vw x 100dvh; no transform scaling required.
   }
@@ -922,7 +939,10 @@ export class ArenaHudOverlay {
         </div>
         <div class="arena-scout-row">링크: <b>${scout.linkName}</b> · 호위: ${escortText}</div>
         <div class="arena-scout-gimmick">⚡ ${scout.gimmickDesc}</div>
-        <div class="arena-scout-row">내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></div>
+        <div class="arena-scout-row arena-scout-cta-row">
+          <span>내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></span>
+          <button type="button" class="arena-scout-cta" data-testid="btn-scout-to-formation">편성 맞추기 →</button>
+        </div>
       `;
     }
 

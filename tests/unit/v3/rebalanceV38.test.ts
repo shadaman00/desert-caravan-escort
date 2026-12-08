@@ -29,7 +29,7 @@ import {
 describe('Stage 1-10 Balance Rebalance Verification', () => {
   it('applies single-table Stage 1-10 enemy escort multipliers without double/triple scaling', () => {
     const save = createInitialArenaSaveStateV3();
-    const expectedDiffs = [1.0, 1.25, 1.55, 1.95, 2.45, 3.05, 4.65, 5.9, 6.4, 9.2];
+    const expectedDiffs = [1.0, 2.2, 2.65, 3.45, 4.15, 4.95, 6.45, 6.6, 8.1, 11.6];
 
     for (let stage = 1; stage <= 10; stage++) {
       expect(getStageScenarioSpec(stage).difficultyMult).toBeCloseTo(expectedDiffs[stage - 1], 4);
@@ -205,6 +205,6 @@ describe('Stage 1-10 Balance Rebalance Verification', () => {
 
     expect(computeMatchReward(1, 0, true).gold).toBe(180);
     expect(computeMatchReward(10, 0, true).gold).toBe(855);
-    expect(computeMatchReward(10, 0, false).gold).toBe(Math.floor(855 * 0.45));
+    expect(computeMatchReward(10, 0, false).gold).toBe(Math.floor(855 * 0.35));
   });
 });

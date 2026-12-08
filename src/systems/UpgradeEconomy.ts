@@ -23,10 +23,32 @@ export interface MatchRewardSettlement {
   readonly chestTier: ChestTier | null;
 }
 
+export const STAGE_RECOMMENDED_LEVELS = [1, 2, 3, 5, 7, 9, 11, 13, 15, 18] as const;
+export const DEFEAT_CONSOLATION_RATE = 0.35;
+
+/**
+ * Enemy-Tier Capped Growth: max allowed player upgrade level while challenged stage N is active.
+ * Unlocks full MAX_UPGRADE_LEVEL once Stage 10 campaign is cleared.
+ */
+export function computeGrowthLevelCap(
+  highestUnlockedStage: number,
+  campaignCleared = false
+): number {
+  if (campaignCleared || highestUnlockedStage > STAGE_RECOMMENDED_LEVELS.length) {
+    return MAX_UPGRADE_LEVEL;
+  }
+  const idx = Math.max(
+    0,
+    Math.min(STAGE_RECOMMENDED_LEVELS.length - 1, Math.floor(highestUnlockedStage) - 1)
+  );
+  return Math.min(MAX_UPGRADE_LEVEL, STAGE_RECOMMENDED_LEVELS[idx] + 1);
+}
+
 export interface UpgradeCostBreakdown {
   readonly gold: number;
   readonly steelPlates: number;
   readonly maxed: boolean;
+  readonly cappedByStage?: boolean;
 }
 
 export interface PromoteCostBreakdown {
@@ -45,7 +67,7 @@ export interface ChestRollResult {
  * Rebalanced Match Reward Settlement Formula:
  * Gold_win = floor((180 + 75*(K - 1)) * (1 + 0.10 * min(W_streak, 5)))
  * Gears_win = 3 + floor(K / 2)
- * Defeat: 45% Gold consolation, 1 gear, 0 items/chests.
+ * Defeat: 35% Gold consolation, 1 gear, 0 items/chests.
  */
 export function computeMatchReward(
   stageTier: number,
@@ -63,7 +85,7 @@ export function computeMatchReward(
       stagePlayed: k,
       winStreakAfter: 0,
       bonusMult: 1.0,
-      gold: Math.max(1, Math.floor(baseLossRef * 0.45)),
+      gold: Math.max(1, Math.floor(baseLossRef * DEFEAT_CONSOLATION_RATE)),
       gears: 1,
       steelPlates: 0,
       trainingTomes: 0,
@@ -99,16 +121,18 @@ export function computeMatchReward(
  */
 export function computeWagonUpgradeCost(
   currentLevel: number,
-  discountActive = false
+  discountActive = false,
+  maxCapLv?: number
 ): UpgradeCostBreakdown {
   const lv = Math.max(1, Math.floor(currentLevel));
   if (lv >= MAX_UPGRADE_LEVEL) {
-    return { gold: 0, steelPlates: 0, maxed: true };
+    return { gold: 0, steelPlates: 0, maxed: true, cappedByStage: false };
   }
   const baseGold = Math.floor(85 * Math.pow(1.16, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
   const steelPlates = lv % 5 === 0 ? Math.max(1, Math.floor(lv / 5)) : 0;
-  return { gold, steelPlates, maxed: false };
+  const cappedByStage = maxCapLv !== undefined && lv >= maxCapLv;
+  return { gold, steelPlates, maxed: false, cappedByStage };
 }
 
 /**
@@ -116,15 +140,17 @@ export function computeWagonUpgradeCost(
  */
 export function computeHeroLevelCost(
   currentLevel: number,
-  discountActive = false
+  discountActive = false,
+  maxCapLv?: number
 ): UpgradeCostBreakdown {
   const lv = Math.max(1, Math.floor(currentLevel));
   if (lv >= MAX_UPGRADE_LEVEL) {
-    return { gold: 0, steelPlates: 0, maxed: true };
+    return { gold: 0, steelPlates: 0, maxed: true, cappedByStage: false };
   }
   const baseGold = Math.floor(70 * Math.pow(1.15, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
-  return { gold, steelPlates: 0, maxed: false };
+  const cappedByStage = maxCapLv !== undefined && lv >= maxCapLv;
+  return { gold, steelPlates: 0, maxed: false, cappedByStage };
 }
 
 /**

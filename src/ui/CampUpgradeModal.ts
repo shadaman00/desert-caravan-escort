@@ -30,6 +30,7 @@ import {
 } from '@/data/upgradeItemData';
 import { computeWuXingDeckPreview } from '@/systems/SynergySystem';
 import {
+  computeGrowthLevelCap,
   computeHeroLevelCost,
   computeHeroPromoteCost,
   computeSquadCombatPower,
@@ -75,6 +76,7 @@ export class CampUpgradeModal {
   private selectedCodexChar: CharacterId = 'kasim';
   private detailExpanded = false;
   private codexPopoverOpen = false;
+  private scoutHighlightActive = false;
   private feedbackText = '출전 편성과 오행 공명을 확인하고 대원·마차를 정비하세요.';
 
   private readonly goldEl: HTMLElement;
@@ -99,6 +101,7 @@ export class CampUpgradeModal {
   private lastRenderedDetailExpanded: boolean | null = null;
   private lastRenderedPopoverOpen: boolean | null = null;
   private lastRenderedCodexChar: CharacterId | null = null;
+  private lastRenderedHighlight = false;
 
   constructor(containerEl: HTMLElement, callbacks: CampUpgradeCallbacks) {
     this.callbacks = callbacks;
@@ -261,12 +264,21 @@ export class CampUpgradeModal {
     }
   }
 
+  public triggerScoutHighlight(): void {
+    this.scoutHighlightActive = true;
+    this.lastRenderedHighlight = false;
+    if (this.lastState && !this.overlayEl.classList.contains('hidden')) {
+      this.renderCurrentState();
+    }
+  }
+
   public setVisible(visible: boolean, state?: ArenaSaveStateV3): void {
     const wasHidden = this.overlayEl.classList.contains('hidden');
     this.overlayEl.classList.toggle('hidden', !visible);
     if (!visible) {
       this.detailExpanded = false;
       this.codexPopoverOpen = false;
+      this.scoutHighlightActive = false;
       this.codexPopoverEl.classList.add('hidden');
       return;
     }
@@ -287,7 +299,8 @@ export class CampUpgradeModal {
       this.lastRenderedFeedback === this.feedbackText &&
       this.lastRenderedDetailExpanded === this.detailExpanded &&
       this.lastRenderedPopoverOpen === this.codexPopoverOpen &&
-      this.lastRenderedCodexChar === this.selectedCodexChar
+      this.lastRenderedCodexChar === this.selectedCodexChar &&
+      this.lastRenderedHighlight === this.scoutHighlightActive
     ) {
       return;
     }
@@ -304,6 +317,7 @@ export class CampUpgradeModal {
     this.lastRenderedDetailExpanded = this.detailExpanded;
     this.lastRenderedPopoverOpen = this.codexPopoverOpen;
     this.lastRenderedCodexChar = this.selectedCodexChar;
+    this.lastRenderedHighlight = this.scoutHighlightActive;
 
     this.stageBadgeEl.textContent = `Stage ${s.matchStats.currentStage} (${s.matchStats.winsCount}승)`;
     this.cpBadgeEl.textContent = `전투력 ${computeSquadCombatPower(s)}`;
@@ -632,9 +646,43 @@ export class CampUpgradeModal {
 
     wheelCol.append(modeBar, wheelWidget.svg, summaryEl, scoutMini);
 
-    // Right Column: 5 Active Slots + Presets + 7-Mercenary Pool + Progressive Synergy Disclosure
+    // Right Column: Scout 1-Tap Guide + 5 Active Slots + Presets + 7-Mercenary Pool + Progressive Synergy Disclosure
     const rosterCol = document.createElement('div');
     rosterCol.className = 'camp-formation-roster-col';
+
+    const recCounterMeta = ELEMENT_META[scout.recommendedCounter];
+    const recTurretName =
+      scout.recommendedTurret === 'LASER'
+        ? '열선 레이저'
+        : scout.recommendedTurret === 'MORTAR'
+          ? '화염 박격포'
+          : '고대 작살포';
+    const isRecTurretEquipped = s.wagon.equippedTurret === scout.recommendedTurret;
+    const guideBar = document.createElement('div');
+    guideBar.className = this.scoutHighlightActive
+      ? 'formation-scout-guide is-scout-highlight'
+      : 'formation-scout-guide';
+    guideBar.dataset.testid = 'formation-scout-guide';
+    const guideText = document.createElement('span');
+    guideText.innerHTML = `🎯 <strong>Stage ${scout.stage} 추천:</strong> <b style="color:${recCounterMeta.colorHex}">${recCounterMeta.icon}${recCounterMeta.name} 영웅 (+38%)</b> · 추천 포탑 <b>${recTurretName}</b>`;
+    const eqRecBtn = document.createElement('button');
+    eqRecBtn.type = 'button';
+    eqRecBtn.className = isRecTurretEquipped
+      ? 'camp-mini-btn is-active'
+      : this.scoutHighlightActive
+        ? 'camp-mini-btn is-scout-highlight'
+        : 'camp-mini-btn';
+    eqRecBtn.dataset.testid = 'btn-formation-equip-rec-turret';
+    eqRecBtn.disabled = isRecTurretEquipped;
+    eqRecBtn.textContent = isRecTurretEquipped ? `${recTurretName} 장착중` : `${recTurretName} 장착`;
+    eqRecBtn.addEventListener('click', () => {
+      if (this.callbacks.onEquipTurret(scout.recommendedTurret)) {
+        this.scoutHighlightActive = false;
+        this.feedbackText = `추천 포탑 [${recTurretName}] 장착 완료!`;
+        if (this.lastState) this.renderCurrentState();
+      }
+    });
+    guideBar.append(guideText, eqRecBtn);
 
     const activeSlotsRow = document.createElement('div');
     activeSlotsRow.className = 'camp-active-slots';
@@ -711,16 +759,27 @@ export class CampUpgradeModal {
       const elMeta = ELEMENT_META[spec.element];
       const deployedIdx = s.activeSquadIds.indexOf(mercId);
       const isDeployed = deployedIdx >= 0;
+      const isCounterRec = scout.weakElements.includes(spec.element);
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = isDeployed ? 'camp-bench-card is-deployed' : 'camp-bench-card';
+      btn.className = [
+        'camp-bench-card',
+        isDeployed ? 'is-deployed' : '',
+        isCounterRec ? 'is-counter-recommended' : '',
+        isCounterRec && this.scoutHighlightActive ? 'is-scout-highlight' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
       btn.dataset.testid = `formation-merc-${mercId}`;
       btn.style.setProperty('--el-color', elMeta.colorHex);
+      const counterBadgeHtml = isCounterRec
+        ? `<span class="camp-counter-badge" data-testid="formation-rec-hero-${mercId}">상극 +38%</span>`
+        : '';
       btn.innerHTML = `
         <img class="camp-hero-portrait" src="./assets/characters/${mercId}.png" alt="${spec.name}" />
         <div class="camp-bench-meta">
-          <span class="camp-bench-name">${elMeta.icon} ${spec.name}</span>
+          <span class="camp-bench-name">${elMeta.icon} ${spec.name} ${counterBadgeHtml}</span>
           <span class="camp-bench-role">${spec.role}</span>
         </div>
         <span class="camp-bench-badge">${isDeployed ? `슬롯${deployedIdx + 1}` : '대기'}</span>
@@ -728,6 +787,7 @@ export class CampUpgradeModal {
       btn.addEventListener('click', () => {
         this.selectedCodexChar = mercId;
         this.selectedWheelElement = spec.element;
+        this.scoutHighlightActive = false;
         const ok = this.callbacks.onSwapSquadMember(this.selectedSlotIdx, mercId);
         if (ok) {
           this.feedbackText = `슬롯 ${this.selectedSlotIdx + 1}에 ${spec.name}(${elMeta.icon} ${elMeta.name}) 편성 완료!`;
@@ -739,7 +799,7 @@ export class CampUpgradeModal {
 
     const synergyDisclosure = this.buildSynergyDisclosureSection(s);
 
-    rosterCol.append(activeSlotsRow, presetRow, benchGrid, synergyDisclosure);
+    rosterCol.append(guideBar, activeSlotsRow, presetRow, benchGrid, synergyDisclosure);
     layout.append(wheelCol, rosterCol);
     this.panelFormation.appendChild(layout);
   }
@@ -747,6 +807,11 @@ export class CampUpgradeModal {
   private renderWagonTab(s: ArenaSaveStateV3): void {
     this.panelWagon.innerHTML = '';
     const discount = s.matchStats.discountActive;
+    const growthCap = computeGrowthLevelCap(
+      s.matchStats.highestUnlockedStage,
+      s.matchStats.campaignCleared
+    );
+    const unlockStage = Math.min(10, s.matchStats.highestUnlockedStage);
     const scout = getStageEnemyScout(s.matchStats.currentStage);
     const leaderMeta = ELEMENT_META[scout.leaderElement];
     const counterMeta = ELEMENT_META[scout.recommendedCounter];
@@ -764,7 +829,7 @@ export class CampUpgradeModal {
     stratInfo.className = 'camp-wagon-strategy-banner';
     stratInfo.innerHTML = `
       <span>🔭 <strong>Stage ${scout.stage} 적 약점:</strong> ${leaderMeta.icon}${scout.leaderName} (${leaderMeta.name}) → </span>
-      <span class="camp-wagon-rec-text">${counterMeta.icon} ${TURRET_NAMES[scout.recommendedTurret]} 추천 (+30% 피해)</span>
+      <span class="camp-wagon-rec-text">${counterMeta.icon} ${TURRET_NAMES[scout.recommendedTurret]} 추천 (+38% 피해)</span>
     `;
     topBar.append(stratInfo, this.createAdDiscountButton(s));
 
@@ -779,9 +844,11 @@ export class CampUpgradeModal {
       onUpgrade: () => boolean,
       turretType?: WagonTurretType
     ) => {
-      const cost = computeWagonUpgradeCost(lv, discount);
+      const cost = computeWagonUpgradeCost(lv, discount, growthCap);
+      const isStageCapped = Boolean(cost.cappedByStage) && !cost.maxed;
       const canAfford =
         !cost.maxed &&
+        !isStageCapped &&
         s.currencies.gold >= cost.gold &&
         s.currencies.steelPlates >= cost.steelPlates;
       const isRecommended = Boolean(
@@ -800,11 +867,15 @@ export class CampUpgradeModal {
               : ''
           }</div>`
         : '';
+      const capLockHtml = isStageCapped
+        ? `<div class="camp-cap-lock-badge" data-testid="cap-lock-${btnTestId}">🔒 적 마차 Lv.${unlockStage} 격파 시 상한 해금 (최대 Lv.${growthCap})</div>`
+        : '';
 
       card.innerHTML = `
         <div class="camp-card-title">${title} <span class="camp-lv-tag">Lv.${lv}</span></div>
         ${elBadgeHtml}
         <div class="camp-card-stat">${statLine}</div>
+        ${capLockHtml}
       `;
 
       const actions = document.createElement('div');
@@ -817,9 +888,11 @@ export class CampUpgradeModal {
       btn.disabled = !canAfford;
       btn.textContent = cost.maxed
         ? '최고 레벨'
-        : cost.steelPlates > 0
-          ? `강화 (${cost.gold}G + 판 ${cost.steelPlates})`
-          : `강화 (${cost.gold}G)`;
+        : isStageCapped
+          ? '상한 도달'
+          : cost.steelPlates > 0
+            ? `강화 (${cost.gold}G + 판 ${cost.steelPlates})`
+            : `강화 (${cost.gold}G)`;
       btn.addEventListener('click', () => {
         const ok = onUpgrade();
         this.feedbackText = ok ? `${title} 강화 성공! (Lv.${lv + 1})` : '재화가 부족합니다.';
@@ -973,6 +1046,11 @@ export class CampUpgradeModal {
 
     const heroGrid = document.createElement('div');
     heroGrid.className = 'camp-hero-grid';
+    const growthCap = computeGrowthLevelCap(
+      s.matchStats.highestUnlockedStage,
+      s.matchStats.campaignCleared
+    );
+    const unlockStage = Math.min(10, s.matchStats.highestUnlockedStage);
 
     for (const id of orderedHeroes) {
       const meta = CHARACTER_DISPLAY_META[id];
@@ -980,11 +1058,15 @@ export class CampUpgradeModal {
       const isDeployed = id === 'kasim' || s.activeSquadIds.includes(id);
       const gear = s.squadGear[id];
       const star = s.starTiers[id] ?? 1;
-      const lvCost = computeHeroLevelCost(gear.level, discount);
+      const lvCost = computeHeroLevelCost(gear.level, discount, growthCap);
+      const isStageCapped = Boolean(lvCost.cappedByStage) && !lvCost.maxed;
       const starCost = computeHeroPromoteCost(star);
 
       const canLv =
-        !lvCost.maxed && gear.level < MAX_UPGRADE_LEVEL && s.currencies.gold >= lvCost.gold;
+        !lvCost.maxed &&
+        !isStageCapped &&
+        gear.level < MAX_UPGRADE_LEVEL &&
+        s.currencies.gold >= lvCost.gold;
       const canStar =
         !starCost.maxed &&
         star < MAX_STAR_TIER &&
@@ -993,6 +1075,9 @@ export class CampUpgradeModal {
 
       const wMeta = GEAR_RARITY_META[gear.weaponRarity];
       const tMeta = GEAR_RARITY_META[gear.trinketRarity];
+      const capLockHtml = isStageCapped
+        ? `<div class="camp-cap-lock-badge" data-testid="cap-lock-hero-${id}">🔒 Lv.${unlockStage} 격파 시 해금</div>`
+        : '';
 
       const card = document.createElement('div');
       card.className = isDeployed ? 'camp-hero-card is-deployed' : 'camp-hero-card';
@@ -1013,6 +1098,7 @@ export class CampUpgradeModal {
           <span style="color:${wMeta.colorHex}">무기:${wMeta.label}</span>
           <span style="color:${tMeta.colorHex}">장신구:${tMeta.label}</span>
         </div>
+        ${capLockHtml}
       `;
 
       const actions = document.createElement('div');
@@ -1023,7 +1109,11 @@ export class CampUpgradeModal {
       lvBtn.className = 'camp-mini-btn';
       lvBtn.dataset.testid = `btn-level-${id}`;
       lvBtn.disabled = !canLv;
-      lvBtn.textContent = lvCost.maxed ? 'MAX' : `레벨업 ${lvCost.gold}G`;
+      lvBtn.textContent = lvCost.maxed
+        ? 'MAX'
+        : isStageCapped
+          ? '상한 도달'
+          : `레벨업 ${lvCost.gold}G`;
       lvBtn.addEventListener('click', () => {
         const ok = this.callbacks.onUpgradeHeroLevel(id);
         this.feedbackText = ok ? `${meta.name} Lv.${gear.level + 1} 달성!` : '금화가 부족합니다.';

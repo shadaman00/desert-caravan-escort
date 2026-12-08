@@ -525,6 +525,10 @@ export interface WagonTurretCombatSpec {
 }
 
 export const COMBAT_TEMPO_SCALE = 0.75;
+export const ENEMY_LINK_BREAK_VULN_DURATION_SEC = 6.0;
+export const ENEMY_LINK_BREAK_DEF_REDUCTION = 0.25;
+export const FORMATION_COMBO_RADIUS_PX = 250;
+export const LILI_WAGON_HEAL_EFFICIENCY = 0.25;
 export const PROJECTILE_SPEED_SCALE = 0.7;
 export const MAX_FIRE_RATE_MULT = 1.45;
 export const MAX_MOVE_SPEED_MULT = 1.3;
@@ -709,7 +713,7 @@ export function computeSupportStats(
 
 export function getEnemyTurretAtkScale(stage: number): number {
   const safeStage = Math.max(1, Math.floor(stage));
-  return safeStage === 1 ? 0.72 : 0.72 + (safeStage - 1) * 0.11;
+  return 0.78 + (safeStage - 1) * 0.038;
 }
 
 // =========================================================================

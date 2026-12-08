@@ -10,6 +10,7 @@ import {
   BOSS_SHOCKWAVE_DAMAGE,
   BOSS_SHOCKWAVE_RADIUS_PX,
   ENDGAME_BASE_TURRET_SCALE,
+  LILI_WAGON_HEAL_EFFICIENCY,
   MANUAL_LOCKON_DAMAGE_MULT,
   MAX_FIRE_RATE_MULT,
   PROJECTILE_SPEED_SCALE,
@@ -631,15 +632,18 @@ export class ArenaCombatSystem {
           found = true;
         }
 
-        for (let i = 0; i < units.length; i++) {
-          const u = units[i];
-          if (!u.alive || u.team === team) continue;
-          const dSq = (u.x - shooterWagon.x) ** 2 + (u.y - shooterWagon.y) ** 2;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            targetX = u.x;
-            targetY = u.y;
-            found = true;
+        // Enemy turret prioritizes Player Wagon once inside range so Iron Escort & caravan sustain matter
+        if (isPlayer || !found) {
+          for (let i = 0; i < units.length; i++) {
+            const u = units[i];
+            if (!u.alive || u.team === team) continue;
+            const dSq = (u.x - shooterWagon.x) ** 2 + (u.y - shooterWagon.y) ** 2;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              targetX = u.x;
+              targetY = u.y;
+              found = true;
+            }
           }
         }
       }
@@ -804,7 +808,13 @@ export class ArenaCombatSystem {
       return;
     }
 
-    const enemyDefMult = !isPlayer ? 1.0 : 1 - (synMods?.comboEnemyDefReduction ?? 0);
+    const enemyDefMult = !isPlayer
+      ? 1.0
+      : 1 -
+        Math.min(
+          0.65,
+          (synMods?.comboEnemyDefReduction ?? 0) + (synMods?.enemyLinkBreakDefReduction ?? 0)
+        );
     const enemyCoreEl = synMods?.enemyCoreElement ?? getStageEnemyScout(ctx.stage).leaderElement;
 
     // Resolve target coordinates (enemy unit or opposing wagon)
@@ -1214,10 +1224,12 @@ export class ArenaCombatSystem {
     const ownWagon = ownWagonCtrl.getState();
     const wDist = Math.hypot(ownWagon.x - u.x, ownWagon.y - u.y);
     if (wDist <= 220) {
-      ownWagonCtrl.heal(healAmt);
-      if (shieldAmt > 0) ownWagonCtrl.applyShield(shieldAmt, 4.0);
+      const wagonHealAmt = Math.max(1, Math.round(healAmt * LILI_WAGON_HEAL_EFFICIENCY));
+      const wagonShieldAmt = shieldAmt > 0 ? Math.max(1, Math.round(shieldAmt * LILI_WAGON_HEAL_EFFICIENCY)) : 0;
+      ownWagonCtrl.heal(wagonHealAmt);
+      if (wagonShieldAmt > 0) ownWagonCtrl.applyShield(wagonShieldAmt, 4.0);
       this.spawnHealOrb(u.x, u.y, ownWagon.x, ownWagon.y);
-      this.spawnFloatingText(ownWagon.x, ownWagon.y - 36, `+${healAmt}`, '#4ade80', false);
+      this.spawnFloatingText(ownWagon.x, ownWagon.y - 36, `+${wagonHealAmt}`, '#4ade80', false);
     }
 
     // Heal up to 2 lowest HP% alive allies within 210px without sorting allocations
@@ -1335,7 +1347,10 @@ export class ArenaCombatSystem {
               ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
               : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
           const enemyDefMult =
-            targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
+            targetTeam === 'ENEMY' && synMods
+              ? 1 -
+                Math.min(0.65, synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction)
+              : 1.0;
           const baseCounterMult =
             targetTeam === 'ENEMY'
               ? computeMultiCoreCounterMult(p.element, enemyCoreList)
@@ -1404,7 +1419,13 @@ export class ArenaCombatSystem {
             const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
             const targetDefEff =
               (u.id === 'player_tarek' && synMods ? u.def * synMods.tarekDefBonusMult : u.def) *
-              (targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0);
+              (targetTeam === 'ENEMY' && synMods
+                ? 1 -
+                  Math.min(
+                    0.65,
+                    synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction
+                  )
+                : 1.0);
             const baseCounterMult = computeElementCounterMult(p.element, u.element);
             const resCounterMult =
               p.team === 'PLAYER' && p.resonanceElement
@@ -1476,7 +1497,10 @@ export class ArenaCombatSystem {
 
     const rSq = p.splashRadius * p.splashRadius;
     const synMods = ctx.synergySystem?.getModifiers();
-    const enemyDefMult = targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
+    const enemyDefMult =
+      targetTeam === 'ENEMY' && synMods
+        ? 1 - Math.min(0.65, synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction)
+        : 1.0;
     const wagonCoreList: readonly ElementType[] =
       targetTeam === 'ENEMY'
         ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
@@ -1587,7 +1611,10 @@ export class ArenaCombatSystem {
         const rSq = a.radius * a.radius;
         const synMods = ctx.synergySystem?.getModifiers();
         const enemyDefMult =
-          targetTeam === 'ENEMY' && synMods ? 1 - synMods.comboEnemyDefReduction : 1.0;
+          targetTeam === 'ENEMY' && synMods
+            ? 1 -
+              Math.min(0.65, synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction)
+            : 1.0;
         const wagonCoreList: readonly ElementType[] =
           targetTeam === 'ENEMY'
             ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
@@ -1702,7 +1729,7 @@ export class ArenaCombatSystem {
         if (u.team === 'ENEMY' && ctx.synergySystem?.onEnemyUnitKilled(u.id)) {
           this.events.enemyLinkBroken = true;
           const ew = ctx.enemyWagon.getState();
-          this.spawnFloatingText(ew.x, ew.y - 68, '상생 차단! BREAK', '#38bdf8', true);
+          this.spawnFloatingText(ew.x, ew.y - 68, '상생 차단! DEF -25% (6s)', '#38bdf8', true);
         }
       }
     }

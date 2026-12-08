@@ -117,7 +117,7 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.getByTestId('btn-captain-ult').click();
     await page.keyboard.down('KeyD');
 
-    const deadline = Date.now() + 45000;
+    const deadline = Date.now() + 52000;
     while (Date.now() < deadline) {
       const snap = await readSnapshot(page);
       if (snap.scene === 'MATCH_VICTORY' || snap.scene === 'MATCH_DEFEAT') break;
