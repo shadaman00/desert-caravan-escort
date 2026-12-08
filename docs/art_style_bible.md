@@ -1,17 +1,26 @@
-# Desert Caravan Escort — 2D Cel-Shading Art Style Bible (v1.0)
+# Desert Caravan Escort — 16~32비트 픽셀 아트 스타일 바이블 (v2.0)
 
-> **목적**: 본 문서는 `desert-caravan-escort` (5v5 사막 아레나 마차 액션 RPG)의 **2D 셀 셰이딩 아트 파이프라인** 표준 규격서입니다.  
-> 실제 코드베이스([masterData.ts](file:///d:/0MY/SOURCE/2D-Mobile/src/data/masterData.ts), [arenaMapData.ts](file:///d:/0MY/SOURCE/2D-Mobile/src/data/arenaMapData.ts))의 `AssetKey`, 스폰 좌표, 아레나 월드 치수와 1:1로 일치하도록 정의합니다.
+> **목적**: 본 문서는 `desert-caravan-escort` (5v5 사막 아레나 마차 액션 RPG)의 **16~32비트 픽셀 아트 · 4프레임 애니메이션 스트립 · 정수 Nearest-Neighbor 스케일링 파이프라인** 표준 규격서입니다.  
+> 실제 코드베이스([masterData.ts](file:///d:/0MY/SOURCE/2D-Mobile/src/data/masterData.ts), [arenaMapData.ts](file:///d:/0MY/SOURCE/2D-Mobile/src/data/arenaMapData.ts))의 `AssetKey`, 스폰 좌표, 아레나 월드 치수 및 [manifest.json](file:///d:/0MY/SOURCE/2D-Mobile/public/assets/manifest.json) 계약과 1:1로 일치하도록 정의합니다.
 
 ---
 
-## 1. 핵심 화풍 (Art Direction)
+## 1. 핵심 화풍 (16~32-Bit Pixel Art Direction)
 
 - **장르·무드**: **사막 스팀펑크 판타지 (Desert Steampunk Fantasy)**
-- **렌더링 스타일**: **굵은 암색 외곽선(Thick Dark Outline) + 평면 셀 셰이딩(Flat Cel-Shading)**
-  - 외곽선: 짙은 세피아/먹색(`#1E140E` ~ `#241914`) 고정 굵기 외곽선으로 소형 모바일 화면에서도 실루엣이 선명하게 분리되어야 함.
-  - 명암: 부드러운 에어브러시 그라데이션을 지양하고, 기본색(Base) + 1~2단 셀 그림자(Shadow) + 날카로운 정반사 하이라이트(Rim/Specular)로 구성.
-  - 팔레트 기준:
+- **렌더링 스타일**: **선명한 1px 암색 외곽선(`#1c1412`) + 제한 팔레트 도트 셰이딩 (Limited-Palette Crisp Pixel Art)**
+  - **알파 이진화 (Hard Edge Alpha)**: 모든 논리 픽셀은 `alpha >= 128 ? 255 : 0`으로 이진화하여 반투명 안티앨리어싱 프린지를 완전히 제거한다.
+  - **1px 암색 외곽선 (`#1c1412`)**: 불투명 픽셀 외곽 4방향 인접 투명 픽셀에 `#1c1412` 1논리픽셀 아웃라인을 보강해 소형 모바일 화면에서도 실루엣을 선명히 분리한다.
+  - **제한 팔레트 양자화 (Median-Cut, Non-Dithered)**:
+    - 마차 본체 (`sandwalker`, `enemy_carriage`): **32색** 제한 팔레트
+    - 영웅·적 보병 (`kasim`, `tarek`, `sera`, `zara`, `lili`, `harun`, `nadia`, `aziz`, `sand_raider`): **26색**(24~28색 규격) 제한 팔레트
+    - 상부 포탑 모듈 (`turret_harpoon`, `turret_laser`, `turret_mortar`): **24색** 제한 팔레트
+    - 사막 타일셋 (`desert_tileset.png`): 바이옴 행별 **24색** 제한 팔레트
+  - **정수 Nearest-Neighbor 업스케일**: 논리 도트 그리드에서 `sharp.kernel.nearest` 정수 배율(`2×` 또는 `3×`)로 확대하여 도트 경계 번짐을 금지한다.
+  - **런타임 캔버스 렌더링 원칙**:
+    - 모든 스프라이트·타일셋 드로우 호출 시 `ctx.imageSmoothingEnabled = false`를 유지한다.
+    - 월드 좌표 → 스크린 좌표 변환 시 정수 픽셀 스냅(`Math.round`)으로 서브픽셀 블러를 방지한다.
+  - **팔레트 기준**:
     - 아군 마차·황동 기계: 황동(`#C27D38`), 암갈 철제(`#3E2723`), 작살포(`#FF7043`), 레이저(`#00E5FF`), 박격포(`#FFB300`)
     - 오행 원소 식별색: 태양(`#F97316`), 모래(`#EAB308`), 강철(`#94A3B8`), 오아시스(`#38BDF8`), 폭풍(`#2DD4BF`)
 
@@ -22,99 +31,98 @@
 - **시점**: **4방향 쿼터뷰 (Quarter-View)**
 - **필수 방향 슬롯 및 접미사**:
 
-| 방향 코드 | 의미 | 이동 벡터 조건 예시 | 파일명 예시 |
-| :---: | :--- | :--- | :--- |
-| **`se`** | **전면 우측** (South-East) | `vx >= 0 && vy >= 0` | `sandwalker_body_se.png`, `tarek_se.png` |
-| **`sw`** | **전면 좌측** (South-West) | `vx < 0 && vy >= 0` | `sandwalker_body_sw.png`, `tarek_sw.png` |
-| **`ne`** | **후면 우측** (North-East) | `vx >= 0 && vy < 0` | `sandwalker_body_ne.png`, `tarek_ne.png` |
-| **`nw`** | **후면 좌측** (North-West) | `vx < 0 && vy < 0` | `sandwalker_body_nw.png`, `tarek_nw.png` |
+| 방향 코드 | 의미 | 이동 벡터 조건 예시 | 정지(Frame 0) 파일 예시 | 4프레임 스트립 파일 예시 |
+| :---: | :--- | :--- | :--- | :--- |
+| **`se`** | **전면 우측** (South-East) | `vx >= 0 && vy >= 0` | `sandwalker_se.png`, `tarek_se.png` | `sandwalker_se_strip4.png`, `tarek_se_strip4.png` |
+| **`sw`** | **전면 좌측** (South-West) | `vx < 0 && vy >= 0` | `sandwalker_sw.png`, `tarek_sw.png` | `sandwalker_sw_strip4.png`, `tarek_sw_strip4.png` |
+| **`ne`** | **후면 우측** (North-East) | `vx >= 0 && vy < 0` | `sandwalker_ne.png`, `tarek_ne.png` | `sandwalker_ne_strip4.png`, `tarek_ne_strip4.png` |
+| **`nw`** | **후면 좌측** (North-West) | `vx < 0 && vy < 0` | `sandwalker_nw.png`, `tarek_nw.png` | `sandwalker_nw_strip4.png`, `tarek_nw_strip4.png` |
 
-- **원본 2×2 시트 배치 기준 (`1024×1024px`)**:
-  - 좌상단 `(0, 0, 512, 512)`: `se` (전면 우측)
-  - 우상단 `(512, 0, 512, 512)`: `sw` (전면 좌측)
-  - 좌하단 `(0, 512, 512, 512)`: `ne` (후면 우측)
-  - 우하단 `(512, 512, 512, 512)`: `nw` (후면 좌측)
+- **신규 보강 영웅 3종 (`harun`, `nadia`, `aziz`) 방향 합성 규칙**:
+  - `se`: `public/assets/characters/{id}.png` 기준 전면 우측 픽셀화
+  - `sw`: `se` 수평 반전 (`flop`)
+  - `ne`: 후면 톤 음영(상단 중앙·등판 영역 쿨톤 감광)을 적용한 후면 우측 변형
+  - `nw`: `ne` 수평 반전 (`flop`)
 
 ---
 
 ## 3. 회전 금지 원칙 (No 360° Body Rotation)
 
 > [!IMPORTANT]
-> 쿼터뷰 입체감·조명 일관성 유지를 위해 본체와 유닛은 캔버스 회전을 금지합니다.
+> 쿼터뷰 도트 입체감·조명 일관성 유지를 위해 본체와 보병 유닛은 캔버스 회전을 금지합니다.
 
 1. **4방향 스프라이트 전환 전용 (360° 회전 금지 대상)**:
-   - **마차 본체**: `SANDWALKER_BODY` (아군/적 대장 마차 본체, `CAMEL_WAGON` 포함)
-   - **지원·적 보병 유닛**: `CHAR_KASIM`, `CHAR_HARUN`, `CHAR_TAREK`, `CHAR_SERA`, `CHAR_ZARA`, `CHAR_LILI`, `CHAR_NADIA`, `CHAR_AZIZ`, `CHAR_JAFAR`, `ENEMY_RAIDER`
-   - 이동 시 `ctx.rotate(headingRad)`로 차체/캐릭터를 360도 돌리지 않고, 이동 속도 벡터 `(vx, vy)`에 따라 `se` / `sw` / `ne` / `nw` 4방향 스프라이트만 전환한다.
+   - **마차 본체**: `SANDWALKER_BODY`, `CAMEL_WAGON` (`sandwalker`, `enemy_carriage`)
+   - **지원·적 보병 유닛**: `kasim`, `harun`, `tarek`, `sera`, `zara`, `lili`, `nadia`, `aziz`, `sand_raider`
+   - 이동 벡터 `(vx, vy)`에 따라 `se` / `sw` / `ne` / `nw` 4방향 스프라이트(또는 `*_strip4.png` 프레임)를 전환한다.
 2. **360° 독립 회전 허용 대상 (상부 포탑 모듈 전용)**:
-   - **`TURRET_HARPOON`** (고대 작살포)
-   - **`TURRET_LASER`** (열선 레이저)
-   - **`TURRET_MORTAR`** (화염 박격포)
-   - 마차 상부 마운트 피벗(`pivotX: 0.3, pivotY: 0.5` 기준)에서 타겟 조준 각도(`aimRad`)에 맞춰 **독립적으로 360도 회전**한다.
+   - `TURRET_HARPOON`, `TURRET_LASER`, `TURRET_MORTAR`
+   - 마차 상부 마운트 피벗(`pivotX: 0.3, pivotY: 0.5`) 기준 타겟 조준 각도(`aimRad`)에 맞춰 회전한다.
 
 ---
 
-## 4. 해상도 및 파일 규격 (Resolution Spec)
+## 4. 픽셀 아트 해상도 및 4프레임 애니메이션 스트립 규격 (`*_strip4.png`)
 
-모든 원본 유닛 2×2 시트는 `raw_assets/units/`에 생성하고, `sharp-mcp` 파이프라인(`extract_region` → `remove_background` → `compress_image`)을 거쳐 `public/assets/units/`에 투명 배경 RGBA PNG로 저장한다.
+| 구분 | 대상 유닛 | 논리 픽셀 그리드 | 정수 배율 (`nearest`) | 정지 프레임 (`{id}_{dir}.png`) | 4프레임 가로 스트립 (`{id}_{dir}_strip4.png`) | Pivot 기준 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **마차 본체 (2종 × 4방향)** | `sandwalker`, `enemy_carriage` | `64 × 64 px` | **`2×`** | **`128 × 128 px`** | **`512 × 128 px`** (`128×128` × 4) | 하단 중앙 `(0.5, 1.0)` |
+| **영웅·적 보병 (9종 × 4방향)** | `kasim`, `tarek`, `sera`, `zara`, `lili`, `harun`, `nadia`, `aziz`, `sand_raider` | `32 × 32 px` | **`3×`** | **`96 × 96 px`** | **`384 × 96 px`** (`96×96` × 4) | 하단 중앙 `(0.5, 1.0)` |
+| **상부 포탑 (3종)** | `turret_harpoon`, `turret_laser`, `turret_mortar` | `32 × 32 px` | **`2×`** | **`64 × 64 px`** | *(단일 정지 프레임)* | 회전축 `(0.3, 0.5)` |
 
-| 구분 | 대상 `AssetKey` | 원본 2×2 시트 (`raw_assets/units/`) | 셀 1칸 크롭 | 최종 게임용 투명 PNG (`public/assets/units/`) | Pivot 기준 |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **마차 본체** | `SANDWALKER_BODY` | `1024 × 1024 px` | `512 × 512 px` | **`128 × 128 px`** (방향별 4장) | 하단 중앙 `(0.5, 1.0)` |
-| **캐릭터·보병** | `CHAR_*`, `ENEMY_RAIDER` | `1024 × 1024 px` | `512 × 512 px` | **`96 × 96 px`** (방향별 4장) | 하단 중앙 `(0.5, 1.0)` |
-| **상부 포탑 모듈** | `TURRET_HARPOON`, `TURRET_LASER`, `TURRET_MORTAR` | `1024 × 1024 px` *(또는 단일 정방 원본)* | `512 × 512 px` | **`64 × 64 px`** (우측 0° 조준 기준) | 포탑 회전축 `(0.3, 0.5)` |
+### 4프레임 스트립 모션 정의 (좌 → 우: Frame 0 ~ Frame 3)
 
-- 포맷: Alpha 채널 포함 **PNG (RGBA, 무손실 또는 lossless/high-quality WebP 미사용 PNG 고정)**
-- 배경 잔여 픽셀(프린지/체커보드) 제거 필수.
-
----
-
-## 5. 고정 아레나 & Tiled 맵 규격 (Fixed Arena Tilemap)
-
-`arenaMapData.ts`의 월드 좌표와 완벽히 정수 정렬되도록 아래 규격을 고정한다.
-
-- **아레나 전체 해상도**: **`1280 × 720 px`** (`ARENA_WORLD_WIDTH = 1280`, `ARENA_WORLD_HEIGHT = 720`)
-- **Tiled 타일맵 그리드**:
-  - 타일 크기: **`40 × 40 px`**
-  - 맵 크기: **가로 32타일 × 세로 18타일** (`32 × 40 = 1280 px`, `18 × 40 = 720 px`)
-  - 투영 방식: **Orthogonal (직교 타일 그리드)**
-- **동서 대칭 배치 기준**:
-  - 아군 대장 마차 스폰(`PLAYER_SPAWN`): `(180, 360)` (서쪽, `x ≈ 4.5타일, y = 9타일`)
-  - 적 대장 마차 스폰(`ENEMY_SPAWN`): `(1100, 360)` (동쪽, `x ≈ 27.5타일, y = 9타일`)
-  - 중앙 오브젝트(`centralObjective`): 아레나 중앙 `(640, 360)` 주변 배치
-- **대상 아레나 3종 & 경로**:
-  - Tiled 소스 파일(`.tmj` / `.tsj`): `maps/` (`arena_oasis.tmj`, `arena_canyon.tmj`, `arena_temple.tmj`)
-  - 타일셋 이미지 원본: `raw_assets/tiles/` (`40×40px` 배수 아틀라스)
-  - 최종 베이크 맵 이미지(`tmxrasterizer` / `tiled_render_map` 결과물): `public/assets/maps/`
+1. **마차 스트립 (`512 × 128 px`, 논리 `64×64` 기준 `2×`)**:
+   - **Frame 0**: 기준 정지 자세
+   - **Frame 1**: 차체 상부(상단 72% 영역) `1`논리픽셀(`+2px`) 하강 + 하부 바퀴 픽셀 `+1`논리픽셀 위상 회전
+   - **Frame 2**: 기준 자세 + 후면 코어·헤드램프 하이라이트 픽셀 밝기 `+12%` 펄스
+   - **Frame 3**: 차체 상부 `1`논리픽셀(`-2px`) 상승(이음새 보간 포함) + 하부 바퀴 반대(`-1`논리픽셀) 위상 회전
+2. **영웅·적 보병 스트립 (`384 × 96 px`, 논리 `32×32` 기준 `3×`)**:
+   - **Frame 0**: 기준 대기 자세
+   - **Frame 1**: 상체 `1`논리픽셀 상승 + 하단 발 영역(하단 25%) 좌측 `1`논리픽셀 전진 (왼발 스텝, 다리 이음새 연결)
+   - **Frame 2**: 발 고정 + 상체 `1`논리픽셀 하강 (호흡/착지)
+   - **Frame 3**: 상체 `1`논리픽셀 상승 + 하단 발 영역 우측 `1`논리픽셀 전진 (오른발 스텝, 다리 이음새 연결)
 
 ---
 
-## 6. 시인성 원칙 (Readability & Contrast Budget)
+## 5. 픽셀 아트 타일셋 & 고정 아레나 규격
 
-- **배경 채도 20% 억제 규칙**:
-  - `maps/` 및 `raw_assets/tiles/`에 제작되는 모든 **배경 바닥 타일(모래, 협곡 바닥, 신전 석판, 물길, 유사 함정)**은 전경 유닛(`SANDWALKER_BODY`, `CHAR_*`, `ENEMY_RAIDER`, `TURRET_*`) 대비 **채도(Saturation)를 20% 낮추어** 제작한다.
-  - 바닥 타일은 얇거나 저대비 내부 선만 허용하며, 굵은 암색 외곽선은 전경 유닛과 충돌 오브젝트(`PALM_CLUSTER`, `CANYON_ROCK`, `TEMPLE_PILLAR`)에만 사용한다.
-  - 투사체·시너지 빔·오행 원소 배지·수동 타겟 락온 링이 배경 위에서 즉시 판독되어야 한다.
+`arenaMapData.ts` 및 Tiled 맵 JSON(`arena_oasis.json`, `arena_canyon.json`, `arena_temple.json`)의 타일 인덱스·좌표계와 1:1 호환을 유지한다.
+
+- **아레나 월드 해상도**: **`1280 × 720 px`** (`32 × 18` 직교 타일 그리드)
+- **타일셋 규격 (`public/assets/maps/desert_tileset.png`)**:
+  - 전체 아틀라스 크기: **`320 × 160 px`** (`8열 × 4행`, 총 32타일)
+  - 논리 픽셀 타일: **`20 × 20 px`** (`160 × 80 px`) → 바이옴 행별 24색 양자화(Row 0~2 불투명, Row 3 프롭 투명 알파 이진화) → **`2×` Nearest-Neighbor 업스케일** → 최종 **`40 × 40 px` / 타일**
+- **동서 대칭 스폰**:
+  - 아군 스폰(`PLAYER_SPAWN`): `(180, 360)` / 적 스폰(`ENEMY_SPAWN`): `(1100, 360)` / 중앙 오브젝트: `(640, 360)`
 
 ---
 
-## 7. 파이프라인 폴더 구조 및 MCP 역할 분담
+## 6. 시인성 원칙 & 에셋 계약 보호
+
+- **배경 채도 20% 억제 규칙**: 바닥 타일(모래/협곡/신전)은 전경 픽셀 유닛 대비 저채도로 유지하고, 굵은 암색 외곽선(`#1c1412`)은 전경 유닛 및 충돌 프롭에만 적용한다.
+- **원본 백업 보존**: `raw_assets/units/`(11종 원본 시트·포탑)는 절대 덮어쓰거나 삭제하지 않는다.
+- **`manifest.json` E2E 계약 보호**: 기존 기본 25개 경로(`assets/characters/*`, `assets/mech/*`, `assets/enemies/*`, `assets/biomes/*`, `assets/storyboard/*`)는 삭제하지 않고 유지한다 (`loadedAssetsCount === 25`).
+
+---
+
+## 7. 자동화 파이프라인 스크립트
 
 ```text
 desert-caravan-escort/
 ├── docs/
-│   └── art_style_bible.md     # 본 아트 파이프라인 규격서
+│   └── art_style_bible.md        # v2.0 픽셀 아트 표준 규격서
 ├── raw_assets/
-│   ├── units/                 # AI 생성 1024x1024 (2x2) 원본 시트
-│   └── tiles/                 # 바닥·장애물 40px 그리드 타일셋 원본 아틀라스
-├── maps/                      # Tiled 작업 파일 (.tmj, .tsj) — tiled-mcp 관리 루트
+│   └── units/                    # 원본 11종 백업 (변경·삭제 금지)
+├── scripts/
+│   ├── pixelize_sprites.mjs      # 유닛 픽셀화 + 4프레임 *_strip4.png + manifest 등록
+│   └── generate_tileset.mjs      # 20x20 논리 픽셀화 + 2x Nearest 40x40 타일셋 생성
 └── public/assets/
-    ├── units/                 # sharp-mcp 후처리 완료 투명 PNG (128/96/64px, _se/_sw/_ne/_nw)
-    └── maps/                  # tmxrasterizer / tiled_render_map 최종 베이크 맵 PNG
+    ├── manifest.json             # 기본 25개 + 47개 유닛 + 44개 _strip4 + 4개 맵 = 120개
+    ├── units/                    # 픽셀 아트 Frame 0 (47종) & *_strip4.png (44종)
+    └── maps/                     # desert_tileset.png (320x160) & arena_*.json
 ```
 
-| 단계 | 담당 도구 | 주요 작업 |
+| 단계 | 실행 명령 | 산출물 |
 | :--- | :--- | :--- |
-| 1. 원본 생성 | 이미지 생성 에이전트 | `1024×1024px` 2×2 4방향 시트 / `40×40px` 타일셋 생성 → `raw_assets/` 저장 |
-| 2. 유닛 가공 | **`sharp-mcp`** | `create_session_by_path` → `extract_region`(4방향 분할) → `remove_background`(투명화) → `compress_image`(128/96/64px PNG 저장) |
-| 3. 아레나 조립 | **`tiled-mcp`** | `tiled_create_map`(32×18, 40×40) → `tiled_create_tileset` / `tiled_add_tileset_to_map` → `tiled_preview_generate` / `tiled_preview_edits` → `tiled_apply_change_set` → `tiled_render_map` |
+| 1. 유닛·포탑 픽셀화 & 스트립 합성 | `node scripts/pixelize_sprites.mjs` | `public/assets/units/*.png` (47종) + `*_strip4.png` (44종) + `manifest.json` 갱신 |
+| 2. 픽셀 아트 타일셋 생성 | `node scripts/generate_tileset.mjs` | `public/assets/maps/desert_tileset.png` (`320×160 px`) |
