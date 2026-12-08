@@ -124,9 +124,7 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
       if (await page.getByTestId('btn-captain-ult').isEnabled()) {
         await page.getByTestId('btn-captain-ult').click();
       }
-      if (await page.getByTestId('btn-wagon-dash').isEnabled()) {
-        await page.getByTestId('btn-wagon-dash').click();
-      }
+      await page.keyboard.press('Space');
       await page.waitForTimeout(450);
     }
     await page.keyboard.up('KeyD');

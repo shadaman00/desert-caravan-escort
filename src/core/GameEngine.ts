@@ -200,6 +200,8 @@ export class GameEngine {
   private readonly playerAutoInputBuf = { x: 0, y: 0 };
   private manualOverrideHoldSec = 0;
   private tacticalStance: WagonTacticalStance = 'ESCORT';
+  private stanceRingRemainSec = 0;
+  private showMinimap = false;
 
   private readonly allyCardsBuf: AllyHudCardState[] = SUPPORT_ORDER.map((id) => ({
     id,
@@ -208,6 +210,7 @@ export class GameEngine {
     maxHp: SUPPORT_UNIT_SPECS[id].baseHp,
     alive: true,
     respawnRemainSec: 0,
+    skillFlashActive: false,
   }));
 
   private readonly renderFrame: ArenaRenderFrame;
@@ -255,6 +258,10 @@ export class GameEngine {
         onWagonDash: () => this.input.bufferAction('WAGON_DASH'),
         onCaptainUltimate: () => this.input.bufferAction('CAPTAIN_ULTIMATE'),
         onPauseToggle: () => this.togglePause(),
+        onToggleMinimap: () => {
+          this.showMinimap = !this.showMinimap;
+          this.syncHudSnapshot();
+        },
         onQuitToTitle: () => this.quitToTitle(),
         onFullscreenToggle: () => this.handleFullscreenToggle(),
         onAudioChange: (next) => this.handleAudioSettingsChange(next),
@@ -356,7 +363,7 @@ export class GameEngine {
       onFullscreenToggle: () => this.handleFullscreenToggle(),
     });
     this.input.setLogicalSize(initViewSize.width, initViewSize.height);
-    this.input.bindJoystick(this.hud.joystickBase, this.hud.joystickKnob);
+    this.input.bindFloatingJoystick(this.hud.canvas, this.hud.joystickBase, this.hud.joystickKnob);
 
     const mapSpec = this.resolveSelectedMapSpec();
     this.mapSystem.reset(mapSpec);
@@ -444,6 +451,7 @@ export class GameEngine {
       enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
       enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
       fullscreenActive: this.fullscreenActive,
+      showMinimap: this.showMinimap,
       allies: this.allyCardsBuf,
       fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
       activeSynergyLinks: this.synergySystem.getLinkActiveMap(),
@@ -625,6 +633,24 @@ export class GameEngine {
           enemyLinkRequiredKills: this.synergySystem.getModifiers().enemyLinkRequiredKills,
           enemyLinkActive: this.synergySystem.getModifiers().enemyLinkActive,
           enemyLinkBroken: this.synergySystem.getModifiers().enemyLinkBroken,
+          stanceRingRemainSec: Number(this.stanceRingRemainSec.toFixed(2)),
+          showMinimap: this.showMinimap,
+          activeHealOrbs: this.combatSystem.healOrbPool.getActiveCount(),
+          activeBlockWaves: this.combatSystem.blockWavePool.getActiveCount(),
+          kitingUnitCount: this.squadAI
+            .getUnits()
+            .filter((u) => u.alive && u.team === 'PLAYER' && u.isKitingRetreat).length,
+          playerSquadVelocities: this.squadAI
+            .getUnits()
+            .filter((u) => u.alive && u.team === 'PLAYER')
+            .map((u) => ({
+              id: u.charId,
+              vx: Number(u.vx.toFixed(1)),
+              vy: Number(u.vy.toFixed(1)),
+              desiredX: Number(u.desiredX.toFixed(1)),
+              desiredY: Number(u.desiredY.toFixed(1)),
+              stanceBoost: u.stanceBoostRemainSec > 0,
+            })),
         };
       },
     };
@@ -766,6 +792,7 @@ export class GameEngine {
     this.suddenDeathBgmTriggered = false;
     this.manualOverrideHoldSec = 0;
     this.tacticalStance = 'ESCORT';
+    this.stanceRingRemainSec = 0;
     const enemySpec = getEnemyStageSynergySpec(mapSpec.id, stage);
     const coreMeta = ELEMENT_META[enemySpec.coreElement];
     const counterMeta = ELEMENT_META[enemySpec.counterElement];
@@ -870,6 +897,9 @@ export class GameEngine {
       if (this.tacticalBriefingRemainSec <= 0) {
         this.tacticalBriefingText = null;
       }
+    }
+    if (this.stanceRingRemainSec > 0) {
+      this.stanceRingRemainSec = Math.max(0, this.stanceRingRemainSec - dt);
     }
 
     if (!this.suddenDeathBgmTriggered && this.matchElapsedSec >= SUDDEN_DEATH_START_SEC) {
@@ -981,6 +1011,13 @@ export class GameEngine {
         this.mapSystem,
         effTeamSpeedMult
       );
+      const ewNow = this.enemyWagon.getState();
+      if (this.playerWagon.shouldAutoDash(ewNow, this.tacticalStance)) {
+        const pwNow = this.playerWagon.getState();
+        if (this.playerWagon.tryDash(ewNow.x - pwNow.x, ewNow.y - pwNow.y)) {
+          this.audioManager.playSfx('sfx_overheat_vent');
+        }
+      }
     }
 
     this.squadAI.computeEnemyWagonInput(
@@ -1106,7 +1143,7 @@ export class GameEngine {
       )
     );
 
-    this.renderer.updateParticles(dt, wState);
+    this.renderer.updateParticles(dt, wState, this.squadAI.getUnits());
 
     // 6. Check Victory / Defeat Resolution
     const outcome = this.combatSystem.evaluateOutcome(
@@ -1189,9 +1226,20 @@ export class GameEngine {
   }
 
   private setTacticalStance(stance: WagonTacticalStance): void {
-    if (this.tacticalStance === stance) return;
+    const changed = this.tacticalStance !== stance;
     this.tacticalStance = stance;
-    this.audioManager.playSfx('sfx_manual_lockon');
+    this.stanceRingRemainSec = 0.8;
+    const pw = this.playerWagon.getState();
+    const ew = this.enemyWagon.getState();
+    this.squadAI.onPlayerStanceChanged(stance, pw, ew);
+    if (stance === 'CHARGE') {
+      if (this.playerWagon.tryDash(ew.x - pw.x, ew.y - pw.y)) {
+        this.audioManager.playSfx('sfx_overheat_vent');
+      }
+    }
+    if (changed) {
+      this.audioManager.playSfx('sfx_manual_lockon');
+    }
     this.syncHudSnapshot();
   }
 
@@ -1214,6 +1262,7 @@ export class GameEngine {
       card.maxHp = u.maxHp;
       card.alive = u.alive;
       card.respawnRemainSec = u.respawnTimerSec;
+      card.skillFlashActive = u.skillFlashRemainSec > 0;
       cardIdx += 1;
     }
 
@@ -1249,6 +1298,7 @@ export class GameEngine {
     this.hudSnapshot.tacticalBriefingText = this.tacticalBriefingText;
     this.hudSnapshot.tacticalStance = this.tacticalStance;
     this.hudSnapshot.fullscreenActive = this.fullscreenActive;
+    this.hudSnapshot.showMinimap = this.showMinimap;
     const synModsNow = this.synergySystem.getModifiers();
     this.hudSnapshot.comboGauge = synModsNow.comboGauge;
     this.hudSnapshot.comboActiveRemainSec = synModsNow.comboActiveRemainSec;
@@ -1347,6 +1397,9 @@ export class GameEngine {
     this.renderFrame.elapsedSec = this.matchElapsedSec;
     this.renderFrame.suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
     this.renderFrame.isBossStage = this.isBossStage;
+    this.renderFrame.showMinimap = this.showMinimap;
+    this.renderFrame.tacticalStance = this.tacticalStance;
+    this.renderFrame.stanceRingRemainSec = this.stanceRingRemainSec;
 
     this.renderer.render(this.renderFrame);
   }

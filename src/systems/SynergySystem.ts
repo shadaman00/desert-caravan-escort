@@ -8,7 +8,6 @@ import {
   PAIR_LINK_SKILL_SPECS,
   SOLO_RESONANCE_SPECS,
   SUPPORT_ORDER,
-  SYNERGY_BEAM_DURATION_SEC,
   SYNERGY_BEAM_POOL_CAPACITY,
   SYNERGY_BUFF_DURATION_SEC,
   SYNERGY_ESCORT_RADIUS_PX,
@@ -45,6 +44,7 @@ export interface SynergyBeamVfx extends Poolable {
   linkId: SynergyLinkId;
   label: string;
   colorHex: string;
+  pulseKind: 'SHIELD' | 'HEAL' | 'BUFF';
   fromX: number;
   fromY: number;
   toX: number;
@@ -184,12 +184,13 @@ function createSynergyBeam(): SynergyBeamVfx {
     linkId: 'IRON_ESCORT',
     label: '',
     colorHex: '#D97706',
+    pulseKind: 'SHIELD',
     fromX: 0,
     fromY: 0,
     toX: 0,
     toY: 0,
     remainSec: 0,
-    maxDurationSec: SYNERGY_BEAM_DURATION_SEC,
+    maxDurationSec: 0.6,
   };
 }
 
@@ -862,12 +863,18 @@ export class SynergySystem {
         b.linkId = 'IRON_ESCORT';
         b.label = spec.name;
         b.colorHex = spec.colorHex;
+        b.pulseKind =
+          spec.id === 'SUN_SAND' || spec.id === 'STEEL_OASIS'
+            ? 'SHIELD'
+            : spec.id === 'OASIS_WIND'
+              ? 'HEAL'
+              : 'BUFF';
         b.fromX = posA.x;
         b.fromY = posA.y;
         b.toX = posB.x;
         b.toY = posB.y;
-        b.maxDurationSec = spec.beamDurationSec;
-        b.remainSec = spec.beamDurationSec;
+        b.maxDurationSec = 0.6;
+        b.remainSec = 0.6;
       }
       return;
     }
@@ -961,12 +968,18 @@ export class SynergySystem {
     b.linkId = linkId;
     b.label = `${spec?.name ?? linkId}!`;
     b.colorHex = spec?.colorHex ?? '#facc15';
+    b.pulseKind =
+      linkId === 'IRON_ESCORT'
+        ? 'SHIELD'
+        : linkId === 'GUARDIAN_BLESSING'
+          ? 'HEAL'
+          : 'BUFF';
     b.fromX = fromX;
     b.fromY = fromY;
     b.toX = toX;
     b.toY = toY;
-    b.maxDurationSec = SYNERGY_BEAM_DURATION_SEC;
-    b.remainSec = SYNERGY_BEAM_DURATION_SEC;
+    b.maxDurationSec = 0.6;
+    b.remainSec = 0.6;
   }
 
   private recomputeScaledModifiers(): void {

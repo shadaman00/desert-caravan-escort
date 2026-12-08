@@ -112,12 +112,11 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     expect(movedSnap.playerX).toBeGreaterThan(startSnap.playerX + 25);
     expect(movedSnap.playerY).toBeLessThan(startSnap.playerY - 15);
 
-    // Trigger Wagon Dash via Space / button
-    await page.getByTestId('btn-wagon-dash').click();
+    // Trigger Wagon Dash via Spacebar
+    await page.keyboard.press('Space');
     await page.waitForTimeout(100);
     const dashSnap = await readDebugSnapshot(page);
     expect(dashSnap.dashCooldownSec).toBeGreaterThan(3.5);
-    await expect(page.getByTestId('btn-wagon-dash')).toBeDisabled();
 
     // Cycle Turret (HARPOON -> LASER -> MORTAR)
     const turretBtn = page.getByTestId('btn-turret-cycle');
@@ -157,18 +156,19 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     await expect(page.getByTestId('hud-map-badge')).toContainText('붉은 협곡');
 
     const initialSnap = await readDebugSnapshot(page);
-    const joyBox = await page.getByTestId('virtual-joystick-base').boundingBox();
-    expect(joyBox).not.toBeNull();
 
-    const cx = joyBox!.x + joyBox!.width * 0.5;
-    const cy = joyBox!.y + joyBox!.height * 0.5;
+    // Floating joystick hidden by default -> drag left empty area of battlefield to steer East + South
+    await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
+    const startX = 160;
+    const startY = 260;
 
-    // Drag virtual joystick East + South
-    await page.mouse.move(cx, cy);
+    await page.mouse.move(startX, startY);
     await page.mouse.down();
-    await page.mouse.move(cx + 24, cy + 16, { steps: 6 });
+    await page.mouse.move(startX + 42, startY + 28, { steps: 6 });
+    await expect(page.getByTestId('virtual-joystick-base')).toHaveClass(/is-visible/);
     await page.waitForTimeout(450);
     await page.mouse.up();
+    await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
 
     const joyMovedSnap = await readDebugSnapshot(page);
     expect(joyMovedSnap.playerX).toBeGreaterThan(initialSnap.playerX + 20);

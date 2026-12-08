@@ -78,6 +78,8 @@ export interface SupportUnitState {
   burnRemainSec: number;
   burnDps: number;
   healBlockRemainSec: number;
+  stanceBoostRemainSec: number;
+  skillFlashRemainSec: number;
 }
 
 export interface SquadGearEntry {
@@ -146,6 +148,8 @@ function createEmptyUnit(team: TeamSide, charId: SupportCharacterId): SupportUni
     burnRemainSec: 0,
     burnDps: 0,
     healBlockRemainSec: 0,
+    stanceBoostRemainSec: 0,
+    skillFlashRemainSec: 0,
   };
 }
 
@@ -250,6 +254,8 @@ export class SquadAISystem {
       u.burnRemainSec = 0;
       u.burnDps = 0;
       u.healBlockRemainSec = 0;
+      u.stanceBoostRemainSec = 0;
+      u.skillFlashRemainSec = 0;
     }
 
     this.evalAccumSec = AI_EVAL_INTERVAL_SEC;
@@ -291,6 +297,24 @@ export class SquadAISystem {
       const u = this.units[i];
       if (!u.alive) continue;
       this.evaluateUnitFsm(u, playerWagon, enemyWagon, tacticalOpts);
+    }
+  }
+
+  /**
+   * Immediately recalculates all alive player unit vectors upon tactical stance change (CHARGE / ESCORT / SPREAD)
+   * and grants a 0.8s burst acceleration + Diegetic trail state.
+   */
+  public onPlayerStanceChanged(
+    stance: WagonTacticalStance,
+    playerWagon: Readonly<WagonState>,
+    enemyWagon: Readonly<WagonState>
+  ): void {
+    this.evalAccumSec = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.alive || u.team !== 'PLAYER' || u.stunRemainSec > 0) continue;
+      u.stanceBoostRemainSec = 0.8;
+      this.evaluateUnitFsm(u, playerWagon, enemyWagon, { playerStance: stance });
     }
   }
 
@@ -384,6 +408,12 @@ export class SquadAISystem {
       if (u.healBlockRemainSec > 0) {
         u.healBlockRemainSec = Math.max(0, u.healBlockRemainSec - dtSec);
       }
+      if (u.stanceBoostRemainSec > 0) {
+        u.stanceBoostRemainSec = Math.max(0, u.stanceBoostRemainSec - dtSec);
+      }
+      if (u.skillFlashRemainSec > 0) {
+        u.skillFlashRemainSec = Math.max(0, u.skillFlashRemainSec - dtSec);
+      }
     }
 
     // 2. Evaluate tactical AI targets every 0.15s (plus immediate emergency kiting checks for ranged units)
@@ -414,7 +444,8 @@ export class SquadAISystem {
       const slowMult = u.slowRemainSec > 0 ? 0.7 : 1.0;
       const teamBonus = u.team === 'PLAYER' ? Math.max(1.0, playerSpeedBonusMult) : 1.0;
       const kiteAgility = u.isKitingRetreat ? 1.15 : 1.0;
-      const speed = u.moveSpeed * terrainMult * slowMult * teamBonus * kiteAgility;
+      const stanceBoost = u.stanceBoostRemainSec > 0 ? 1.28 : 1.0;
+      const speed = u.moveSpeed * terrainMult * slowMult * teamBonus * kiteAgility * stanceBoost;
 
       let dirX = 0;
       let dirY = 0;
@@ -508,8 +539,12 @@ export class SquadAISystem {
     u.shieldRemainSec = 0;
     u.hitFlashSec = 0;
     u.attackTimerSec = 0.2;
-    u.aiState = 'ADVANCE';
-    u.isKitingRetreat = false;
+    u.stunRemainSec = 0;
+    u.burnRemainSec = 0;
+    u.burnDps = 0;
+    u.healBlockRemainSec = 0;
+    u.stanceBoostRemainSec = 0;
+    u.skillFlashRemainSec = 0;
   }
 
   private findAliveHealer(team: TeamSide): SupportUnitState | null {
@@ -594,13 +629,60 @@ export class SquadAISystem {
     enemyWagonState: Readonly<WagonState>,
     tacticalOpts?: SquadTacticalOptions
   ): void {
+    this.evaluateUnitFsmRaw(u, playerWagon, enemyWagonState, tacticalOpts);
+    this.applyStanceFormationBias(u, playerWagon, enemyWagonState, tacticalOpts);
+  }
+
+  private applyStanceFormationBias(
+    u: SupportUnitState,
+    playerWagon: Readonly<WagonState>,
+    enemyWagonState: Readonly<WagonState>,
+    tacticalOpts?: SquadTacticalOptions
+  ): void {
+    if (u.team !== 'PLAYER') return;
+    const stance = tacticalOpts?.playerStance ?? 'ESCORT';
+
+    if (stance === 'CHARGE' && (u.archetype === 'TANK' || u.archetype === 'ASSASSIN')) {
+      u.desiredX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, u.desiredX * 0.4 + enemyWagonState.x * 0.6));
+      return;
+    }
+
+    if (stance === 'ESCORT' && u.stanceBoostRemainSec > 0 && u.aiState !== 'KITE_RETREAT') {
+      const dx = u.desiredX - playerWagon.x;
+      const dy = u.desiredY - playerWagon.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 102) {
+        const ang = Math.atan2(dy, dx);
+        u.desiredX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, playerWagon.x + Math.cos(ang) * 95));
+        u.desiredY = Math.max(48, Math.min(ARENA_WORLD_HEIGHT - 48, playerWagon.y + Math.sin(ang) * 95));
+      }
+      return;
+    }
+
+    if (
+      stance === 'SPREAD' &&
+      (u.archetype === 'SNIPER' || u.archetype === 'MAGE' || u.archetype === 'HEALER')
+    ) {
+      const flankSign =
+        u.charId === 'sera' || u.charId === 'nadia' || u.charId === 'aziz' ? -1 : 1;
+      const flankY = Math.max(56, Math.min(ARENA_WORLD_HEIGHT - 56, playerWagon.y + flankSign * 145));
+      u.desiredY = u.desiredY * 0.35 + flankY * 0.65;
+    }
+  }
+
+  private evaluateUnitFsmRaw(
+    u: SupportUnitState,
+    playerWagon: Readonly<WagonState>,
+    enemyWagonState: Readonly<WagonState>,
+    tacticalOpts?: SquadTacticalOptions
+  ): void {
     const isPlayer = u.team === 'PLAYER';
     const ownWagon = isPlayer ? playerWagon : enemyWagonState;
     const foeWagon = isPlayer ? enemyWagonState : playerWagon;
     const foeWagonId = isPlayer ? ENEMY_WAGON_TARGET_ID : PLAYER_WAGON_TARGET_ID;
     const signX = isPlayer ? 1 : -1;
     const stance = isPlayer ? tacticalOpts?.playerStance ?? 'ESCORT' : 'ESCORT';
-    const stanceAdvanceBias = stance === 'CHARGE' ? 40 : stance === 'SPREAD' ? -15 : 0;
+    const stanceAdvanceBias = stance === 'CHARGE' ? 65 : stance === 'SPREAD' ? -20 : 0;
 
     u.isKitingRetreat = false;
 

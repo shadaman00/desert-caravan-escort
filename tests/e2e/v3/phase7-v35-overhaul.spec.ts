@@ -34,14 +34,17 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
-    // No Auto/Manual toggle UI exists
+    // No Auto/Manual toggle or duplicate HUD bloat exists
     await expect(page.getByTestId('btn-autopilot-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('hud-combo-gauge')).toHaveCount(0);
+    await expect(page.getByTestId('hud-turret-quick-bar')).toHaveCount(0);
+    await expect(page.getByTestId('hud-synergy-panel')).toHaveCount(0);
+    await expect(page.getByTestId('btn-wagon-dash')).toHaveCount(0);
 
     // 2s non-blocking tactical briefing appears immediately on start, then auto-dismisses
     const briefing = page.getByTestId('hud-tactical-briefing');
     await expect(briefing).toBeVisible();
     await expect(briefing).toContainText('전술 브리핑');
-    await expect(page.getByTestId('hud-combo-gauge')).toBeVisible();
     await expect(page.getByTestId('btn-synergy-combo')).toBeVisible();
 
     await page.waitForTimeout(2500);
@@ -65,29 +68,26 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await expect(page.getByTestId('btn-stance-ESCORT')).toHaveClass(/is-active/);
     expect((await readSnapshot(page)).tacticalStance).toBe('ESCORT');
 
-    // One-touch turret buttons synchronize with wagon equippedTurret & btn-turret-cycle
-    await page.getByTestId('btn-turret-LASER').click();
-    await expect(page.getByTestId('btn-turret-LASER')).toHaveClass(/is-active/);
-    await expect(page.getByTestId('btn-turret-cycle')).toContainText('열선 레이저');
+    // Consolidated single-button Turret Cycle (HARPOON -> LASER -> MORTAR -> HARPOON)
+    const turretBtn = page.getByTestId('btn-turret-cycle');
+    await expect(turretBtn).toContainText('고대 작살포');
+    await turretBtn.click();
+    await expect(turretBtn).toContainText('열선 레이저');
     expect((await readSnapshot(page)).equippedTurret).toBe('LASER');
 
-    await page.getByTestId('btn-turret-MORTAR').click();
-    await expect(page.getByTestId('btn-turret-MORTAR')).toHaveClass(/is-active/);
-    await expect(page.getByTestId('btn-turret-cycle')).toContainText('화염 박격포');
+    await turretBtn.click();
+    await expect(turretBtn).toContainText('화염 박격포');
+    expect((await readSnapshot(page)).equippedTurret).toBe('MORTAR');
 
-    await page.getByTestId('btn-turret-HARPOON').click();
-    await expect(page.getByTestId('btn-turret-HARPOON')).toHaveClass(/is-active/);
-    await expect(page.getByTestId('btn-turret-cycle')).toContainText('고대 작살포');
+    await turretBtn.click();
+    await expect(turretBtn).toContainText('고대 작살포');
 
-    // 48x48px+ touch target checks on one-hand commander deck
+    // 48x48px+ touch target checks on single-row 6-button commander dock
     const targetIds = [
       'btn-stance-CHARGE',
       'btn-stance-ESCORT',
       'btn-stance-SPREAD',
-      'btn-turret-HARPOON',
-      'btn-turret-LASER',
-      'btn-turret-MORTAR',
-      'btn-wagon-dash',
+      'btn-turret-cycle',
       'btn-captain-ult',
       'btn-synergy-combo',
     ];

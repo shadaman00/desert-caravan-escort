@@ -22,7 +22,6 @@ import {
   type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import {
-  WAGON_TURRET_ORDER,
   turretTypeToId,
   type ArenaSaveStateV3,
   type WagonTurretType,
@@ -54,6 +53,7 @@ export interface AllyHudCardState {
   maxHp: number;
   alive: boolean;
   respawnRemainSec: number;
+  skillFlashActive?: boolean;
 }
 
 export interface HudSnapshot {
@@ -92,6 +92,7 @@ export interface HudSnapshot {
   enemyLinkActive: boolean;
   enemyLinkBroken: boolean;
   fullscreenActive: boolean;
+  showMinimap: boolean;
   allies: readonly AllyHudCardState[];
   fullSynergyActive: boolean;
   activeSynergyLinks: Readonly<Record<SynergyLinkId, boolean>>;
@@ -121,6 +122,7 @@ export interface ArenaHudCallbacks {
   onWagonDash: () => void;
   onCaptainUltimate: () => void;
   onPauseToggle: () => void;
+  onToggleMinimap: () => void;
   onQuitToTitle: () => void;
   onFullscreenToggle: () => void;
   onAudioChange: (next: AudioSettingsState) => void;
@@ -166,6 +168,7 @@ export class ArenaHudOverlay {
   private readonly enemyHpText: HTMLElement;
   private readonly mapBadgeEl: HTMLElement;
   private readonly matchTimerEl: HTMLElement;
+  private readonly wuXingMiniBadgeEl: HTMLButtonElement;
   private readonly btnPause: HTMLButtonElement;
 
   private readonly titleOverlay: HTMLElement;
@@ -183,23 +186,18 @@ export class ArenaHudOverlay {
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly hookBannerEl: HTMLElement;
   private readonly tacticalBriefingEl: HTMLElement;
-  private readonly comboGaugeWrapEl: HTMLElement;
-  private readonly comboGaugeFillEl: HTMLElement;
-  private readonly comboGaugeTextEl: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
   private readonly pauseAudioControls: PauseAudioControls;
+  private readonly btnToggleMinimap: HTMLButtonElement;
 
   private readonly allyStatusBar: HTMLElement;
   private readonly kasimCardEl: HTMLElement;
   private readonly kasimHpFill: HTMLElement;
-  private readonly kasimSubEl: HTMLElement;
   private readonly allySlotCards: Array<{
     card: HTMLElement;
     avatarImg: HTMLImageElement;
     elBadge: HTMLElement;
-    nameEl: HTMLElement;
     hpFill: HTMLElement;
-    subEl: HTMLElement;
     lastCharId: SupportCharacterId;
   }> = [];
 
@@ -209,16 +207,13 @@ export class ArenaHudOverlay {
 
   private readonly wuXingWheel: WuXingPentagonWidget;
   private readonly wuXingTierBadgeEl: HTMLElement;
-  private readonly synergyStatusEl: HTMLElement;
   private readonly synergyFullBadgeEl: HTMLElement;
   private readonly synergyChipEls = new Map<SynergyLinkId, HTMLElement>();
   private readonly stanceButtons = new Map<WagonTacticalStance, HTMLButtonElement>();
-  private readonly turretQuickButtons = new Map<WagonTurretType, HTMLButtonElement>();
   private readonly turretSubEl: HTMLElement;
   private readonly btnSynergyCombo: HTMLButtonElement;
   private readonly comboBtnSubEl: HTMLElement;
-  private readonly btnWagonDash: HTMLButtonElement;
-  private readonly dashSubEl: HTMLElement;
+  private readonly comboRingProgressEl: SVGCircleElement;
   private readonly btnCaptainUlt: HTMLButtonElement;
   private readonly ultSubEl: HTMLElement;
 
@@ -259,7 +254,7 @@ export class ArenaHudOverlay {
     pTrack.appendChild(pFill);
     pHpGroup.append(pLabel, pTrack, pText);
 
-    // Center Timer & Map Badge
+    // Center Timer, Map Badge & 1-Pill Wu Xing Summary
     const centerGroup = document.createElement('div');
     centerGroup.className = 'arena-center-hud';
     const mapBadge = document.createElement('span');
@@ -268,7 +263,16 @@ export class ArenaHudOverlay {
     const timerEl = document.createElement('span');
     timerEl.className = 'arena-match-timer';
     timerEl.dataset.testid = 'hud-match-timer';
-    centerGroup.append(mapBadge, timerEl);
+    const wuXingMiniBadge = document.createElement('button');
+    wuXingMiniBadge.type = 'button';
+    wuXingMiniBadge.className = 'hud-wuxing-mini-badge';
+    wuXingMiniBadge.dataset.testid = 'hud-wuxing-mini-badge';
+    wuXingMiniBadge.title = '오행 상생 요약 (클릭 시 일시정지에서 상세 확인)';
+    wuXingMiniBadge.textContent = '☀5/5';
+    const onMiniBadgeClick = () => this.callbacks.onPauseToggle();
+    wuXingMiniBadge.addEventListener('click', onMiniBadgeClick);
+    this.cleanups.push(() => wuXingMiniBadge.removeEventListener('click', onMiniBadgeClick));
+    centerGroup.append(mapBadge, timerEl, wuXingMiniBadge);
 
     // Enemy Wagon HP (East / Crimson Red) + Utility buttons
     const rightGroup = document.createElement('div');
@@ -325,6 +329,7 @@ export class ArenaHudOverlay {
       const card = document.createElement('div');
       card.className = isLeader ? 'arena-ally-card is-leader' : 'arena-ally-card';
       card.dataset.testid = testId;
+      card.title = name;
       const elMeta = ELEMENT_META[el];
       card.style.setProperty('--el-color', elMeta.colorHex);
 
@@ -339,23 +344,14 @@ export class ArenaHudOverlay {
       elBadge.textContent = elMeta.icon;
       ring.append(avatarImg, elBadge);
 
-      const info = document.createElement('div');
-      info.className = 'arena-ally-info';
-      const nameEl = document.createElement('span');
-      nameEl.className = 'arena-ally-name';
-      nameEl.textContent = name;
       const track = document.createElement('div');
       track.className = 'arena-ally-hp-track';
       const fill = document.createElement('div');
       fill.className = 'arena-ally-hp-fill';
       track.appendChild(fill);
-      const subEl = document.createElement('span');
-      subEl.className = 'arena-ally-sub';
-      subEl.textContent = isLeader ? '대장' : '';
-      info.append(nameEl, track, subEl);
-      card.append(ring, info);
+      card.append(ring, track);
       allyBar.appendChild(card);
-      return { card, avatarImg, elBadge, nameEl, hpFill: fill, subEl };
+      return { card, avatarImg, elBadge, hpFill: fill };
     };
 
     const kasimSlot = makePortraitSlot(
@@ -367,7 +363,6 @@ export class ArenaHudOverlay {
     );
     this.kasimCardEl = kasimSlot.card;
     this.kasimHpFill = kasimSlot.hpFill;
-    this.kasimSubEl = kasimSlot.subEl;
 
     for (const id of SUPPORT_ORDER) {
       const spec = SUPPORT_UNIT_SPECS[id];
@@ -378,10 +373,19 @@ export class ArenaHudOverlay {
         spec.element,
         false
       );
-      slot.subEl.textContent = spec.role.split('·')[0];
       this.allySlotCards.push({ ...slot, lastCharId: id });
     }
     layer2.appendChild(allyBar);
+
+    // Floating Virtual Joystick (hidden until user touches & drags left empty canvas area)
+    const joyBase = document.createElement('div');
+    joyBase.className = 'arena-floating-joystick';
+    joyBase.dataset.testid = 'virtual-joystick-base';
+    const joyKnob = document.createElement('div');
+    joyKnob.className = 'arena-joystick-knob';
+    joyKnob.dataset.testid = 'virtual-joystick-knob';
+    joyBase.appendChild(joyKnob);
+    layer2.appendChild(joyBase);
 
     // Non-Blocking Top-Center Opening Overcharge / Boss Entrance Banner
     const hookBanner = document.createElement('div');
@@ -389,21 +393,6 @@ export class ArenaHudOverlay {
     hookBanner.dataset.testid = 'hud-hook-banner';
     this.hookBannerEl = hookBanner;
     layer2.appendChild(hookBanner);
-
-    // Top-Center [태양 오행진] Formation Combo Progress Strip (battle-only)
-    const comboWrap = document.createElement('div');
-    comboWrap.className = 'hud-combo-gauge hidden';
-    comboWrap.dataset.testid = 'hud-combo-gauge';
-    const comboFill = document.createElement('div');
-    comboFill.className = 'hud-combo-gauge-fill';
-    const comboText = document.createElement('span');
-    comboText.className = 'hud-combo-gauge-text';
-    comboText.textContent = '☀ 태양 오행진 0%';
-    comboWrap.append(comboFill, comboText);
-    this.comboGaugeWrapEl = comboWrap;
-    this.comboGaugeFillEl = comboFill;
-    this.comboGaugeTextEl = comboText;
-    layer2.appendChild(comboWrap);
 
     // Non-Blocking 2-Second Opening Tactical Briefing Banner
     const briefingEl = document.createElement('div');
@@ -604,6 +593,52 @@ export class ArenaHudOverlay {
     });
     this.pauseAudioControls.syncSettings(initialAudio);
 
+    const pauseSynergySummary = document.createElement('div');
+    pauseSynergySummary.className = 'pause-synergy-summary';
+    pauseSynergySummary.dataset.testid = 'pause-synergy-summary';
+
+    this.wuXingWheel = createWuXingPentagonWidget({
+      compact: true,
+      testId: 'hud-wuxing-wheel',
+    });
+
+    const synInfoCol = document.createElement('div');
+    synInfoCol.className = 'arena-synergy-info-col';
+
+    const synTopRow = document.createElement('div');
+    synTopRow.className = 'arena-synergy-top';
+    const fullBadge = document.createElement('span');
+    fullBadge.className = 'arena-synergy-full-badge';
+    fullBadge.dataset.testid = 'synergy-full-badge';
+    const wuXingTierBadge = document.createElement('span');
+    wuXingTierBadge.className = 'arena-wuxing-tier-badge';
+    wuXingTierBadge.dataset.testid = 'wuxing-tier-badge';
+    synTopRow.append(fullBadge, wuXingTierBadge);
+
+    const synChipRow = document.createElement('div');
+    synChipRow.className = 'arena-synergy-chips';
+    for (const spec of SYNERGY_LINK_SPECS) {
+      const chip = document.createElement('span');
+      chip.className = 'arena-synergy-chip';
+      chip.dataset.testid = `synergy-chip-${spec.id}`;
+      chip.style.setProperty('--syn-color', spec.colorHex);
+      chip.textContent = spec.shortLabel;
+      chip.title = `${spec.name}: ${spec.baseEffectDesc}`;
+      synChipRow.appendChild(chip);
+      this.synergyChipEls.set(spec.id, chip);
+    }
+    synInfoCol.append(synTopRow, synChipRow);
+    pauseSynergySummary.append(this.wuXingWheel.svg, synInfoCol);
+
+    const minimapToggleBtn = document.createElement('button');
+    minimapToggleBtn.type = 'button';
+    minimapToggleBtn.className = 'arena-secondary-btn pause-minimap-btn';
+    minimapToggleBtn.dataset.testid = 'btn-toggle-minimap';
+    minimapToggleBtn.textContent = '미니맵: OFF';
+    const onMinimapToggle = () => this.callbacks.onToggleMinimap();
+    minimapToggleBtn.addEventListener('click', onMinimapToggle);
+    this.cleanups.push(() => minimapToggleBtn.removeEventListener('click', onMinimapToggle));
+
     const pauseActions = document.createElement('div');
     pauseActions.className = 'arena-pause-actions';
     const resumeBtn = document.createElement('button');
@@ -626,8 +661,8 @@ export class ArenaHudOverlay {
       quitBtn.removeEventListener('click', onQuitClick);
     });
 
-    pauseActions.append(resumeBtn, quitBtn);
-    pauseCard.append(pauseTitle, audioSlot, pauseActions);
+    pauseActions.append(minimapToggleBtn, resumeBtn, quitBtn);
+    pauseCard.append(pauseTitle, pauseSynergySummary, audioSlot, pauseActions);
     pauseOverlay.appendChild(pauseCard);
     layer2.appendChild(pauseOverlay);
 
@@ -642,31 +677,12 @@ export class ArenaHudOverlay {
     this.campModal = new CampUpgradeModal(layer2, this.callbacks.camp);
 
     // ------------------------------------------------------------------
-    // Floating Zone 3: Bottom Steering, Wu Xing Pentagon Wheel & Thumb-Arc Deck
+    // Minimal Single-Row Bottom Commander Dock (Left: Stances | Right: 3 Action Buttons)
     // ------------------------------------------------------------------
     const layer3 = document.createElement('footer');
     layer3.className = 'layer-3-controls arena-controls hidden';
     layer3.dataset.testid = 'layer-3-controls';
     this.layer3El = layer3;
-
-    // Left: Virtual Joystick
-    const joyWrap = document.createElement('div');
-    joyWrap.className = 'arena-joystick-wrap';
-    const joyBase = document.createElement('div');
-    joyBase.className = 'arena-joystick-base';
-    joyBase.dataset.testid = 'virtual-joystick-base';
-    const joyKnob = document.createElement('div');
-    joyKnob.className = 'arena-joystick-knob';
-    joyKnob.dataset.testid = 'virtual-joystick-knob';
-    joyBase.appendChild(joyKnob);
-    const joyHint = document.createElement('span');
-    joyHint.className = 'arena-joystick-hint';
-    joyHint.textContent = '자동 · 조향 개입';
-    joyWrap.append(joyBase, joyHint);
-
-    // Center: 3 Tactical Stance Buttons + Live SVG Wu Xing Pentagon Wheel & Synergy Status
-    const centerDock = document.createElement('div');
-    centerDock.className = 'arena-center-dock';
 
     const stanceBar = document.createElement('div');
     stanceBar.className = 'arena-stance-group';
@@ -676,9 +692,9 @@ export class ArenaHudOverlay {
       label: string;
       desc: string;
     }> = [
-      { stance: 'CHARGE', label: '⚔ 돌격', desc: '동진 공세 · 아군 전진 압박' },
-      { stance: 'ESCORT', label: '🛡 호위', desc: '중앙 제단 교전 · 마차 밀착 호위' },
-      { stance: 'SPREAD', label: '🌀 산개', desc: '후방·측면 산개 및 카이팅 유지' },
+      { stance: 'CHARGE', label: '⚔ 돌격', desc: '동진 공세 · 돌진 대시 & 전열 압박' },
+      { stance: 'ESCORT', label: '🛡 호위', desc: '중앙 교전 · 마차 반경 110px 집결' },
+      { stance: 'SPREAD', label: '🌀 산개', desc: '측면 분산 · 포격 회피 카이팅' },
     ];
     for (const opt of STANCE_OPTIONS) {
       const sBtn = document.createElement('button');
@@ -692,76 +708,6 @@ export class ArenaHudOverlay {
       this.cleanups.push(() => sBtn.removeEventListener('click', onStanceClick));
       this.stanceButtons.set(opt.stance, sBtn);
       stanceBar.appendChild(sBtn);
-    }
-
-    const synergyPanel = document.createElement('div');
-    synergyPanel.className = 'arena-synergy-panel';
-    synergyPanel.dataset.testid = 'hud-synergy-panel';
-
-    this.wuXingWheel = createWuXingPentagonWidget({
-      compact: true,
-      testId: 'hud-wuxing-wheel',
-    });
-
-    const synInfoCol = document.createElement('div');
-    synInfoCol.className = 'arena-synergy-info-col';
-
-    const synTopRow = document.createElement('div');
-    synTopRow.className = 'arena-synergy-top';
-    const fullBadge = document.createElement('span');
-    fullBadge.className = 'arena-synergy-full-badge';
-    fullBadge.dataset.testid = 'synergy-full-badge';
-    const wuXingTierBadge = document.createElement('span');
-    wuXingTierBadge.className = 'arena-wuxing-tier-badge';
-    wuXingTierBadge.dataset.testid = 'wuxing-tier-badge';
-    const synergyStatus = document.createElement('span');
-    synergyStatus.className = 'arena-synergy-status';
-    synTopRow.append(fullBadge, wuXingTierBadge, synergyStatus);
-
-    const synChipRow = document.createElement('div');
-    synChipRow.className = 'arena-synergy-chips';
-    for (const spec of SYNERGY_LINK_SPECS) {
-      const chip = document.createElement('span');
-      chip.className = 'arena-synergy-chip';
-      chip.dataset.testid = `synergy-chip-${spec.id}`;
-      chip.style.setProperty('--syn-color', spec.colorHex);
-      chip.textContent = spec.shortLabel;
-      chip.title = `${spec.name}: ${spec.baseEffectDesc}`;
-      synChipRow.appendChild(chip);
-      this.synergyChipEls.set(spec.id, chip);
-    }
-
-    synInfoCol.append(synTopRow, synChipRow);
-    synergyPanel.append(this.wuXingWheel.svg, synInfoCol);
-    centerDock.append(stanceBar, synergyPanel);
-
-    // Right: One-Touch Turret Selector + Action Deck (Turret Cycle, Dash, Captain Ult, Formation Combo)
-    const rightDock = document.createElement('div');
-    rightDock.className = 'arena-right-dock';
-
-    const turretQuickBar = document.createElement('div');
-    turretQuickBar.className = 'arena-turret-quick-bar';
-    turretQuickBar.dataset.testid = 'hud-turret-quick-bar';
-    const TURRET_SHORT_LABEL: Record<WagonTurretType, string> = {
-      HARPOON: '작살',
-      LASER: '레이저',
-      MORTAR: '박격포',
-    };
-    for (const tType of WAGON_TURRET_ORDER) {
-      const tEl = TURRET_ELEMENT_MAP[tType];
-      const tElMeta = ELEMENT_META[tEl];
-      const tBtn = document.createElement('button');
-      tBtn.type = 'button';
-      tBtn.className = 'arena-turret-quick-btn';
-      tBtn.dataset.testid = `btn-turret-${tType}`;
-      tBtn.style.setProperty('--el-color', tElMeta.colorHex);
-      tBtn.textContent = `${tElMeta.icon} ${TURRET_SHORT_LABEL[tType]}`;
-      tBtn.title = `${TURRET_TABLE[turretTypeToId(tType)].name} (${tElMeta.name})`;
-      const onQuickTurret = () => this.callbacks.onEquipTurret(tType);
-      tBtn.addEventListener('click', onQuickTurret);
-      this.cleanups.push(() => tBtn.removeEventListener('click', onQuickTurret));
-      this.turretQuickButtons.set(tType, tBtn);
-      turretQuickBar.appendChild(tBtn);
     }
 
     const actionDeck = document.createElement('div');
@@ -793,34 +739,46 @@ export class ArenaHudOverlay {
       return { btn, sub };
     };
 
-    const turretCtl = makeActionBtn('btn-turret-cycle', '포탑 순환', 'Q', 'arena-btn-turret');
-    const dashCtl = makeActionBtn('btn-wagon-dash', '돌진 대시', 'Space', 'arena-btn-dash');
+    const turretCtl = makeActionBtn('btn-turret-cycle', '포탑', 'Q', 'arena-btn-turret');
     const ultCtl = makeActionBtn('btn-captain-ult', '일점사', 'E', 'arena-btn-ult');
     const comboCtl = makeActionBtn('btn-synergy-combo', '오행진', 'R', 'arena-btn-combo');
 
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const ringSvg = document.createElementNS(svgNs, 'svg');
+    ringSvg.setAttribute('viewBox', '0 0 56 56');
+    ringSvg.setAttribute('class', 'combo-ring-svg');
+    const ringTrack = document.createElementNS(svgNs, 'circle');
+    ringTrack.setAttribute('cx', '28');
+    ringTrack.setAttribute('cy', '28');
+    ringTrack.setAttribute('r', '25');
+    ringTrack.setAttribute('class', 'combo-ring-track');
+    const ringProgress = document.createElementNS(svgNs, 'circle');
+    ringProgress.setAttribute('cx', '28');
+    ringProgress.setAttribute('cy', '28');
+    ringProgress.setAttribute('r', '25');
+    ringProgress.setAttribute('class', 'combo-ring-progress');
+    ringSvg.append(ringTrack, ringProgress);
+    comboCtl.btn.prepend(ringSvg);
+
     const onTurretClick = () => this.callbacks.onCycleTurret();
-    const onDashClick = () => this.callbacks.onWagonDash();
     const onUltClick = () => this.callbacks.onCaptainUltimate();
     const onComboClick = () => this.callbacks.onActivateFormationCombo();
     const onPauseClick = () => this.callbacks.onPauseToggle();
 
     turretCtl.btn.addEventListener('click', onTurretClick);
-    dashCtl.btn.addEventListener('click', onDashClick);
     ultCtl.btn.addEventListener('click', onUltClick);
     comboCtl.btn.addEventListener('click', onComboClick);
     btnPause.addEventListener('click', onPauseClick);
 
     this.cleanups.push(() => {
       turretCtl.btn.removeEventListener('click', onTurretClick);
-      dashCtl.btn.removeEventListener('click', onDashClick);
       ultCtl.btn.removeEventListener('click', onUltClick);
       comboCtl.btn.removeEventListener('click', onComboClick);
       btnPause.removeEventListener('click', onPauseClick);
     });
 
-    actionDeck.append(turretCtl.btn, dashCtl.btn, ultCtl.btn, comboCtl.btn);
-    rightDock.append(turretQuickBar, actionDeck);
-    layer3.append(joyWrap, centerDock, rightDock);
+    actionDeck.append(turretCtl.btn, ultCtl.btn, comboCtl.btn);
+    layer3.append(stanceBar, actionDeck);
 
     shell.append(layer2, layer1, layer3);
     this.root.appendChild(shell);
@@ -835,20 +793,20 @@ export class ArenaHudOverlay {
     this.enemyHpText = eText;
     this.mapBadgeEl = mapBadge;
     this.matchTimerEl = timerEl;
+    this.wuXingMiniBadgeEl = wuXingMiniBadge;
     this.btnPause = btnPause;
 
     this.titleOverlay = titleOverlay;
     this.pauseOverlay = pauseOverlay;
+    this.btnToggleMinimap = minimapToggleBtn;
     this.allyStatusBar = allyBar;
 
     this.wuXingTierBadgeEl = wuXingTierBadge;
-    this.synergyStatusEl = synergyStatus;
     this.synergyFullBadgeEl = fullBadge;
     this.turretSubEl = turretCtl.sub;
     this.btnSynergyCombo = comboCtl.btn;
     this.comboBtnSubEl = comboCtl.sub;
-    this.btnWagonDash = dashCtl.btn;
-    this.dashSubEl = dashCtl.sub;
+    this.comboRingProgressEl = ringProgress;
     this.btnCaptainUlt = ultCtl.btn;
     this.ultSubEl = ultCtl.sub;
 
@@ -883,7 +841,6 @@ export class ArenaHudOverlay {
       this.layer1El.classList.toggle('hidden', !isBattleScene);
       this.layer3El.classList.toggle('hidden', !isBattleScene);
       this.allyStatusBar.classList.toggle('hidden', !isBattleScene);
-      this.comboGaugeWrapEl.classList.toggle('hidden', !isBattleScene);
       this.btnPause.disabled = !isBattleScene;
     } else if (snap.scene === 'CAMP') {
       this.campModal.sync(snap.saveState);
@@ -902,36 +859,36 @@ export class ArenaHudOverlay {
 
     const kasimPct = snap.playerMaxHp > 0 ? Math.max(0, Math.min(100, (snap.playerHp / snap.playerMaxHp) * 100)) : 0;
     this.kasimHpFill.style.width = `${kasimPct.toFixed(1)}%`;
-    this.kasimSubEl.textContent = `${Math.ceil(snap.playerHp)}`;
     this.kasimCardEl.classList.toggle('is-synergy', isElSynergyActive('SUN'));
     this.kasimCardEl.classList.toggle('is-solo-resonance', Boolean(snap.soloResonanceActive.kasim));
+    this.kasimCardEl.classList.toggle('is-skill-flash', snap.ultActive || snap.dashActive);
     this.kasimCardEl.classList.toggle('is-dead', snap.playerHp <= 0);
 
     for (let i = 0; i < this.allySlotCards.length; i++) {
       const slot = this.allySlotCards[i];
       const a = snap.allies[i];
       if (!a) continue;
+      const el = CHARACTER_ELEMENT_MAP[a.id];
+      const elMeta = ELEMENT_META[el];
       if (slot.lastCharId !== a.id) {
         slot.lastCharId = a.id;
         slot.card.dataset.testid = `ally-card-${a.id}`;
+        slot.card.title = a.name;
         slot.avatarImg.src = `./assets/characters/${a.id}.png`;
         slot.avatarImg.alt = a.name;
-        const el = CHARACTER_ELEMENT_MAP[a.id];
-        const elMeta = ELEMENT_META[el];
-        slot.elBadge.textContent = elMeta.icon;
         slot.card.style.setProperty('--el-color', elMeta.colorHex);
       }
-      slot.nameEl.textContent = a.name;
       slot.card.classList.toggle('is-dead', !a.alive);
-      slot.card.classList.toggle('is-synergy', a.alive && isElSynergyActive(CHARACTER_ELEMENT_MAP[a.id]));
+      slot.card.classList.toggle('is-synergy', a.alive && isElSynergyActive(el));
       slot.card.classList.toggle('is-solo-resonance', a.alive && Boolean(snap.soloResonanceActive[a.id]));
+      slot.card.classList.toggle('is-skill-flash', a.alive && Boolean(a.skillFlashActive));
       if (a.alive) {
         const pct = a.maxHp > 0 ? Math.max(0, Math.min(100, (a.hp / a.maxHp) * 100)) : 0;
         slot.hpFill.style.width = `${pct.toFixed(1)}%`;
-        slot.subEl.textContent = `${Math.ceil(a.hp)}`;
+        slot.elBadge.textContent = elMeta.icon;
       } else {
         slot.hpFill.style.width = '0%';
-        slot.subEl.textContent = `${Math.ceil(a.respawnRemainSec)}s`;
+        slot.elBadge.textContent = `${Math.ceil(a.respawnRemainSec)}`;
       }
     }
 
@@ -1038,33 +995,38 @@ export class ArenaHudOverlay {
       this.hookBannerEl.classList.toggle('is-boss', snap.hookBannerVariant === 'BOSS');
     }
 
-    // Top-Center [태양 오행진] Combo Gauge
     const comboActive = snap.comboActiveRemainSec > 0;
     const comboPct = comboActive ? 100 : Math.max(0, Math.min(100, snap.comboGauge));
-    this.comboGaugeWrapEl.classList.toggle('is-active', comboActive);
-    this.comboGaugeFillEl.style.width = `${comboPct.toFixed(1)}%`;
-    this.comboGaugeTextEl.textContent = comboActive
-      ? `☀ 태양 오행진 발동! ${snap.comboActiveRemainSec.toFixed(1)}s`
-      : `☀ 태양 오행진 ${Math.floor(comboPct)}%`;
+    const ringCircumference = 157.08;
+    this.comboRingProgressEl.style.strokeDasharray = `${ringCircumference}`;
+    this.comboRingProgressEl.style.strokeDashoffset = (
+      ringCircumference *
+      (1 - comboPct / 100)
+    ).toFixed(1);
 
-    // Zone 1 HP & Timer
+    // Zone 1 HP & Timer & Mini Wu Xing Summary
     const pRatio = snap.playerMaxHp > 0 ? Math.max(0, Math.min(1, snap.playerHp / snap.playerMaxHp)) : 0;
     const eRatio = snap.enemyMaxHp > 0 ? Math.max(0, Math.min(1, snap.enemyHp / snap.enemyMaxHp)) : 0;
     this.playerHpFill.style.width = `${(pRatio * 100).toFixed(1)}%`;
-    this.playerHpText.textContent = `${Math.ceil(snap.playerHp)} / ${snap.playerMaxHp}`;
+    this.playerHpText.textContent = `${Math.ceil(snap.playerHp)}`;
     this.enemyHpFill.style.width = `${(eRatio * 100).toFixed(1)}%`;
-    this.enemyHpText.textContent = `${Math.ceil(snap.enemyHp)} / ${snap.enemyMaxHp}`;
+    this.enemyHpText.textContent = `${Math.ceil(snap.enemyHp)}`;
 
     this.mapBadgeEl.textContent = `S${snap.currentStage} · ${snap.mapName}`;
     this.matchTimerEl.textContent = snap.suddenDeathActive
-      ? `서든데스 ${formatTimer(snap.remainingMatchSec)}`
+      ? `SD ${formatTimer(snap.remainingMatchSec)}`
       : formatTimer(snap.remainingMatchSec);
     this.matchTimerEl.classList.toggle('is-sudden-death', snap.suddenDeathActive);
+    this.wuXingMiniBadgeEl.textContent = `☀${snap.wuXingResonanceTier}/5`;
+    this.wuXingMiniBadgeEl.classList.toggle('is-full', snap.fullSynergyActive);
+    this.btnToggleMinimap.textContent = snap.showMinimap ? '미니맵: ON' : '미니맵: OFF';
+    this.btnToggleMinimap.classList.toggle('is-active', snap.showMinimap);
+
     this.titleFullscreenBtn.textContent = snap.fullscreenActive ? '⤢' : '⛶';
     this.titleFullscreenBtn.title = snap.fullscreenActive ? '창모드 전환 (V)' : '전체화면 전환 (V)';
     this.titleFullscreenBtn.classList.toggle('is-active', snap.fullscreenActive);
 
-    // Zone 3 Status, Live Wu Xing Pentagon Wheel & Synergy Chips
+    // Pause Overlay Wu Xing Synergy Wheel & Summary
     this.synergyFullBadgeEl.textContent = snap.fullSynergyActive
       ? '☀ 완전 상생 +15%ATK/+10%SPD'
       : '완전 상생 대기';
@@ -1080,16 +1042,12 @@ export class ArenaHudOverlay {
       enemyCoreElement: snap.enemyCoreElement,
       enemyCoreElements: snap.enemyCoreElements,
     });
-    this.synergyStatusEl.textContent = `${snap.terrainLabel} · ${Math.round(snap.currentSpeedPx)} px/s`;
     this.synergyChipEls.forEach((chip, id) => {
       chip.classList.toggle('is-active', Boolean(snap.activeSynergyLinks[id]));
     });
 
     this.stanceButtons.forEach((btn, stance) => {
       btn.classList.toggle('is-active', stance === snap.tacticalStance);
-    });
-    this.turretQuickButtons.forEach((btn, turret) => {
-      btn.classList.toggle('is-active', turret === snap.equippedTurret);
     });
 
     const turretId = turretTypeToId(snap.equippedTurret);
@@ -1104,22 +1062,11 @@ export class ArenaHudOverlay {
     } else if (snap.comboGauge >= 100 && snap.wuXingResonanceTier >= 3) {
       this.btnSynergyCombo.disabled = false;
       this.btnSynergyCombo.classList.remove('is-active');
-      this.comboBtnSubEl.textContent = '발동 100%';
+      this.comboBtnSubEl.textContent = '발동';
     } else {
       this.btnSynergyCombo.disabled = true;
       this.btnSynergyCombo.classList.remove('is-active');
       this.comboBtnSubEl.textContent = `${Math.floor(snap.comboGauge)}%`;
-    }
-
-    if (snap.dashActive) {
-      this.btnWagonDash.disabled = true;
-      this.dashSubEl.textContent = '돌진 중';
-    } else if (snap.dashCooldownSec > 0) {
-      this.btnWagonDash.disabled = true;
-      this.dashSubEl.textContent = `${snap.dashCooldownSec.toFixed(1)}s`;
-    } else {
-      this.btnWagonDash.disabled = false;
-      this.dashSubEl.textContent = '준비';
     }
 
     if (snap.ultActive) {
@@ -1127,10 +1074,10 @@ export class ArenaHudOverlay {
       this.ultSubEl.textContent = '집중 포화';
     } else if (snap.ultGauge >= 100) {
       this.btnCaptainUlt.disabled = false;
-      this.ultSubEl.textContent = '준비 100%';
+      this.ultSubEl.textContent = '준비';
     } else {
       this.btnCaptainUlt.disabled = true;
-      this.ultSubEl.textContent = `충전 ${Math.floor(snap.ultGauge)}%`;
+      this.ultSubEl.textContent = `${Math.floor(snap.ultGauge)}%`;
     }
   }
 

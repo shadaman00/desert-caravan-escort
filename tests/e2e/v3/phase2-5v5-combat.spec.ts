@@ -83,7 +83,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
 
     // Trigger Captain Ultimate
     const ultBtn = page.getByTestId('btn-captain-ult');
-    await expect(ultBtn).toContainText('준비 100%');
+    await expect(ultBtn).toContainText('준비');
     await ultBtn.click();
 
     await expect(ultBtn).toContainText('집중 포화');
@@ -91,9 +91,9 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     expect(activeSnap.ultActive).toBe(true);
     expect(activeSnap.ultGauge).toBe(0);
 
-    // Dash forward
+    // Dash forward via Spacebar
     await page.keyboard.down('KeyD');
-    await page.getByTestId('btn-wagon-dash').click();
+    await page.keyboard.press('Space');
     await page.waitForTimeout(500);
     await page.keyboard.up('KeyD');
 
@@ -122,15 +122,12 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
       if (snap.scene === 'MATCH_VICTORY' || snap.scene === 'MATCH_DEFEAT') {
         break;
       }
-      // Keep tapping dash & ultimate whenever ready during push
-      const ultReady = (await page.getByTestId('btn-captain-ult').isEnabled());
+      // Keep tapping ultimate & CHARGE dash during push
+      const ultReady = await page.getByTestId('btn-captain-ult').isEnabled();
       if (ultReady) {
         await page.getByTestId('btn-captain-ult').click();
       }
-      const dashReady = await page.getByTestId('btn-wagon-dash').isEnabled();
-      if (dashReady) {
-        await page.getByTestId('btn-wagon-dash').click();
-      }
+      await page.keyboard.press('Space');
       await page.waitForTimeout(450);
     }
 

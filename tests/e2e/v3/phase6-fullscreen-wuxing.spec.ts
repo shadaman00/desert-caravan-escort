@@ -41,13 +41,17 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await page.reload();
     await expect(page.getByTestId('lobby-hero-strip')).toContainText('하룬');
 
-    // Launch Battle & verify live Pentagon Wheel + swapped Harun card + 5-hero portrait strip (no fullscreen button)
+    // Launch Battle & verify compact top Wu Xing summary + 5-hero portrait strip + Pause Wu Xing Wheel
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('btn-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('ally-card-kasim')).toBeVisible();
     await expect(page.getByTestId('ally-card-harun')).toBeVisible();
+    await expect(page.getByTestId('hud-wuxing-mini-badge')).toContainText('5/5');
+
+    await page.getByTestId('btn-pause').click();
     await expect(page.getByTestId('hud-wuxing-wheel')).toBeVisible();
     await expect(page.getByTestId('wuxing-tier-badge')).toContainText('오행 5/5');
+    await page.getByTestId('btn-resume-match').click();
 
     await page.waitForTimeout(400);
     expect(pageErrors).toEqual([]);

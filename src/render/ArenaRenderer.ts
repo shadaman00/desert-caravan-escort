@@ -21,13 +21,12 @@ import {
   computeElementCounterMult,
   computeMultiCoreCounterMult,
   type ElementType,
-  type SynergyLinkId,
 } from '@/data/rosterSynergyData';
 import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
 import type { ObjectiveRuntimeState } from '@/systems/ArenaMapSystem';
 import { ENEMY_WAGON_TARGET_ID, type SupportUnitState } from '@/systems/SquadAISystem';
 import type { SynergyModifiers, SynergySystem } from '@/systems/SynergySystem';
-import type { WagonState } from '@/systems/WagonController';
+import type { WagonState, WagonTacticalStance } from '@/systems/WagonController';
 import {
   drawFootRing,
   drawTopDownUnitFallback,
@@ -61,6 +60,9 @@ export interface ArenaRenderFrame {
   elapsedSec: number;
   suddenDeathActive: boolean;
   isBossStage?: boolean;
+  showMinimap?: boolean;
+  tacticalStance?: WagonTacticalStance;
+  stanceRingRemainSec?: number;
 }
 
 type SortableEntityKind = 'OBSTACLE' | 'UNIT' | 'PLAYER_WAGON' | 'ENEMY_WAGON';
@@ -163,7 +165,11 @@ export class ArenaRenderer {
     this.dustAccumSec = 0;
   }
 
-  public updateParticles(dtSec: number, wagon: Readonly<WagonState>): void {
+  public updateParticles(
+    dtSec: number,
+    wagon: Readonly<WagonState>,
+    units?: readonly SupportUnitState[]
+  ): void {
     const speed = Math.hypot(wagon.vx, wagon.vy);
     if (wagon.dirChangedThisFrame) {
       for (let i = 0; i < 3; i++) {
@@ -209,6 +215,30 @@ export class ArenaRenderer {
                 ? 'rgba(103, 232, 249, 0.55)'
                 : 'rgba(217, 179, 120, 0.5)';
         }
+      }
+    }
+
+    if (units) {
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (!u.alive || (!u.isKitingRetreat && u.stanceBoostRemainSec <= 0)) continue;
+        const uSpd = Math.hypot(u.vx, u.vy);
+        if (uSpd < 25) continue;
+        if (Math.random() > dtSec * 14) continue;
+        const p = this.dustPool.acquire();
+        if (!p) break;
+        const backAng = Math.atan2(-u.vy, -u.vx);
+        p.active = true;
+        p.x = u.x + Math.cos(backAng) * 8;
+        p.y = u.y + 8 + Math.sin(backAng) * 6;
+        p.vx = -u.vx * 0.18;
+        p.vy = -u.vy * 0.18;
+        p.maxLifeSec = 0.3;
+        p.lifeSec = 0.3;
+        p.radius = u.isKitingRetreat ? 4.5 : 5.5;
+        p.color = u.isKitingRetreat
+          ? 'rgba(134, 239, 172, 0.55)'
+          : 'rgba(253, 224, 71, 0.5)';
       }
     }
 
@@ -302,6 +332,15 @@ export class ArenaRenderer {
     this.drawArenaGround(ctx, frame.mapSpec);
     this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
     this.drawCentralObjective(ctx, frame.mapSpec, frame.objective, frame.elapsedSec);
+    if (frame.stanceRingRemainSec && frame.stanceRingRemainSec > 0 && frame.tacticalStance) {
+      this.drawTacticalStanceRing(
+        ctx,
+        frame.playerWagon,
+        frame.enemyWagon,
+        frame.tacticalStance,
+        frame.stanceRingRemainSec
+      );
+    }
     this.drawAoeEffects(ctx, frame.combat, frame.elapsedSec);
     this.drawDustParticles(ctx);
 
@@ -415,6 +454,7 @@ export class ArenaRenderer {
       this.drawSynergyBeams(ctx, frame.synergy);
     }
     this.drawProjectiles(ctx, frame.combat);
+    this.drawCombatDiegeticVfx(ctx, frame.combat);
     this.drawFloatingTexts(ctx, frame.combat);
 
     ctx.restore();
@@ -428,7 +468,9 @@ export class ArenaRenderer {
     }
 
     this.drawOffscreenEnemyIndicator(ctx, frame);
-    this.drawMinimap(ctx, frame);
+    if (frame.showMinimap) {
+      this.drawMinimap(ctx, frame);
+    }
   }
 
   private renderTiledTileLayer(
@@ -981,8 +1023,12 @@ export class ArenaRenderer {
         );
       }
     } else {
-      ctx.fillStyle = '#dbeafe';
-      ctx.fillText(`${ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]].icon} 아군 대장 마차`, x, by - 4);
+      // Minimal Player Wagon indicator: crisp element dot instead of verbose nameplate text
+      const pElMeta = ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]];
+      ctx.fillStyle = pElMeta.colorHex;
+      ctx.beginPath();
+      ctx.arc(bx - 7, by + barH * 0.5, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -1326,29 +1372,32 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    // Overhead mini HP bar + name
-    const barW = 36;
+    // Overhead ultra-clean mini HP bar + element dot (nameplate text hidden during battle to avoid text clutter)
+    const barW = 34;
     const barH = 4;
     const bx = u.x - barW * 0.5;
     const by = u.y - hpOffsetY;
     const ratio = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 0;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
     ctx.fillStyle = u.team === 'PLAYER' ? '#3b82f6' : '#ef4444';
     ctx.fillRect(bx, by, barW * ratio, barH);
 
-    ctx.font = 'bold 9.5px sans-serif';
-    ctx.textAlign = 'center';
     const elMeta = ELEMENT_META[u.element];
+    ctx.fillStyle = elMeta.colorHex;
+    ctx.beginPath();
+    ctx.arc(bx - 5, by + barH * 0.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
     if (u.team === 'ENEMY') {
       const mult = computeElementCounterMult(playerTurretEl, u.element);
-      const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
-      ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : '#fee2e2';
-      ctx.fillText(`${elMeta.icon}${u.name}${arrow}`, u.x, by - 3);
-    } else {
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillText(`${elMeta.icon}${u.name}`, u.x, by - 3);
+      if (mult > 1.05 || mult < 0.95) {
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = mult > 1.05 ? '#86efac' : '#fca5a5';
+        ctx.fillText(mult > 1.05 ? '▲' : '▼', bx + barW + 3, by + barH);
+      }
     }
   }
 
@@ -1521,61 +1570,168 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawSynergyBeams(ctx: CanvasRenderingContext2D, synergy: SynergySystem): void {
-    const labelAnchors = new Map<
-      SynergyLinkId,
-      { label: string; colorHex: string; mx: number; my: number; count: number; alpha: number }
-    >();
+  private drawTacticalStanceRing(
+    ctx: CanvasRenderingContext2D,
+    playerWagon: Readonly<WagonState>,
+    enemyWagon: Readonly<WagonState>,
+    stance: WagonTacticalStance,
+    remainSec: number
+  ): void {
+    const alpha = Math.max(0, Math.min(1, remainSec / 0.8));
+    const px = playerWagon.x;
+    const py = playerWagon.y;
+    const angToEnemy = Math.atan2(enemyWagon.y - py, enemyWagon.x - px);
 
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.globalAlpha = alpha * 0.88;
+
+    if (stance === 'CHARGE') {
+      ctx.rotate(angToEnemy);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 74, -Math.PI * 0.38, Math.PI * 0.38);
+      ctx.stroke();
+
+      // Forward red chevron arrows
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.72)';
+      for (let i = 0; i < 2; i++) {
+        const ox = 84 + i * 20 + (1 - alpha) * 28;
+        ctx.beginPath();
+        ctx.moveTo(ox + 14, 0);
+        ctx.lineTo(ox, -11);
+        ctx.lineTo(ox + 4, 0);
+        ctx.lineTo(ox, 11);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (stance === 'ESCORT') {
+      const ringR = 110;
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.08)';
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // SPREAD: cyan 4-way outward expansion arrows
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 68 + (1 - alpha) * 44, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#38bdf8';
+      const dirs = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+      for (const a of dirs) {
+        ctx.save();
+        ctx.rotate(a);
+        const r = 76 + (1 - alpha) * 32;
+        ctx.beginPath();
+        ctx.moveTo(r + 12, 0);
+        ctx.lineTo(r, -8);
+        ctx.lineTo(r + 3, 0);
+        ctx.lineTo(r, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawCombatDiegeticVfx(
+    ctx: CanvasRenderingContext2D,
+    combat: ArenaCombatSystem
+  ): void {
+    // 1. Lili emerald healing projectile orbs + impact pulse
+    combat.healOrbPool.forEachActive((orb) => {
+      const ratio = orb.maxDurationSec > 0 ? Math.max(0, orb.remainSec / orb.maxDurationSec) : 0;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, ratio + 0.35);
+      ctx.shadowColor = '#22c55e';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = orb.colorHex;
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ecfdf5';
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (ratio < 0.28) {
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#4ade80';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(orb.targetX, orb.targetY, 10 + (0.28 - ratio) * 60, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+
+    // 2. Tarek directional shield block shockwave arcs
+    combat.blockWavePool.forEachActive((w) => {
+      const ratio = w.maxDurationSec > 0 ? Math.max(0, w.remainSec / w.maxDurationSec) : 0;
+      const expandR = w.radius + (1 - ratio) * 18;
+      ctx.save();
+      ctx.translate(w.x, w.y);
+      ctx.rotate(w.angleRad);
+      ctx.globalAlpha = ratio * 0.85;
+      ctx.strokeStyle = w.colorHex;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, expandR, -Math.PI / 2.6, Math.PI / 2.6);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  private drawSynergyBeams(ctx: CanvasRenderingContext2D, synergy: SynergySystem): void {
     synergy.beamPool.forEachActive((b) => {
       const alpha = b.maxDurationSec > 0 ? Math.max(0, b.remainSec / b.maxDurationSec) : 0;
+      const progress = 1 - alpha;
+      const px = b.fromX + (b.toX - b.fromX) * progress;
+      const py = b.fromY + (b.toY - b.fromY) * progress;
+
       ctx.save();
-      ctx.globalAlpha = Math.min(1, alpha * 1.15);
+      // Outer energy tether glow
+      ctx.globalAlpha = Math.min(0.42, alpha * 0.55);
       ctx.strokeStyle = b.colorHex;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([7, 5]);
+      ctx.lineWidth = 6.5;
       ctx.beginPath();
       ctx.moveTo(b.fromX, b.fromY);
       ctx.lineTo(b.toX, b.toY);
       ctx.stroke();
-      ctx.restore();
 
-      const mx = (b.fromX + b.toX) * 0.5;
-      const my = (b.fromY + b.toY) * 0.5;
-      const prev = labelAnchors.get(b.linkId);
-      if (!prev) {
-        labelAnchors.set(b.linkId, {
-          label: b.label,
-          colorHex: b.colorHex,
-          mx,
-          my,
-          count: 1,
-          alpha,
-        });
-      } else {
-        prev.count += 1;
-        prev.alpha = Math.max(prev.alpha, alpha);
-      }
-    });
+      // Inner bright core stream
+      ctx.globalAlpha = Math.min(0.95, alpha * 1.2);
+      ctx.strokeStyle = '#fef9c3';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(b.fromX, b.fromY);
+      ctx.lineTo(b.toX, b.toY);
+      ctx.stroke();
 
-    let stackIdx = 0;
-    labelAnchors.forEach((entry) => {
-      const text = entry.count > 1 ? `${entry.label} x${entry.count}` : entry.label;
-      const boxW = entry.count > 1 ? 76 : 64;
-      const my = entry.my - 10 - stackIdx * 17;
-      stackIdx += 1;
+      // Traveling energy orb along the tether
+      ctx.fillStyle = b.colorHex;
+      ctx.beginPath();
+      ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fill();
 
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, entry.alpha * 1.15);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      ctx.fillRect(entry.mx - boxW * 0.5, my - 11, boxW, 15);
-      ctx.strokeStyle = entry.colorHex;
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(entry.mx - boxW * 0.5, my - 11, boxW, 15);
-      ctx.fillStyle = '#fef9c3';
-      ctx.font = 'bold 9.5px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(text, entry.mx, my);
+      // Beneficiary foot shield / heal pulse ring (replaces text banner boxes)
+      ctx.strokeStyle = b.pulseKind === 'HEAL' ? '#4ade80' : b.colorHex;
+      ctx.lineWidth = b.pulseKind === 'SHIELD' ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(b.toX, b.toY, 14 + progress * 24, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     });
   }

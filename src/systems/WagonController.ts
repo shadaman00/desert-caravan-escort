@@ -258,6 +258,17 @@ export class WagonController {
     return this.state.dashRemainSec > 0;
   }
 
+  public shouldAutoDash(
+    enemyWagon: Readonly<WagonState>,
+    stance: WagonTacticalStance
+  ): boolean {
+    if (stance !== 'CHARGE') return false;
+    if (this.state.dashCooldownSec > 0 || this.state.dashRemainSec > 0) return false;
+    if (this.state.stunRemainSec > 0 || enemyWagon.hp <= 0) return false;
+    const dist = Math.hypot(enemyWagon.x - this.state.x, enemyWagon.y - this.state.y);
+    return dist >= 145 && dist <= 480;
+  }
+
   public tryCaptainUltimate(): boolean {
     if (this.state.ultGauge < 100 || this.state.ultActiveSec > 0) return false;
     this.state.ultGauge = 0;

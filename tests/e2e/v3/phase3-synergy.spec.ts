@@ -37,9 +37,15 @@ test.describe('PRD v3.0 Phase 3 — 5-Way Cyclic Synergy & VFX', () => {
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
+    await expect(page.getByTestId('hud-wuxing-mini-badge')).toContainText('☀5/5');
+    await expect(page.getByTestId('hud-wuxing-mini-badge')).toHaveClass(/is-full/);
+
+    // Synergy wheel & link chips are tucked cleanly inside Pause Overlay
+    await page.getByTestId('btn-pause').click();
     await expect(page.getByTestId('synergy-full-badge')).toContainText('완전 상생');
     await expect(page.getByTestId('synergy-full-badge')).toHaveClass(/is-active/);
     await expect(page.getByTestId('synergy-chip-IRON_ESCORT')).toHaveClass(/is-active/);
+    await page.getByTestId('btn-resume-match').click();
 
     const snap = await readSnapshot(page);
     expect(snap.fullSynergyActive).toBe(true);
@@ -70,6 +76,6 @@ test.describe('PRD v3.0 Phase 3 — 5-Way Cyclic Synergy & VFX', () => {
     }
 
     expect(peakTriggers).toBeGreaterThanOrEqual(2);
-    await expect(page.getByTestId('hud-synergy-panel')).toBeVisible();
+    await expect(page.getByTestId('hud-wuxing-mini-badge')).toBeVisible();
   });
 });

@@ -259,6 +259,92 @@ export class InputManager {
     return cleanup;
   }
 
+  /**
+   * Diegetic floating joystick: hidden by default, appears at touch origin only when
+   * dragging >= 8px inside the left 45% area of the battlefield canvas.
+   */
+  public bindFloatingJoystick(
+    zoneEl: HTMLElement,
+    baseEl: HTMLElement,
+    knobEl: HTMLElement,
+    maxRadiusPx = 28
+  ): () => void {
+    let startX = 0;
+    let startY = 0;
+    let isDragging = false;
+
+    const resetFloating = () => {
+      this.activeJoyPointerId = null;
+      this.joyVecX = 0;
+      this.joyVecY = 0;
+      isDragging = false;
+      baseEl.classList.remove('is-visible');
+      knobEl.style.transform = 'translate(0px, 0px)';
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('.layer-1-hud, .layer-3-controls, button')) return;
+      const rect = zoneEl.getBoundingClientRect();
+      if (rect.width <= 0 || e.clientX - rect.left > rect.width * 0.45) return;
+
+      this.activeJoyPointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      isDragging = false;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (this.activeJoyPointerId !== e.pointerId) return;
+      let dx = e.clientX - startX;
+      let dy = e.clientY - startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (!isDragging) {
+        if (dist < 8) return;
+        isDragging = true;
+        this.pendingTap = null;
+        baseEl.style.left = `${startX}px`;
+        baseEl.style.top = `${startY}px`;
+        baseEl.classList.add('is-visible');
+      }
+
+      if (dist > maxRadiusPx && dist > 0) {
+        const ratio = maxRadiusPx / dist;
+        dx *= ratio;
+        dy *= ratio;
+      }
+      this.joyVecX = dx / maxRadiusPx;
+      this.joyVecY = dy / maxRadiusPx;
+      knobEl.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (this.activeJoyPointerId !== e.pointerId) return;
+      resetFloating();
+    };
+
+    zoneEl.addEventListener('pointerdown', onDown);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    }
+
+    const cleanup = () => {
+      zoneEl.removeEventListener('pointerdown', onDown);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      }
+      resetFloating();
+    };
+    this.cleanups.push(cleanup);
+    return cleanup;
+  }
+
   public getMoveVector(): { readonly x: number; readonly y: number } {
     let kx = 0;
     let ky = 0;

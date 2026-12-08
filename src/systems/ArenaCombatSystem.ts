@@ -98,6 +98,28 @@ export interface ArenaAoeEffect extends Poolable {
   colorHex: string;
 }
 
+export interface HealOrbVfx extends Poolable {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  x: number;
+  y: number;
+  remainSec: number;
+  maxDurationSec: number;
+  colorHex: string;
+}
+
+export interface ShieldBlockWaveVfx extends Poolable {
+  x: number;
+  y: number;
+  angleRad: number;
+  radius: number;
+  remainSec: number;
+  maxDurationSec: number;
+  colorHex: string;
+}
+
 export interface FloatingDamageText extends Poolable {
   x: number;
   y: number;
@@ -237,6 +259,44 @@ function resetFloatingText(ft: FloatingDamageText): void {
   ft.isCrit = false;
 }
 
+function createHealOrbVfx(): HealOrbVfx {
+  return {
+    active: false,
+    startX: 0,
+    startY: 0,
+    targetX: 0,
+    targetY: 0,
+    x: 0,
+    y: 0,
+    remainSec: 0,
+    maxDurationSec: 0.32,
+    colorHex: '#4ade80',
+  };
+}
+
+function resetHealOrbVfx(orb: HealOrbVfx): void {
+  orb.active = false;
+  orb.remainSec = 0;
+}
+
+function createBlockWaveVfx(): ShieldBlockWaveVfx {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    angleRad: 0,
+    radius: 34,
+    remainSec: 0,
+    maxDurationSec: 0.35,
+    colorHex: '#fbbf24',
+  };
+}
+
+function resetBlockWaveVfx(w: ShieldBlockWaveVfx): void {
+  w.active = false;
+  w.remainSec = 0;
+}
+
 export interface CombatStepContext {
   playerWagon: WagonController;
   enemyWagon: WagonController;
@@ -265,6 +325,16 @@ export class ArenaCombatSystem {
     40,
     createFloatingText,
     resetFloatingText
+  );
+  public readonly healOrbPool = new ObjectPool<HealOrbVfx>(
+    16,
+    createHealOrbVfx,
+    resetHealOrbVfx
+  );
+  public readonly blockWavePool = new ObjectPool<ShieldBlockWaveVfx>(
+    12,
+    createBlockWaveVfx,
+    resetBlockWaveVfx
   );
 
   private readonly events: CombatFrameEvents = {
@@ -301,6 +371,8 @@ export class ArenaCombatSystem {
     this.projectilePool.releaseAll();
     this.aoePool.releaseAll();
     this.floatingTextPool.releaseAll();
+    this.healOrbPool.releaseAll();
+    this.blockWavePool.releaseAll();
     this.playerTurretCdSec = 0.15;
     this.enemyTurretCdSec = 0.4;
     this.manualLockTargetId = null;
@@ -452,7 +524,7 @@ export class ArenaCombatSystem {
     // 5. Advance & Tick Pooled AoE Zones
     this.updateAoeEffects(dtSec, ctx, suddenDeathActive);
 
-    // 6. Advance Floating Damage Texts
+    // 6. Advance Floating Damage Texts & Diegetic Healing Orbs / Shield Waves
     this.floatingTextPool.forEachActive((ft) => {
       ft.remainSec -= dtSec;
       if (ft.remainSec <= 0) {
@@ -460,6 +532,24 @@ export class ArenaCombatSystem {
         return;
       }
       ft.y += ft.vy * dtSec;
+    });
+
+    this.healOrbPool.forEachActive((orb) => {
+      orb.remainSec -= dtSec;
+      if (orb.remainSec <= 0) {
+        this.healOrbPool.release(orb);
+        return;
+      }
+      const p = orb.maxDurationSec > 0 ? Math.max(0, Math.min(1, 1 - orb.remainSec / orb.maxDurationSec)) : 1;
+      orb.x = orb.startX + (orb.targetX - orb.startX) * p;
+      orb.y = orb.startY + (orb.targetY - orb.startY) * p - Math.sin(p * Math.PI) * 18;
+    });
+
+    this.blockWavePool.forEachActive((w) => {
+      w.remainSec -= dtSec;
+      if (w.remainSec <= 0) {
+        this.blockWavePool.release(w);
+      }
     });
   }
 
@@ -712,7 +802,9 @@ export class ArenaCombatSystem {
       // Tarek Shield Shockwave Skill
       if (u.skillTimerSec <= 0 && (dist <= 95 || this.hasNearbyEnemy(u, units, 95))) {
         u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
         this.spawnAoeEffect('TAREK_SHOCKWAVE', u.team, u.element, u.x, u.y, 85, 0.35, 0, '#d97706');
+        this.spawnBlockWave(u.x, u.y, Math.atan2(dy, dx), 38, '#fbbf24');
         let tauntedAny = false;
         for (let j = 0; j < units.length; j++) {
           const foe = units[j];
@@ -794,6 +886,7 @@ export class ArenaCombatSystem {
 
       if (u.skillTimerSec <= 0 && dist <= effectiveRange + 30) {
         u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
         u.facingRad = baseAngle;
         const offsets = [-0.08, 0, 0.08];
         for (const off of offsets) {
@@ -827,6 +920,7 @@ export class ArenaCombatSystem {
         (isPlayer ? synMods?.zaraSkillDmgMult ?? 1.0 : 1.0) * windOasisMult * soloZaraMult;
       if (u.skillTimerSec <= 0 && dist <= effectiveRange + 35) {
         u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
         u.facingRad = Math.atan2(dy, dx);
         this.spawnAoeEffect(
           'ZARA_SANDSTORM',
@@ -884,6 +978,7 @@ export class ArenaCombatSystem {
 
       if (u.skillTimerSec <= 0 && dist <= effectiveRange + 65) {
         u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
         u.facingRad = Math.atan2(dy, dx);
         const burstAtk = u.atk * 1.75 * windSunCrit;
         if (targetUnit) {
@@ -944,6 +1039,7 @@ export class ArenaCombatSystem {
       const soloAzizDurMult = isPlayer && synMods?.soloResonanceActive.aziz ? 1.25 : 1.0;
       if (u.skillTimerSec <= 0 && dist <= effectiveRange + 40) {
         u.skillTimerSec = u.skillCooldownSec * cdrMult;
+        u.skillFlashRemainSec = 0.5;
         u.facingRad = Math.atan2(dy, dx);
         this.spawnAoeEffect(
           'AZIZ_BARRIER',
@@ -993,6 +1089,7 @@ export class ArenaCombatSystem {
       const soloHarunRadiusMult = isPlayer && synMods?.soloResonanceActive.harun ? 1.15 : 1.0;
       if (u.skillTimerSec <= 0 && dist <= effectiveRange + 40) {
         u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
         u.facingRad = Math.atan2(dy, dx);
         this.spawnAoeEffect(
           'HARUN_MINE',
@@ -1080,11 +1177,13 @@ export class ArenaCombatSystem {
     ctx: CombatStepContext
   ): void {
     this.events.healCast = true;
+    u.skillFlashRemainSec = 0.5;
     const ownWagon = ownWagonCtrl.getState();
     const wDist = Math.hypot(ownWagon.x - u.x, ownWagon.y - u.y);
     if (wDist <= 220) {
       ownWagonCtrl.heal(healAmt);
       if (shieldAmt > 0) ownWagonCtrl.applyShield(shieldAmt, 4.0);
+      this.spawnHealOrb(u.x, u.y, ownWagon.x, ownWagon.y);
       this.spawnFloatingText(ownWagon.x, ownWagon.y - 36, `+${healAmt}`, '#4ade80', false);
     }
 
@@ -1116,6 +1215,7 @@ export class ArenaCombatSystem {
         firstAlly.shieldHp = Math.max(firstAlly.shieldHp, shieldAmt);
         firstAlly.shieldRemainSec = 4.0;
       }
+      this.spawnHealOrb(u.x, u.y, firstAlly.x, firstAlly.y);
       this.spawnFloatingText(firstAlly.x, firstAlly.y - 24, `+${healAmt}`, '#4ade80', false);
     }
     if (secondAlly) {
@@ -1124,6 +1224,7 @@ export class ArenaCombatSystem {
         secondAlly.shieldHp = Math.max(secondAlly.shieldHp, shieldAmt);
         secondAlly.shieldRemainSec = 4.0;
       }
+      this.spawnHealOrb(u.x, u.y, secondAlly.x, secondAlly.y);
     }
 
     // Check Solar Resonance (Lili -> Zara) whenever Lili heals or shields Zara
@@ -1511,8 +1612,12 @@ export class ArenaCombatSystem {
       this.spawnFloatingText(u.x, u.y - 22, label, color, isCrit || isCounterWeakness);
       if (isCrit) this.events.critHit = true;
 
-      if (u.id === 'player_tarek' && u.hp > 0 && ctx.synergySystem) {
-        ctx.synergySystem.onTarekAbsorbOrTaunt(u, ctx.squadAI.getUnitById('player_lili'));
+      if (u.id === 'player_tarek' && u.hp > 0) {
+        const ew = ctx.enemyWagon.getState();
+        this.spawnBlockWave(u.x, u.y, Math.atan2(ew.y - u.y, ew.x - u.x), 34, '#fbbf24');
+        if (ctx.synergySystem) {
+          ctx.synergySystem.onTarekAbsorbOrTaunt(u, ctx.squadAI.getUnitById('player_lili'));
+        }
       }
 
       if (u.hp <= 0) {
@@ -2051,6 +2156,38 @@ export class ArenaCombatSystem {
         }
       }
     }
+  }
+
+  private spawnHealOrb(startX: number, startY: number, targetX: number, targetY: number): void {
+    const orb = this.healOrbPool.acquire();
+    if (!orb) return;
+    orb.startX = startX;
+    orb.startY = startY;
+    orb.targetX = targetX;
+    orb.targetY = targetY;
+    orb.x = startX;
+    orb.y = startY;
+    orb.maxDurationSec = 0.32;
+    orb.remainSec = 0.32;
+    orb.colorHex = '#4ade80';
+  }
+
+  private spawnBlockWave(
+    x: number,
+    y: number,
+    angleRad: number,
+    radius: number,
+    colorHex: string
+  ): void {
+    const w = this.blockWavePool.acquire();
+    if (!w) return;
+    w.x = x;
+    w.y = y;
+    w.angleRad = angleRad;
+    w.radius = radius;
+    w.maxDurationSec = 0.35;
+    w.remainSec = 0.35;
+    w.colorHex = colorHex;
   }
 
   private spawnAoeEffect(
