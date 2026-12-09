@@ -321,6 +321,8 @@ export class GameEngine {
             this.syncHudSnapshot();
             return ok;
           },
+          onMergeChests: (fromTier) =>
+            this.handleUpgradeAction(() => this.saveStore.getState().mergeChests(fromTier)),
           onSwapSquadMember: (slotIndex, mercId) =>
             this.handleUpgradeAction(() =>
               this.saveStore.getState().swapActiveSquadMember(slotIndex, mercId)

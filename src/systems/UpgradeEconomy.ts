@@ -1,11 +1,17 @@
-import type { CharacterId } from '@/data/rosterSynergyData';
+import {
+  computeSupportStats,
+  type CharacterId,
+  type SupportCharacterId,
+} from '@/data/rosterSynergyData';
 import {
   CHARACTER_ORDER,
   CHEST_DROP_WEIGHTS,
+  CHEST_PROMOTE_COSTS,
   GEAR_RARITY_META,
   GEAR_RARITY_ORDER,
   MAX_STAR_TIER,
   MAX_UPGRADE_LEVEL,
+  type ChestPromoteCostSpec,
   type ChestTier,
   type GearRarity,
   type GearSlot,
@@ -61,6 +67,69 @@ export interface ChestRollResult {
   readonly targetChar: CharacterId;
   readonly slot: GearSlot;
   readonly rarity: GearRarity;
+}
+
+export interface HeroUpgradePreview {
+  readonly hpBefore: number;
+  readonly hpAfter: number;
+  readonly atkBefore: number;
+  readonly atkAfter: number;
+  readonly defBefore: number;
+  readonly defAfter: number;
+  readonly starBefore: number;
+  readonly starAfter: number;
+  readonly synergyScaleBefore: number;
+  readonly synergyScaleAfter: number;
+}
+
+export function computeChestPromoteCost(fromTier: 'common' | 'rare'): ChestPromoteCostSpec {
+  return CHEST_PROMOTE_COSTS[fromTier];
+}
+
+export function computeHeroUpgradePreview(
+  id: CharacterId,
+  currentLevel: number,
+  currentStar: number,
+  gear?: { readonly weaponRarity: GearRarity; readonly trinketRarity: GearRarity }
+): HeroUpgradePreview {
+  const lv = Math.max(1, Math.min(MAX_UPGRADE_LEVEL, Math.floor(currentLevel)));
+  const nextLv = Math.min(MAX_UPGRADE_LEVEL, lv + 1);
+  const weaponMult = gear ? getGearStatMultiplier(gear.weaponRarity) : 1.0;
+  const trinketMult = gear ? getGearStatMultiplier(gear.trinketRarity) : 1.0;
+
+  const evalStats = (targetLv: number) => {
+    if (id === 'kasim') {
+      return {
+        hp: Math.round((520 + (targetLv - 1) * 60) * trinketMult),
+        atk: Math.round((30 + (targetLv - 1) * 4.5) * weaponMult),
+        def: Math.round((14 + (targetLv - 1) * 1.4) * trinketMult),
+      };
+    }
+    const base = computeSupportStats(id as SupportCharacterId, targetLv, 'PLAYER', 1);
+    return {
+      hp: Math.round(base.hp * trinketMult),
+      atk: Math.round(base.atk * weaponMult),
+      def: Math.round(base.def * trinketMult),
+    };
+  };
+
+  const before = evalStats(lv);
+  const after = evalStats(nextLv);
+  const starBefore = Math.max(1, Math.min(MAX_STAR_TIER, Math.floor(currentStar)));
+  const starAfter = Math.min(MAX_STAR_TIER, starBefore + 1);
+
+  return {
+    hpBefore: before.hp,
+    hpAfter: after.hp,
+    atkBefore: before.atk,
+    atkAfter: after.atk,
+    defBefore: before.def,
+    defAfter: after.def,
+    starBefore,
+    starAfter,
+    synergyScaleBefore: 100 + 15 * (starBefore - 1),
+    synergyScaleAfter: 100 + 15 * (starAfter - 1),
+  };
 }
 
 /**

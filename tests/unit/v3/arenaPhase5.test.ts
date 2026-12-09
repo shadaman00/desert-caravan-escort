@@ -103,17 +103,19 @@ describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity, Rewarded Ad & Synth Cues'
     const store = createArenaSaveStore(createInitialArenaSaveStateV3());
     expect(store.getState().currencies.unopenedChests.common).toBe(1);
 
-    // Ad chest promotion common -> rare
+    // Investment chest promotion common -> rare (-120G, -2 gears)
     expect(store.getState().promoteChestViaAd('common')).toBe(true);
     expect(store.getState().currencies.unopenedChests.common).toBe(0);
     expect(store.getState().currencies.unopenedChests.rare).toBe(1);
+    expect(store.getState().currencies.gold).toBe(180);
+    expect(store.getState().currencies.gears).toBe(3);
     expect(store.getState().monetization.totalRewardedWatched).toBe(1);
 
-    // Ad 30% discount reduces Lv.1 armor upgrade from 85G to 59G
+    // Ad 30% discount reduces Lv.1 armor upgrade from 85G to 59G (180G - 59G = 121G)
     expect(store.getState().activateUpgradeDiscount()).toBe(true);
     expect(computeWagonUpgradeCost(1, store.getState().matchStats.discountActive).gold).toBe(59);
     expect(store.getState().upgradeWagonArmor()).toBe(true);
-    expect(store.getState().currencies.gold).toBe(241);
+    expect(store.getState().currencies.gold).toBe(121);
 
     // Apply mini-game bonus onto settled win reward
     const baseReward = computeMatchReward(1, 0, true);

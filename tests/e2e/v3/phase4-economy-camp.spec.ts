@@ -36,12 +36,17 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
 
-    // 1. Switch to Wagon Tab -> Upgrade Wagon Armor Lv.1 -> Lv.2
+    // 1. Switch to Wagon Tab -> Verify real-time preview stage, equip turret, and upgrade Wagon Armor Lv.1 -> Lv.2
     await page.getByTestId('camp-tab-wagon').click();
+    await expect(page.getByTestId('camp-wagon-preview')).toBeVisible();
+    await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'HARPOON');
+    await page.getByTestId('btn-equip-turret-LASER').click();
+    await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'LASER');
+    await page.getByTestId('btn-equip-turret-HARPOON').click();
     await page.getByTestId('btn-upgrade-armor').click();
     await expect(page.getByTestId('camp-gold')).toContainText('215');
 
-    // 2. Switch to Squad Tab -> Level up Tarek + Promote Tarek + Open Common Chest
+    // 2. Switch to Squad Tab -> Level up Tarek + Promote Tarek + Open Common Chest (non-blocking reveal)
     await page.getByTestId('camp-tab-squad').click();
     await page.getByTestId('btn-level-tarek').click();
     await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
@@ -50,10 +55,13 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
 
     await page.getByTestId('btn-open-chest-common').click();
+    await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
     await expect(page.getByTestId('btn-open-chest-common')).toContainText('(0)');
 
-    // 3. Switch to Formation Tab -> Open Full Codex Popover -> verify Tier 1 Iron Escort
+    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify preset removal, active synergy strip & Codex Popover
     await page.getByTestId('camp-tab-formation').click();
+    await expect(page.locator('[data-testid^="btn-preset-"]')).toHaveCount(0);
+    await expect(page.getByTestId('camp-active-synergy-strip')).toBeVisible();
     await page.getByTestId('btn-open-codex-popover').click();
     await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');

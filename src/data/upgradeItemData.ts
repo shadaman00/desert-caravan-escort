@@ -69,3 +69,57 @@ export const CHEST_LABELS: Record<ChestTier, string> = {
   rare: '희귀 유물 상자',
   legend: '전설 유물 상자',
 };
+
+export type ResourceKey = 'gold' | 'gears' | 'steelPlates' | 'trainingTomes';
+
+export interface ResourceDisplayMeta {
+  readonly id: ResourceKey;
+  readonly label: string;
+  readonly colorHex: string;
+  readonly usage: string;
+  readonly sources: string;
+}
+
+export const RESOURCE_DISPLAY_META: Record<ResourceKey, ResourceDisplayMeta> = {
+  gold: {
+    id: 'gold',
+    label: '금화',
+    colorHex: '#facc15',
+    usage: '마차 파츠 강화 · 대원 레벨업 · 상자 승격 투자',
+    sources: '전투 승리/패배 정산 · 미니게임 · 중복 장비 환급',
+  },
+  gears: {
+    id: 'gears',
+    label: '태엽',
+    colorHex: '#38bdf8',
+    usage: '대원 성급 승급 · 상자 승격 투자',
+    sources: '전투 정산 · 보스 클리어 · 미니게임',
+  },
+  steelPlates: {
+    id: 'steelPlates',
+    label: '강철판',
+    colorHex: '#cbd5e1',
+    usage: '마차 5레벨 단위 돌파 강화',
+    sources: '전투 승리 보상 (Stage 4+ 2개)',
+  },
+  trainingTomes: {
+    id: 'trainingTomes',
+    label: '교본',
+    colorHex: '#c084fc',
+    usage: '대원 성급 승급 (상생 Tier 상승)',
+    sources: '전투 승리 보상 (Stage 3+ 2개)',
+  },
+};
+
+export interface ChestPromoteCostSpec {
+  readonly toTier: 'rare' | 'legend';
+  readonly gold: number;
+  readonly gears: number;
+}
+
+export const CHEST_PROMOTE_COSTS: Record<'common' | 'rare', ChestPromoteCostSpec> = {
+  common: { toTier: 'rare', gold: 120, gears: 2 },
+  rare: { toTier: 'legend', gold: 300, gears: 5 },
+};
+
+export const CHEST_MERGE_COUNT = 3;

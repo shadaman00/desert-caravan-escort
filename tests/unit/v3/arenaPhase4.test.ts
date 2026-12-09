@@ -7,8 +7,10 @@ import {
 } from '@/data/saveStore';
 import { DUPLICATE_GEAR_GOLD_REFUND } from '@/data/upgradeItemData';
 import {
+  computeChestPromoteCost,
   computeHeroLevelCost,
   computeHeroPromoteCost,
+  computeHeroUpgradePreview,
   computeMatchReward,
   computeWagonUpgradeCost,
   getGearStatMultiplier,
@@ -122,5 +124,47 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
       expect(reloaded.starTiers.tarek).toBe(2);
       expect(reloaded.squadGear.tarek.weaponRarity).toBe('EPIC');
     }
+  });
+
+  it('enforces investment cost on promoteChestViaAd, supports 3-chest mergeChests, and computes hero upgrade preview accurately', () => {
+    const store = createArenaSaveStore(createInitialArenaSaveStateV3());
+    // Initial: 300G, 5 gears, 1 common chest
+    const cost = computeChestPromoteCost('common');
+    expect(cost).toEqual({ toTier: 'rare', gold: 120, gears: 2 });
+
+    expect(store.getState().promoteChestViaAd('common')).toBe(true);
+    expect(store.getState().currencies.gold).toBe(180);
+    expect(store.getState().currencies.gears).toBe(3);
+    expect(store.getState().currencies.unopenedChests.common).toBe(0);
+    expect(store.getState().currencies.unopenedChests.rare).toBe(1);
+    expect(store.getState().monetization.totalRewardedWatched).toBe(1);
+
+    // Fails without chest or when gears/gold are insufficient
+    expect(store.getState().promoteChestViaAd('rare')).toBe(false);
+    expect(store.getState().currencies.unopenedChests.rare).toBe(1);
+
+    // 3-merge: fails at 2 common chests, succeeds at 3 common chests without gold/gears spend
+    expect(store.getState().claimFreeSupplyChest()).toBe(true);
+    expect(store.getState().claimFreeSupplyChest()).toBe(true);
+    expect(store.getState().mergeChests('common')).toBe(false);
+    expect(store.getState().claimFreeSupplyChest()).toBe(true);
+    const goldBeforeMerge = store.getState().currencies.gold;
+    expect(store.getState().mergeChests('common')).toBe(true);
+    expect(store.getState().currencies.unopenedChests.common).toBe(0);
+    expect(store.getState().currencies.unopenedChests.rare).toBe(2);
+    expect(store.getState().currencies.gold).toBe(goldBeforeMerge);
+
+    const preview = computeHeroUpgradePreview('tarek', 1, 1, {
+      weaponRarity: 'COMMON',
+      trinketRarity: 'COMMON',
+    });
+    expect(preview.hpBefore).toBe(460);
+    expect(preview.hpAfter).toBe(516);
+    expect(preview.atkBefore).toBe(25);
+    expect(preview.atkAfter).toBe(29);
+    expect(preview.starBefore).toBe(1);
+    expect(preview.starAfter).toBe(2);
+    expect(preview.synergyScaleBefore).toBe(100);
+    expect(preview.synergyScaleAfter).toBe(115);
   });
 });

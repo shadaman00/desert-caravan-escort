@@ -42,10 +42,11 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.getByTestId('btn-upgrade-armor').click();
     await expect(page.getByTestId('camp-gold')).toContainText('241');
 
-    // Switch to Squad tab -> Promote starter common chest to rare via Ad -> Open rare chest
+    // Switch to Squad tab -> Investment promote starter common chest to rare (241G -> 121G, 5 -> 3 gears) -> Open rare chest
     await page.getByTestId('camp-tab-squad').click();
     await page.getByTestId('btn-ad-promote-chest').click();
     await expect(page.getByTestId('btn-open-chest-rare')).toContainText('(1)');
+    await expect(page.getByTestId('camp-gold')).toContainText('121');
     await page.getByTestId('btn-open-chest-rare').click();
     await expect(page.getByTestId('btn-open-chest-rare')).toContainText('(0)');
 

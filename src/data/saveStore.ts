@@ -14,6 +14,7 @@ import { DEFAULT_AUDIO_SETTINGS, type AudioSettingsState } from './audioManifest
 import type { MiniGameResultPayload } from '@/systems/MiniGameManager';
 import {
   CHARACTER_ORDER,
+  CHEST_MERGE_COUNT,
   DAILY_FREE_SUPPLY_CHESTS,
   DUPLICATE_GEAR_GOLD_REFUND,
   MAX_STAR_TIER,
@@ -28,6 +29,7 @@ import {
   type AdTier,
 } from '@/systems/AdTierManager';
 import {
+  computeChestPromoteCost,
   computeGrowthLevelCap,
   computeHeroLevelCost,
   computeHeroPromoteCost,
@@ -473,6 +475,7 @@ export interface ArenaStoreActions {
   };
   applyRewardedAdBonus: (extraGold: number, extraGears?: number) => void;
   promoteChestViaAd: (fromTier: 'common' | 'rare') => boolean;
+  mergeChests: (fromTier: 'common' | 'rare') => boolean;
   recordCampaignClear: (stageCleared: number) => {
     firstClear: boolean;
     bonusGold: number;
@@ -986,21 +989,47 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       promoteChestViaAd: (fromTier) => {
         const s = get();
-        if (s.currencies.unopenedChests[fromTier] <= 0) return false;
-        const nextTier: ChestTier = fromTier === 'common' ? 'rare' : 'legend';
+        const cost = computeChestPromoteCost(fromTier);
+        if (
+          s.currencies.unopenedChests[fromTier] <= 0 ||
+          s.currencies.gold < cost.gold ||
+          s.currencies.gears < cost.gears
+        ) {
+          return false;
+        }
+        commit((prev) => ({
+          ...prev,
+          currencies: {
+            ...prev.currencies,
+            gold: prev.currencies.gold - cost.gold,
+            gears: prev.currencies.gears - cost.gears,
+            unopenedChests: {
+              ...prev.currencies.unopenedChests,
+              [fromTier]: Math.max(0, prev.currencies.unopenedChests[fromTier] - 1),
+              [cost.toTier]: prev.currencies.unopenedChests[cost.toTier] + 1,
+            },
+          },
+          monetization: {
+            ...prev.monetization,
+            totalRewardedWatched: prev.monetization.totalRewardedWatched + 1,
+          },
+        }));
+        return true;
+      },
+
+      mergeChests: (fromTier) => {
+        const s = get();
+        if (s.currencies.unopenedChests[fromTier] < CHEST_MERGE_COUNT) return false;
+        const toTier: 'rare' | 'legend' = fromTier === 'common' ? 'rare' : 'legend';
         commit((prev) => ({
           ...prev,
           currencies: {
             ...prev.currencies,
             unopenedChests: {
               ...prev.currencies.unopenedChests,
-              [fromTier]: Math.max(0, prev.currencies.unopenedChests[fromTier] - 1),
-              [nextTier]: prev.currencies.unopenedChests[nextTier] + 1,
+              [fromTier]: Math.max(0, prev.currencies.unopenedChests[fromTier] - CHEST_MERGE_COUNT),
+              [toTier]: prev.currencies.unopenedChests[toTier] + 1,
             },
-          },
-          monetization: {
-            ...prev.monetization,
-            totalRewardedWatched: prev.monetization.totalRewardedWatched + 1,
           },
         }));
         return true;

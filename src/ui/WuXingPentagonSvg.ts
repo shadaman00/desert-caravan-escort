@@ -33,6 +33,7 @@ export interface WuXingPentagonSyncState {
 export interface WuXingPentagonWidget {
   readonly svg: SVGSVGElement;
   sync(state: WuXingPentagonSyncState): void;
+  triggerPulse(elements: readonly ElementType[], pairs: readonly ElementPairId[]): void;
 }
 
 function createSvgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
@@ -176,6 +177,8 @@ export function createWuXingPentagonWidget(options: {
     nodeEls.set(el, { g, circle });
   }
 
+  let pulseTimerId: number | null = null;
+
   return {
     svg,
     sync(state) {
@@ -217,6 +220,29 @@ export function createWuXingPentagonWidget(options: {
         g.classList.toggle('is-selected', state.selectedElement === el);
         g.classList.toggle('is-enemy-core', isEnemyCore);
       });
+    },
+    triggerPulse(elements, pairs) {
+      if (pulseTimerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(pulseTimerId);
+        pulseTimerId = null;
+      }
+      nodeEls.forEach(({ g }) => g.classList.remove('is-pulse'));
+      pairLines.forEach(({ line }) => line.classList.remove('is-pulse'));
+
+      for (let i = 0; i < elements.length; i++) {
+        nodeEls.get(elements[i])?.g.classList.add('is-pulse');
+      }
+      for (let i = 0; i < pairs.length; i++) {
+        pairLines.get(pairs[i])?.line.classList.add('is-pulse');
+      }
+
+      if (typeof window !== 'undefined') {
+        pulseTimerId = window.setTimeout(() => {
+          nodeEls.forEach(({ g }) => g.classList.remove('is-pulse'));
+          pairLines.forEach(({ line }) => line.classList.remove('is-pulse'));
+          pulseTimerId = null;
+        }, 700);
+      }
     },
   };
 }
