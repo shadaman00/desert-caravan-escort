@@ -9,9 +9,11 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
 
     await page.goto('/');
 
-    // Main Lobby shows clickable 5-hero strip, Next Stage Enemy Scout, single camp entry (no duplicate formation button), and corner fullscreen toggle
+    // Main Lobby shows read-only 5-hero strip, Next Stage Enemy Scout, single camp entry (no duplicate formation links/buttons), and corner fullscreen toggle
     await expect(page.getByTestId('lobby-hero-strip')).toBeVisible();
     await expect(page.getByTestId('btn-open-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-scout-to-formation')).toHaveCount(0);
     await expect(page.getByTestId('btn-open-camp')).toBeVisible();
     await expect(page.getByTestId('lobby-enemy-scout')).toBeVisible();
     await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('오행 5/5');
@@ -19,8 +21,8 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await page.getByTestId('btn-title-fullscreen').click();
     await expect(page.getByTestId('btn-global-fullscreen')).toHaveCount(0);
 
-    // Direct Manipulation: Click Hero Strip on Main Lobby -> opens Formation Tab directly
-    await page.getByTestId('lobby-hero-strip').click();
+    // Single Camp Entry: Click Open Camp on Main Lobby -> opens Formation Tab directly
+    await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
     await expect(page.getByTestId('btn-camp-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('camp-formation-panel')).toBeVisible();

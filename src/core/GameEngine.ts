@@ -247,12 +247,11 @@ export class GameEngine {
               ? this.lastPlayedStage + 1
               : this.lastPlayedStage
           ),
-        onOpenCamp: () => this.openCamp('FORMATION'),
-        onOpenFormation: () => this.openCamp('FORMATION'),
-        onOpenFormationFromScout: () => {
+        onOpenCamp: () => {
           this.openCamp('FORMATION');
           this.hud.triggerCampScoutHighlight();
         },
+        onOpenFormation: () => this.openCamp('FORMATION'),
         onOpenUpgrade: () => this.openCamp('WAGON'),
         onLaunchMiniGame: () => this.launchMiniGame(),
         onAmplifyViaAd: () => this.amplifyRewardViaAd(),

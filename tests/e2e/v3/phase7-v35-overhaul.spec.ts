@@ -109,12 +109,14 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
 
     await page.goto('/');
 
-    // Consolidated Lobby: 2 core actions (no btn-open-formation duplicate) + supply badge on open-camp
+    // Consolidated Lobby: single camp entry (no btn-open-formation / btn-lobby-edit-formation / btn-scout-to-formation duplicates) + 3-map guide trigger
     await expect(page.getByTestId('btn-open-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-scout-to-formation')).toHaveCount(0);
     await expect(page.getByTestId('btn-start-match')).toBeVisible();
     await expect(page.getByTestId('btn-open-camp')).toBeVisible();
     await expect(page.getByTestId('camp-supply-badge')).toBeVisible();
-    await expect(page.getByTestId('btn-lobby-edit-formation')).toBeVisible();
+    await expect(page.getByTestId('btn-open-map-guide')).toBeVisible();
 
     // Direct entry via hero strip or camp button opens Tab 1 (FORMATION) without Tab 4 (SYNERGY)
     await page.getByTestId('btn-open-camp').click();

@@ -64,9 +64,22 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.10 태초의 아포피스 오행 패왕차 (11.60×)');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('5인 완전 [태양 오행진]');
 
-    // 1-Tap Scout -> Formation Tab opens with Counter Hero highlight + Recommended Turret guide
+    // Duplicate formation buttons must stay absent; 3-map guide button opens summary card popover
+    await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
+    await expect(page.getByTestId('btn-scout-to-formation')).toHaveCount(0);
+    await page.getByTestId('btn-open-map-guide').click();
+    await expect(page.getByTestId('lobby-map-guide-popover')).toBeVisible();
+    await expect(page.getByTestId('lobby-map-card-ARENA_OASIS')).toContainText('신기루 샘물');
+    await expect(page.getByTestId('lobby-map-card-ARENA_CANYON')).toContainText('태양 코어');
+    await expect(page.getByTestId('lobby-map-card-ARENA_TEMPLE')).toContainText('고대 제단');
+    await page.getByTestId('btn-pick-map-ARENA_CANYON').click();
+    await expect(page.getByTestId('lobby-map-guide-popover')).toBeHidden();
+    await expect(page.getByTestId('btn-map-ARENA_CANYON')).toHaveClass(/is-active/);
+    await page.getByTestId('btn-map-AUTO').click();
+
+    // Sole Camp Entry -> Formation Tab opens with Counter Hero highlight + Recommended Turret guide
     await page.getByTestId('btn-stage-1').click();
-    await page.getByTestId('btn-scout-to-formation').click();
+    await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
     await expect(page.getByTestId('formation-scout-guide')).toBeVisible();
     await expect(page.getByTestId('formation-rec-hero-zara')).toBeVisible();

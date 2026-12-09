@@ -1,7 +1,12 @@
 import {
   ARENA_MAP_ORDER,
   ARENA_MAP_SPECS,
+  ARENA_WORLD_HEIGHT,
+  ARENA_WORLD_WIDTH,
+  getAutoArenaMapIdForStage,
+  resolveArenaMapSpec,
   type ArenaMapId,
+  type ArenaMapSpec,
 } from '@/data/arenaMapData';
 import type { AudioSettingsState } from '@/data/audioManifest';
 import { TURRET_TABLE } from '@/data/masterData';
@@ -109,7 +114,6 @@ export interface ArenaHudCallbacks {
   onRematch: () => void;
   onOpenCamp: () => void;
   onOpenFormation: () => void;
-  onOpenFormationFromScout?: () => void;
   onOpenUpgrade?: () => void;
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
@@ -138,6 +142,69 @@ const TERRAIN_LABEL_MAP = {
 
 export function getTerrainDisplayLabel(kind: keyof typeof TERRAIN_LABEL_MAP): string {
   return TERRAIN_LABEL_MAP[kind];
+}
+
+function buildMiniMapSvg(spec: ArenaMapSpec): string {
+  const w = 160;
+  const h = 90;
+  const sx = w / ARENA_WORLD_WIDTH;
+  const sy = h / ARENA_WORLD_HEIGHT;
+
+  const zonesSvg = spec.terrainZones
+    .map((z) => {
+      const fill = z.kind === 'WATER_STREAM' ? 'rgba(56, 189, 248, 0.62)' : 'rgba(217, 119, 6, 0.62)';
+      const stroke = z.kind === 'WATER_STREAM' ? '#38bdf8' : '#f59e0b';
+      return `<rect x="${(z.x * sx).toFixed(1)}" y="${(z.y * sy).toFixed(1)}" width="${Math.max(2, z.width * sx).toFixed(1)}" height="${Math.max(2, z.height * sy).toFixed(1)}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="0.6"/>`;
+    })
+    .join('');
+
+  const obstaclesSvg = spec.obstacles
+    .map((obs) => {
+      const ox = (obs.x * sx).toFixed(1);
+      const oy = (obs.y * sy).toFixed(1);
+      const ow = Math.max(2.5, obs.width * sx).toFixed(1);
+      const oh = Math.max(2.5, obs.height * sy).toFixed(1);
+      const cx = ((obs.x + obs.width * 0.5) * sx).toFixed(1);
+      const cy = ((obs.y + obs.height * 0.5) * sy).toFixed(1);
+      const accent =
+        obs.kind === 'PALM_CLUSTER'
+          ? `<circle cx="${cx}" cy="${cy}" r="2.6" fill="#22c55e"/>`
+          : obs.kind === 'TEMPLE_PILLAR'
+            ? `<rect x="${(Number(cx) - 1.4).toFixed(1)}" y="${(Number(cy) - 1.4).toFixed(1)}" width="2.8" height="2.8" fill="#facc15"/>`
+            : '';
+      return `<rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" rx="1.2" fill="${spec.palette.obstacleFill}" stroke="#1c1412" stroke-width="0.8"/>${accent}`;
+    })
+    .join('');
+
+  const obj = spec.centralObjective;
+  const objCx = (obj.x * sx).toFixed(1);
+  const objCy = (obj.y * sy).toFixed(1);
+  const objR = Math.max(5, obj.radius * sx).toFixed(1);
+  const objFill =
+    obj.kind === 'MIRAGE_SPRING'
+      ? 'rgba(34, 211, 238, 0.35)'
+      : obj.kind === 'SOLAR_CORE'
+        ? 'rgba(249, 115, 22, 0.38)'
+        : 'rgba(168, 85, 247, 0.38)';
+  const objStroke =
+    obj.kind === 'MIRAGE_SPRING' ? '#38bdf8' : obj.kind === 'SOLAR_CORE' ? '#fb923c' : '#c084fc';
+
+  const px = (spec.playerSpawn.x * sx).toFixed(1);
+  const py = (spec.playerSpawn.y * sy).toFixed(1);
+  const ex = (spec.enemySpawn.x * sx).toFixed(1);
+  const ey = (spec.enemySpawn.y * sy).toFixed(1);
+
+  return `
+    <svg class="lobby-map-minimap-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <rect x="0" y="0" width="${w}" height="${h}" rx="4" fill="${spec.palette.groundBase}" stroke="${spec.palette.borderTint}" stroke-width="2"/>
+      <line x1="${w * 0.5}" y1="3" x2="${w * 0.5}" y2="${h - 3}" stroke="rgba(255,255,255,0.2)" stroke-dasharray="3 2" stroke-width="0.8"/>
+      ${zonesSvg}
+      ${obstaclesSvg}
+      <circle cx="${objCx}" cy="${objCy}" r="${objR}" fill="${objFill}" stroke="${objStroke}" stroke-width="1.2"/>
+      <circle cx="${px}" cy="${py}" r="3.4" fill="#3b82f6" stroke="#fde047" stroke-width="1"/>
+      <circle cx="${ex}" cy="${ey}" r="3.4" fill="#ef4444" stroke="#fecaca" stroke-width="1"/>
+    </svg>
+  `;
 }
 
 function formatTimer(sec: number): string {
@@ -184,6 +251,12 @@ export class ArenaHudOverlay {
   private lastLobbyRenderKey = '';
   private readonly stageButtons = new Map<number, HTMLButtonElement>();
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
+  private readonly mapGuideBtn: HTMLButtonElement;
+  private readonly mapGuidePopoverEl: HTMLElement;
+  private mapGuideOpen = false;
+  private lastMapGuideStage = 1;
+  private lastMapGuideSelected: ArenaMapId | 'AUTO' = 'AUTO';
+  private lastMapGuideKey = '';
   private readonly hookBannerEl: HTMLElement;
   private readonly tacticalBriefingEl: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
@@ -414,31 +487,12 @@ export class ArenaHudOverlay {
     `;
 
     const heroStrip = document.createElement('div');
-    heroStrip.className = 'arena-title-hero-strip is-clickable';
+    heroStrip.className = 'arena-title-hero-strip';
     heroStrip.dataset.testid = 'lobby-hero-strip';
-    heroStrip.setAttribute('role', 'button');
-    heroStrip.tabIndex = 0;
-    heroStrip.title = '클릭하여 원정대 정비소 > 출전 편성으로 이동';
 
     const stripHeader = document.createElement('div');
     stripHeader.className = 'arena-lobby-strip-header';
-    stripHeader.innerHTML = `
-      <span class="arena-lobby-strip-title">현재 출전 5인 편성</span>
-      <span class="arena-lobby-edit-link" data-testid="btn-lobby-edit-formation">편성 변경 &gt;</span>
-    `;
-    const onHeroStripClick = () => this.callbacks.onOpenFormation();
-    const onHeroStripKey = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        this.callbacks.onOpenFormation();
-      }
-    };
-    heroStrip.addEventListener('click', onHeroStripClick);
-    heroStrip.addEventListener('keydown', onHeroStripKey);
-    this.cleanups.push(() => {
-      heroStrip.removeEventListener('click', onHeroStripClick);
-      heroStrip.removeEventListener('keydown', onHeroStripKey);
-    });
+    stripHeader.innerHTML = `<span class="arena-lobby-strip-title">현재 출전 5인 편성</span>`;
 
     const avatarsRow = document.createElement('div');
     avatarsRow.className = 'arena-title-avatars';
@@ -476,18 +530,6 @@ export class ArenaHudOverlay {
     const scoutCard = document.createElement('div');
     scoutCard.className = 'arena-lobby-scout';
     scoutCard.dataset.testid = 'lobby-enemy-scout';
-    const onScoutClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-testid="btn-scout-to-formation"]')) {
-        if (this.callbacks.onOpenFormationFromScout) {
-          this.callbacks.onOpenFormationFromScout();
-        } else {
-          this.callbacks.onOpenFormation();
-        }
-      }
-    };
-    scoutCard.addEventListener('click', onScoutClick);
-    this.cleanups.push(() => scoutCard.removeEventListener('click', onScoutClick));
     this.lobbyScoutEl = scoutCard;
 
     const stageRow = document.createElement('div');
@@ -536,6 +578,25 @@ export class ArenaHudOverlay {
       addMapBtn(mapId, seg?.short ?? ARENA_MAP_SPECS[mapId].name, seg?.title ?? ARENA_MAP_SPECS[mapId].name);
     }
 
+    const mapBarRow = document.createElement('div');
+    mapBarRow.className = 'arena-map-bar-row';
+
+    const mapGuideBtn = document.createElement('button');
+    mapGuideBtn.type = 'button';
+    mapGuideBtn.className = 'arena-map-compare-btn';
+    mapGuideBtn.dataset.testid = 'btn-open-map-guide';
+    mapGuideBtn.textContent = '3맵 비교 ⓘ';
+    mapGuideBtn.title = '3개 아레나 전장 지형 · 중앙 거점 · 전술 요약 비교';
+    this.mapGuideBtn = mapGuideBtn;
+    const onOpenMapGuideClick = () => {
+      this.mapGuideOpen = !this.mapGuideOpen;
+      this.renderMapGuidePopover();
+    };
+    mapGuideBtn.addEventListener('click', onOpenMapGuideClick);
+    this.cleanups.push(() => mapGuideBtn.removeEventListener('click', onOpenMapGuideClick));
+
+    mapBarRow.append(mapRow, mapGuideBtn);
+
     const titleActions = document.createElement('div');
     titleActions.className = 'arena-title-actions';
 
@@ -577,10 +638,50 @@ export class ArenaHudOverlay {
     titleFsBtn.addEventListener('click', onTitleFsClick);
     this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
 
+    const mapGuidePopoverEl = document.createElement('div');
+    mapGuidePopoverEl.className = 'lobby-map-guide-backdrop hidden';
+    mapGuidePopoverEl.dataset.testid = 'lobby-map-guide-popover';
+    this.mapGuidePopoverEl = mapGuidePopoverEl;
+
+    const onMapGuideClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target === mapGuidePopoverEl || target?.closest('[data-testid="btn-close-map-guide"]')) {
+        this.mapGuideOpen = false;
+        this.renderMapGuidePopover();
+        return;
+      }
+      const pickBtn = target?.closest('[data-map-pick]') as HTMLElement | null;
+      if (pickBtn) {
+        const picked = pickBtn.dataset.mapPick as ArenaMapId | 'AUTO' | undefined;
+        if (picked) {
+          this.callbacks.onSelectMap(picked);
+          this.lastMapGuideSelected = picked;
+          this.mapGuideOpen = false;
+          this.renderMapGuidePopover();
+        }
+      }
+    };
+    mapGuidePopoverEl.addEventListener('click', onMapGuideClick);
+    const onMapGuideKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && this.mapGuideOpen) {
+        this.mapGuideOpen = false;
+        this.renderMapGuidePopover();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', onMapGuideKeyDown);
+    }
+    this.cleanups.push(() => {
+      mapGuidePopoverEl.removeEventListener('click', onMapGuideClick);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', onMapGuideKeyDown);
+      }
+    });
+
     titleActions.append(startBtn, openCampBtn);
-    lobbyRight.append(stageRow, scoutCard, mapRow, titleActions);
+    lobbyRight.append(stageRow, scoutCard, mapBarRow, titleActions);
     titleCard.append(titleFsBtn, lobbyLeft, lobbyRight);
-    titleOverlay.appendChild(titleCard);
+    titleOverlay.append(titleCard, mapGuidePopoverEl);
     layer2.appendChild(titleOverlay);
 
     // Pause Modal Overlay
@@ -939,12 +1040,16 @@ export class ArenaHudOverlay {
         </div>
         <div class="arena-scout-row">링크: <b>${scout.linkName}</b> · 호위: ${escortText}</div>
         <div class="arena-scout-gimmick">⚡ ${scout.gimmickDesc}</div>
-        <div class="arena-scout-row arena-scout-cta-row">
-          <span>내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></span>
-          <button type="button" class="arena-scout-cta" data-testid="btn-scout-to-formation">편성 맞추기 →</button>
-        </div>
+        <div class="arena-scout-row">내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></div>
       `;
     }
+
+    this.lastMapGuideStage = st.currentStage;
+    this.lastMapGuideSelected = snap.selectedMapId;
+    if (snap.scene !== 'TITLE' && this.mapGuideOpen) {
+      this.mapGuideOpen = false;
+    }
+    this.renderMapGuidePopover();
 
     this.titleProgressEl.textContent =
       st.currentStage > FINAL_CAMPAIGN_STAGE
@@ -1040,6 +1145,84 @@ export class ArenaHudOverlay {
       this.btnCaptainUlt.disabled = true;
       this.ultSubEl.textContent = `${Math.floor(snap.ultGauge)}%`;
     }
+  }
+
+  private renderMapGuidePopover(): void {
+    this.mapGuideBtn.classList.toggle('is-open', this.mapGuideOpen);
+    this.mapGuidePopoverEl.classList.toggle('hidden', !this.mapGuideOpen);
+    if (!this.mapGuideOpen) {
+      return;
+    }
+
+    const key = `${this.lastMapGuideStage}|${this.lastMapGuideSelected}`;
+    if (key === this.lastMapGuideKey) {
+      return;
+    }
+    this.lastMapGuideKey = key;
+
+    const autoMapId = getAutoArenaMapIdForStage(this.lastMapGuideStage);
+    const activeSpec = resolveArenaMapSpec(this.lastMapGuideSelected, this.lastMapGuideStage);
+    const modeLabel =
+      this.lastMapGuideSelected === 'AUTO'
+        ? `자동 배정 · Stage ${this.lastMapGuideStage} → ${activeSpec.icon} ${activeSpec.name}`
+        : `수동 고정 · ${activeSpec.icon} ${activeSpec.name}`;
+
+    const cardsHtml = ARENA_MAP_ORDER.map((mapId) => {
+      const spec = ARENA_MAP_SPECS[mapId];
+      const isCurrentActive = activeSpec.id === mapId;
+      const isManuallySelected = this.lastMapGuideSelected === mapId;
+      const isAutoRecommended = autoMapId === mapId;
+      const statusTag = isManuallySelected
+        ? '선택됨'
+        : isAutoRecommended
+          ? `Lv.${this.lastMapGuideStage} 추천`
+          : '';
+      const chipsHtml = spec.terrainTags
+        .map((tag) => `<span class="lobby-map-chip">${tag}</span>`)
+        .join('');
+
+      return `
+        <article class="lobby-map-summary-card ${isCurrentActive ? 'is-active-map' : ''}" data-testid="lobby-map-card-${mapId}">
+          <div class="lobby-map-summary-top">
+            <span class="lobby-map-summary-name">${spec.icon} ${spec.name}</span>
+            <span class="lobby-map-stage-pill">${spec.stageRangeLabel}${statusTag ? ` · ${statusTag}` : ''}</span>
+          </div>
+          ${buildMiniMapSvg(spec)}
+          <div class="lobby-map-legend">🟦 물길 +15% · 🟧 유사 -35% · ⬛ 엄폐물 · 🔵/🔴 스폰</div>
+          <div class="lobby-map-objective-box">${spec.objectiveBadge}</div>
+          <div class="lobby-map-chips">${chipsHtml}</div>
+          <div class="lobby-map-tip">🎯 ${spec.tacticalTip}</div>
+          <div class="lobby-map-turret-hint">🔫 ${spec.recommendedTurretHint}</div>
+          <button
+            type="button"
+            class="lobby-map-pick-btn ${isManuallySelected ? 'is-selected' : ''}"
+            data-testid="btn-pick-map-${mapId}"
+            data-map-pick="${mapId}"
+          >${isManuallySelected ? '현재 선택된 전장' : '이 전장 선택'}</button>
+        </article>
+      `;
+    }).join('');
+
+    this.mapGuidePopoverEl.innerHTML = `
+      <div class="lobby-map-guide-card" role="dialog" aria-modal="true" aria-label="사막 아레나 3개 전장 비교">
+        <div class="lobby-map-guide-head">
+          <div class="lobby-map-guide-title-wrap">
+            <h3 class="lobby-map-guide-title">🗺 사막 아레나 3개 전장 비교</h3>
+            <span class="lobby-map-guide-mode" data-testid="lobby-map-guide-mode">${modeLabel}</span>
+          </div>
+          <div class="lobby-map-guide-head-actions">
+            <button
+              type="button"
+              class="lobby-map-auto-btn ${this.lastMapGuideSelected === 'AUTO' ? 'is-active' : ''}"
+              data-testid="btn-pick-map-AUTO"
+              data-map-pick="AUTO"
+            >자동 배정 사용</button>
+            <button type="button" class="camp-mini-btn" data-testid="btn-close-map-guide">닫기</button>
+          </div>
+        </div>
+        <div class="lobby-map-compare-grid">${cardsHtml}</div>
+      </div>
+    `;
   }
 
   public destroy(): void {

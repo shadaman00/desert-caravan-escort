@@ -85,9 +85,14 @@ export interface ArenaPalette {
 
 export interface ArenaMapSpec {
   readonly id: ArenaMapId;
+  readonly icon: string;
   readonly name: string;
   readonly subtitle: string;
   readonly stageRangeLabel: string;
+  readonly objectiveBadge: string;
+  readonly terrainTags: readonly string[];
+  readonly tacticalTip: string;
+  readonly recommendedTurretHint: string;
   readonly bgmId: string;
   readonly ambienceId: string;
   readonly playerSpawn: { readonly x: number; readonly y: number };
@@ -101,9 +106,14 @@ export interface ArenaMapSpec {
 export const ARENA_MAP_SPECS: Record<ArenaMapId, ArenaMapSpec> = {
   ARENA_OASIS: {
     id: 'ARENA_OASIS',
+    icon: '🏝',
     name: '사막 오아시스',
     subtitle: '개방형 거울 전장 · 중앙 샘물 회복',
-    stageRangeLabel: 'Stage 1~2',
+    stageRangeLabel: 'Lv.3 · 6 · 7',
+    objectiveBadge: '💧 신기루 샘물 · 5초마다 HP 회복',
+    terrainTags: ['물길 +15%', '유사 -35%', '개방형 거울'],
+    tacticalTip: '중앙 물길 가속 카이팅 및 거점 유지전에 유리',
+    recommendedTurretHint: '레이저·작살포 기동 사격 추천',
     bgmId: 'BGM_DUNE_MARCH',
     ambienceId: 'AMB_OASIS',
     playerSpawn: PLAYER_SPAWN,
@@ -190,9 +200,14 @@ export const ARENA_MAP_SPECS: Record<ArenaMapId, ArenaMapSpec> = {
   },
   ARENA_CANYON: {
     id: 'ARENA_CANYON',
+    icon: '🏜',
     name: '붉은 협곡',
     subtitle: '3-라인 전술 엄폐 · 중앙 태양 코어 ATK +20%',
-    stageRangeLabel: 'Stage 3~5',
+    stageRangeLabel: 'Lv.2 · 4 · 8',
+    objectiveBadge: '☀ 태양 코어 · 점령 시 팀 ATK +20%',
+    terrainTags: ['3-라인 암벽 엄폐', '유사 -35%'],
+    tacticalTip: '암벽 엄폐 활용 및 중앙 코어 선점 화력전',
+    recommendedTurretHint: '박격포(암벽 월담) · 집중 화력 추천',
     bgmId: 'BGM_CANYON_AMBUSH',
     ambienceId: 'AMB_CANYON',
     playerSpawn: PLAYER_SPAWN,
@@ -270,9 +285,14 @@ export const ARENA_MAP_SPECS: Record<ArenaMapId, ArenaMapSpec> = {
   },
   ARENA_TEMPLE: {
     id: 'ARENA_TEMPLE',
+    icon: '🏛',
     name: '모래폭풍 신전',
     subtitle: '신전 기둥 교전 · 15초 주기 소용돌이',
-    stageRangeLabel: 'Stage 6+',
+    stageRangeLabel: 'Lv.1 · 5 · 9 · 10',
+    objectiveBadge: '🌪 고대 제단 · 15초마다 소용돌이 흡인',
+    terrainTags: ['8기둥 밀집 엄폐', '진입 물길 +15%', '유사 -35%'],
+    tacticalTip: '기둥 시야 차단 교전 및 소용돌이 타이밍 대시 이탈',
+    recommendedTurretHint: '박격포 · 근접 전위 호위 조합 추천',
     bgmId: 'BGM_MIRAGE_STORM',
     ambienceId: 'AMB_STORM',
     playerSpawn: PLAYER_SPAWN,
@@ -369,15 +389,26 @@ export const STAGE_ARENA_MAP_ORDER: readonly ArenaMapId[] = [
   'ARENA_TEMPLE', // Lv.10 태초의 아포피스 오행 패왕차
 ];
 
-export function getArenaMapByStage(stage: number): ArenaMapSpec {
+export function getAutoArenaMapIdForStage(stage: number): ArenaMapId {
   const safeIdx = Math.min(
     STAGE_ARENA_MAP_ORDER.length - 1,
     Math.max(0, Math.floor(stage) - 1)
   );
-  const mapId = STAGE_ARENA_MAP_ORDER[safeIdx] ?? 'ARENA_TEMPLE';
-  return ARENA_MAP_SPECS[mapId];
+  return STAGE_ARENA_MAP_ORDER[safeIdx] ?? 'ARENA_TEMPLE';
+}
+
+export function getArenaMapByStage(stage: number): ArenaMapSpec {
+  return ARENA_MAP_SPECS[getAutoArenaMapIdForStage(stage)];
 }
 
 export function getArenaMapById(id: ArenaMapId): ArenaMapSpec {
   return ARENA_MAP_SPECS[id] ?? ARENA_MAP_SPECS.ARENA_OASIS;
+}
+
+export function resolveArenaMapSpec(
+  selectedMapId: ArenaMapId | 'AUTO',
+  stage: number
+): ArenaMapSpec {
+  const mapId = selectedMapId === 'AUTO' ? getAutoArenaMapIdForStage(stage) : selectedMapId;
+  return getArenaMapById(mapId);
 }
