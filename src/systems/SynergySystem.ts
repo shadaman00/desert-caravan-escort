@@ -544,6 +544,16 @@ export class SynergySystem {
     return false;
   }
 
+  public forceBreakEnemyLink(): boolean {
+    if (!this.modifiers.enemyLinkActive) return false;
+    this.modifiers.enemyLinkActive = false;
+    this.modifiers.enemyLinkBroken = true;
+    this.modifiers.enemyLinkBreakVulnRemainSec = ENEMY_LINK_BREAK_VULN_DURATION_SEC;
+    this.modifiers.enemyLinkBreakDefReduction = ENEMY_LINK_BREAK_DEF_REDUCTION;
+    this.applyEnemyLinkModifiers(false);
+    return true;
+  }
+
   public tryActivateFormationCombo(playerWagon?: Readonly<WagonState>): boolean {
     if (
       this.modifiers.comboActiveRemainSec > 0 ||

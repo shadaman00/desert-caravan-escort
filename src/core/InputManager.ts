@@ -18,6 +18,7 @@ export interface BufferedTap {
 export interface InputCallbacks {
   onPauseToggle?: () => void;
   onFullscreenToggle?: () => void;
+  onCanvasTouch?: () => void;
 }
 
 /**
@@ -79,6 +80,7 @@ export class InputManager {
       this.pointerX = pt.x;
       this.pointerY = pt.y;
       this.isPointerDown = true;
+      this.callbacks.onCanvasTouch?.();
       this.pendingTap = {
         x: pt.x,
         y: pt.y,
@@ -278,18 +280,32 @@ export class InputManager {
       this.joyVecX = 0;
       this.joyVecY = 0;
       isDragging = false;
-      baseEl.classList.remove('is-visible');
+      if (!baseEl.classList.contains('is-manual-pinned')) {
+        baseEl.classList.remove('is-visible');
+      }
       knobEl.style.transform = 'translate(0px, 0px)';
     };
 
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.('.layer-1-hud, .layer-3-controls, button')) return;
+      const touchedBase = e.currentTarget === baseEl || Boolean(target?.closest?.('[data-testid="virtual-joystick-base"]'));
+      if (e.currentTarget === baseEl) {
+        e.stopPropagation();
+      }
+      if (!touchedBase && target?.closest?.('.layer-1-hud, .layer-3-controls, button')) return;
       const rect = zoneEl.getBoundingClientRect();
-      if (rect.width <= 0 || e.clientX - rect.left > rect.width * 0.45) return;
+      if (!touchedBase && (rect.width <= 0 || e.clientX - rect.left > rect.width * 0.45)) return;
 
       this.activeJoyPointerId = e.pointerId;
+      if (touchedBase && baseEl.classList.contains('is-manual-pinned')) {
+        const joyRect = baseEl.getBoundingClientRect();
+        startX = joyRect.width > 0 ? joyRect.left + joyRect.width * 0.5 : e.clientX;
+        startY = joyRect.height > 0 ? joyRect.top + joyRect.height * 0.5 : e.clientY;
+        isDragging = true;
+        onMove(e);
+        return;
+      }
       startX = e.clientX;
       startY = e.clientY;
       isDragging = false;
@@ -305,8 +321,10 @@ export class InputManager {
         if (dist < 8) return;
         isDragging = true;
         this.pendingTap = null;
-        baseEl.style.left = `${startX}px`;
-        baseEl.style.top = `${startY}px`;
+        if (!baseEl.classList.contains('is-manual-pinned')) {
+          baseEl.style.left = `${startX}px`;
+          baseEl.style.top = `${startY}px`;
+        }
         baseEl.classList.add('is-visible');
       }
 
@@ -326,6 +344,7 @@ export class InputManager {
     };
 
     zoneEl.addEventListener('pointerdown', onDown);
+    baseEl.addEventListener('pointerdown', onDown);
     if (typeof window !== 'undefined') {
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
@@ -334,6 +353,7 @@ export class InputManager {
 
     const cleanup = () => {
       zoneEl.removeEventListener('pointerdown', onDown);
+      baseEl.removeEventListener('pointerdown', onDown);
       if (typeof window !== 'undefined') {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);

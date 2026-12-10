@@ -1,0 +1,45 @@
+GIMP Palette
+Name: Desert Steampunk 32
+Columns: 8
+# Master 32-color palette for Desert Caravan Escort v4.0 (LibreSprite / Aseprite compatible)
+# Dark Outlines & Shadows (4)
+ 28  20  18	OutlineInk
+ 46  32  28	ShadowUmber
+ 68  48  38	DeepBronzeShadow
+ 92  66  50	LeatherShade
+# Desert Sand & Terracotta (4)
+138  98  68	DuneOchre
+178 132  88	DesertSand
+214 170 116	SunlitSand
+242 208 156	PaleDuneHighlight
+# Brass, Clockwork & Steel (6)
+ 78  88 102	DarkSteel
+118 132 150	TemperedSteel
+172 184 202	PolishedSteel
+146 104  42	AgedBrass
+204 152  58	ClockworkGold
+246 210  96	BrightGoldGleam
+# Wu Xing Element - SUN (3)
+180  54  24	SunEmber
+238 112  34	SolarFlame
+253 206  68	SolarCorona
+# Wu Xing Element - SAND (3)
+136  82  26	EarthAmber
+194 128  38	SandstoneGlow
+242 182  76	TerraHighlight
+# Wu Xing Element - STEEL (3)
+ 88 108 134	CobaltIron
+148 168 196	BladeSilver
+220 232 246	EdgeSpark
+# Wu Xing Element - OASIS (3)
+ 14  96 144	DeepOasis
+ 32 168 228	MirageStream
+136 226 250	AquaMist
+# Wu Xing Element - WIND (3)
+ 22 114  64	EmeraldGale
+ 52 196 112	JadeZephyr
+148 242 178	WindTrail
+# Crimson Hazard & Ivory Highlight (3)
+182  36  42	ApophisCrimson
+238  78  82	BossCoreRed
+252 248 232	IvorySpark

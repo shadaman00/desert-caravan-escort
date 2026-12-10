@@ -48,6 +48,7 @@ export const TILED_MAP_PATHS: Record<ArenaMapId, string> = {
 
 const TURRET_IDS: readonly TurretId[] = ['TUR_01', 'TUR_02', 'TUR_03'];
 const TILED_MAP_IDS: readonly ArenaMapId[] = ['ARENA_OASIS', 'ARENA_CANYON', 'ARENA_TEMPLE'];
+const OPTIONAL_VFX_NAMES = ['vfx_focus_lock', 'vfx_link_break', 'vfx_oheng_burst'] as const;
 
 export interface AssetLoadSummary {
   total: number;
@@ -95,6 +96,7 @@ export class AssetLoader {
   private readonly statuses = new Map<AssetKey, AssetLoadStatus>();
   private readonly directionalImages = new Map<string, HTMLImageElement>();
   private readonly turretModuleImages = new Map<TurretId, HTMLImageElement>();
+  private readonly optionalVfxImages = new Map<string, HTMLImageElement>();
   private tiledTilesetImage: HTMLImageElement | null = null;
   private readonly tiledMaps = new Map<ArenaMapId, TiledMapData>();
 
@@ -136,6 +138,11 @@ export class AssetLoader {
 
   public getTiledMap(mapId: ArenaMapId): TiledMapData | null {
     return this.tiledMaps.get(mapId) ?? null;
+  }
+
+  public getOptionalVfxImage(name: string): HTMLImageElement | null {
+    const img = this.optionalVfxImages.get(name);
+    return isValidLoadedImage(img) ? img : null;
   }
 
   public getSummary(): AssetLoadSummary {
@@ -290,6 +297,19 @@ export class AssetLoader {
         loadImageUrl(`${cleanBase}${TILED_TILESET_PATH}`).then((img) => {
           if (img) {
             this.tiledTilesetImage = img;
+          }
+        })
+      );
+    }
+
+    for (let i = 0; i < OPTIONAL_VFX_NAMES.length; i++) {
+      const vfxName = OPTIONAL_VFX_NAMES[i];
+      const relPath = `assets/vfx/${vfxName}.png`;
+      if (!isAvailable(relPath)) continue;
+      tasks.push(
+        loadImageUrl(`${cleanBase}${relPath}`).then((img) => {
+          if (img) {
+            this.optionalVfxImages.set(vfxName, img);
           }
         })
       );

@@ -34,8 +34,9 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
-    // No Auto/Manual toggle or duplicate HUD bloat exists
+    // No persistent Auto/Manual toggle or duplicate HUD bloat exists while idle in AUTO mode
     await expect(page.getByTestId('btn-autopilot-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('btn-control-mode-toggle')).not.toHaveClass(/is-visible/);
     await expect(page.getByTestId('hud-combo-gauge')).toHaveCount(0);
     await expect(page.getByTestId('hud-turret-quick-bar')).toHaveCount(0);
     await expect(page.getByTestId('hud-synergy-panel')).toHaveCount(0);
@@ -218,20 +219,22 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(formationScrollOverflow).toBeLessThanOrEqual(2);
 
-    // SSOT Stage 4 counter check: OASIS (Aziz) shows Stage 4 Counter badge, STEEL (Sera) does NOT
+    // Discovery UI (v4.0): spoiler counter badges are removed; players deduce counters via Wu Xing wheel
     const campWheel = page.getByTestId('camp-wuxing-wheel');
     await campWheel.getByTestId('wuxing-node-OASIS').click();
-    await expect(page.getByTestId('camp-hero-counter-badge')).toContainText('Stage 4 카운터 +30%');
-    await expect(page.getByTestId('camp-drawer-counter-badge')).toBeVisible();
+    await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
+    await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
+    await expect(page.getByTestId('camp-synergy-detail')).toContainText('아지즈');
 
     await campWheel.getByTestId('wuxing-node-STEEL').click();
     await expect(page.getByTestId('camp-synergy-summary-bar')).toContainText('세라');
     await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
     await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
 
-    // Tab 2 (SQUAD): Ad discount visible, deployed heroes sorted first with "출전 중", zero vertical scroll
+    // Tab 2 (SQUAD): Master-Detail layout, deployed heroes sorted first with "출전 중", zero vertical/horizontal overflow
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
+    await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
     await expect(page.getByTestId('camp-hero-kasim')).toContainText('출전 중');
     await expect(page.getByTestId('camp-hero-aziz')).toContainText('출전 중');
     const firstCardTestId = await page.evaluate(() => {
@@ -245,12 +248,12 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(squadScrollOverflow).toBeLessThanOrEqual(2);
 
-    // Tab 3 (WAGON): Stage 4 recommends MORTAR, Ad discount visible, zero vertical scroll
+    // Tab 3 (WAGON): Discovery UI (no recommended-turret spoiler ribbon), grouped Chassis/Turrets, zero vertical scroll
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
-    await expect(page.getByTestId('wagon-recommended-turret')).toBeVisible();
-    const mortarCard = page.locator('.camp-item-card', { hasText: '화염 박격포' });
-    await expect(mortarCard).toHaveClass(/is-recommended/);
+    await expect(page.getByTestId('wagon-recommended-turret')).toHaveCount(0);
+    await expect(page.getByTestId('wagon-group-chassis')).toBeVisible();
+    await expect(page.getByTestId('wagon-group-turrets')).toBeVisible();
     const wagonScrollOverflow = await page.evaluate(() => {
       const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
       return body ? body.scrollHeight - body.clientHeight : 999;

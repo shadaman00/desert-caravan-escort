@@ -46,8 +46,10 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-upgrade-armor').click();
     await expect(page.getByTestId('camp-gold')).toContainText('215');
 
-    // 2. Switch to Squad Tab -> Level up Tarek + Promote Tarek + Open Common Chest (non-blocking reveal)
+    // 2. Switch to Squad Tab -> Select Tarek in Master-Detail left grid -> Level up Tarek + Promote Tarek + Open Common Chest (non-blocking reveal)
     await page.getByTestId('camp-tab-squad').click();
+    await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
+    await page.getByTestId('camp-hero-tarek').click();
     await page.getByTestId('btn-level-tarek').click();
     await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
 
@@ -58,10 +60,10 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
     await expect(page.getByTestId('btn-open-chest-common')).toContainText('(0)');
 
-    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify preset removal, active synergy strip & Codex Popover
+    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify preset & spoiler strip removal + Codex Popover
     await page.getByTestId('camp-tab-formation').click();
     await expect(page.locator('[data-testid^="btn-preset-"]')).toHaveCount(0);
-    await expect(page.getByTestId('camp-active-synergy-strip')).toBeVisible();
+    await expect(page.getByTestId('camp-active-synergy-strip')).toHaveCount(0);
     await page.getByTestId('btn-open-codex-popover').click();
     await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');
@@ -75,6 +77,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     const snapAfterReload = await readSnapshot(page);
     expect(snapAfterReload.armorLv).toBe(2);
     await page.getByTestId('camp-tab-squad').click();
+    await page.getByTestId('camp-hero-tarek').click();
     await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
     await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
 

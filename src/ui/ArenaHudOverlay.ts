@@ -30,6 +30,11 @@ import {
   type ArenaSaveStateV3,
   type WagonTurretType,
 } from '@/data/saveStore';
+import {
+  CARGO_GAMBIT_ORDER,
+  CARGO_GAMBIT_SPECS,
+  type CargoGambitId,
+} from '@/data/tacticalDifferentiatorsData';
 import type { MiniGameRuntimeState } from '@/systems/MiniGameManager';
 import { computeWuXingDeckPreview } from '@/systems/SynergySystem';
 import { computeSquadCombatPower } from '@/systems/UpgradeEconomy';
@@ -59,6 +64,17 @@ export interface AllyHudCardState {
   skillFlashActive?: boolean;
 }
 
+export interface EnemyEscortHudState {
+  id: string;
+  name: string;
+  element: ElementType;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnRemainSec: number;
+  isCoreLinkUnit: boolean;
+}
+
 export interface HudSnapshot {
   scene: EngineScene;
   mapId: ArenaMapId;
@@ -86,6 +102,11 @@ export interface HudSnapshot {
   hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null;
   tacticalBriefingText: string | null;
   tacticalStance: WagonTacticalStance;
+  controlMode: 'AUTO' | 'MANUAL';
+  controlToggleRemainSec: number;
+  selectedCargo?: CargoGambitId;
+  primedCadenceLabel?: string | null;
+  hijackRemainSec?: number;
   comboGauge: number;
   comboActiveRemainSec: number;
   soloResonanceActive: Readonly<Record<CharacterId, boolean>>;
@@ -97,6 +118,7 @@ export interface HudSnapshot {
   fullscreenActive: boolean;
   showMinimap: boolean;
   allies: readonly AllyHudCardState[];
+  enemies: readonly EnemyEscortHudState[];
   fullSynergyActive: boolean;
   activeSynergyLinks: Readonly<Record<SynergyLinkId, boolean>>;
   wuXingResonanceTier: number;
@@ -118,10 +140,12 @@ export interface ArenaHudCallbacks {
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
+  onSelectCargo?: (cargo: CargoGambitId) => void;
   onSelectStage: (stage: number) => void;
   onCycleTurret: () => void;
   onEquipTurret: (turret: WagonTurretType) => void;
   onSetStance: (stance: WagonTacticalStance) => void;
+  onToggleControlMode: () => void;
   onActivateFormationCombo: () => void;
   onWagonDash: () => void;
   onCaptainUltimate: () => void;
@@ -250,6 +274,14 @@ export class ArenaHudOverlay {
   private readonly titleFullscreenBtn: HTMLButtonElement;
   private lastLobbyRenderKey = '';
   private readonly stageButtons = new Map<number, HTMLButtonElement>();
+  private readonly stagePrevBtn: HTMLButtonElement;
+  private readonly stagePickerBtn: HTMLButtonElement;
+  private readonly stageNextBtn: HTMLButtonElement;
+  private readonly stagePopoverEl: HTMLElement;
+  private stagePopoverOpen = false;
+  private currentLobbyStage = 1;
+  private readonly cargoButtons = new Map<CargoGambitId, HTMLButtonElement>();
+  private lastSelectedCargo: CargoGambitId | null = null;
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly mapGuideBtn: HTMLButtonElement;
   private readonly mapGuidePopoverEl: HTMLElement;
@@ -274,11 +306,23 @@ export class ArenaHudOverlay {
     lastCharId: SupportCharacterId;
   }> = [];
 
+  private readonly enemyStatusBar: HTMLElement;
+  private readonly enemySlotCards: Array<{
+    card: HTMLElement;
+    avatarImg: HTMLImageElement;
+    elBadge: HTMLElement;
+    hpFill: HTMLElement;
+    lastElement: ElementType | null;
+  }> = [];
+  private lastEnemyLinkBroken = false;
+
   private readonly victoryModal: VictoryRewardModal;
   private readonly miniGameModal: MiniGameModal;
   private readonly campModal: CampUpgradeModal;
 
   private readonly stanceButtons = new Map<WagonTacticalStance, HTMLButtonElement>();
+  private readonly controlModeToggleBtn: HTMLButtonElement;
+  private readonly turretBtnEl: HTMLButtonElement;
   private readonly turretSubEl: HTMLElement;
   private readonly btnSynergyCombo: HTMLButtonElement;
   private readonly comboBtnSubEl: HTMLElement;
@@ -446,7 +490,38 @@ export class ArenaHudOverlay {
     }
     layer2.appendChild(allyBar);
 
-    // Floating Virtual Joystick (hidden until user touches & drags left empty canvas area)
+    // Top-Right Symmetric 4-Enemy Escort Circular Portrait Mini-Bar
+    const enemyBar = document.createElement('div');
+    enemyBar.className = 'arena-enemy-bar hidden';
+    enemyBar.dataset.testid = 'enemy-status-bar';
+    for (let i = 0; i < 4; i++) {
+      const card = document.createElement('div');
+      card.className = 'arena-ally-card is-enemy-card';
+      card.dataset.testid = `enemy-card-${i}`;
+      const ring = document.createElement('div');
+      ring.className = 'arena-ally-portrait-ring';
+      const avatarImg = document.createElement('img');
+      avatarImg.className = 'arena-ally-portrait-img';
+      avatarImg.src = './assets/units/sand_raider_sw.png';
+      avatarImg.alt = `적 호위 ${i + 1}`;
+      const elBadge = document.createElement('span');
+      elBadge.className = 'arena-ally-el-badge';
+      elBadge.textContent = '⚔';
+      ring.append(avatarImg, elBadge);
+
+      const track = document.createElement('div');
+      track.className = 'arena-ally-hp-track';
+      const fill = document.createElement('div');
+      fill.className = 'arena-ally-hp-fill is-enemy-fill';
+      track.appendChild(fill);
+      card.append(ring, track);
+      enemyBar.appendChild(card);
+      this.enemySlotCards.push({ card, avatarImg, elBadge, hpFill: fill, lastElement: null });
+    }
+    this.enemyStatusBar = enemyBar;
+    layer2.appendChild(enemyBar);
+
+    // Floating Virtual Joystick (hidden until user touches & drags left empty canvas area, or pinned in MANUAL mode)
     const joyBase = document.createElement('div');
     joyBase.className = 'arena-floating-joystick';
     joyBase.dataset.testid = 'virtual-joystick-base';
@@ -481,9 +556,9 @@ export class ArenaHudOverlay {
     const lobbyLeft = document.createElement('div');
     lobbyLeft.className = 'arena-lobby-left';
     lobbyLeft.innerHTML = `
-      <div class="arena-title-eyebrow">5v5 DESERT WU XING WAGON RPG · v3.5</div>
+      <div class="arena-title-eyebrow">5v5 DESERT WU XING WAGON RPG · v4.0</div>
       <h1 class="arena-title-heading">사막 캐러밴 호위대: 오행 마차 대전</h1>
-      <p class="arena-title-sub">자동 항행 & 수동 조향 개입 · 3계층 오행 상생·상극 덱으로 적 마차 코어를 격파하라!</p>
+      <p class="arena-title-sub">오행 상생·상극 조합과 지형·포탑 연쇄로 사막의 패권을 쟁취하라!</p>
     `;
 
     const heroStrip = document.createElement('div');
@@ -532,21 +607,78 @@ export class ArenaHudOverlay {
     scoutCard.dataset.testid = 'lobby-enemy-scout';
     this.lobbyScoutEl = scoutCard;
 
+    // Compact Stage Stepper (< Lv.N >) + Quick-Jump 1~10 Popover
     const stageRow = document.createElement('div');
-    stageRow.className = 'arena-stage-selector';
+    stageRow.className = 'arena-stage-stepper';
     stageRow.dataset.testid = 'lobby-stage-selector';
+
+    const stagePrevBtn = document.createElement('button');
+    stagePrevBtn.type = 'button';
+    stagePrevBtn.className = 'arena-stepper-btn';
+    stagePrevBtn.dataset.testid = 'btn-stage-prev';
+    stagePrevBtn.textContent = '◀';
+    stagePrevBtn.title = '이전 스테이지';
+
+    const stagePickerBtn = document.createElement('button');
+    stagePickerBtn.type = 'button';
+    stagePickerBtn.className = 'arena-stepper-picker';
+    stagePickerBtn.dataset.testid = 'btn-stage-picker';
+    stagePickerBtn.textContent = 'Stage Lv.1 / 10 ▾';
+
+    const stageNextBtn = document.createElement('button');
+    stageNextBtn.type = 'button';
+    stageNextBtn.className = 'arena-stepper-btn';
+    stageNextBtn.dataset.testid = 'btn-stage-next';
+    stageNextBtn.textContent = '▶';
+    stageNextBtn.title = '다음 스테이지';
+
+    const stagePopoverEl = document.createElement('div');
+    stagePopoverEl.className = 'arena-stage-popover hidden';
+    stagePopoverEl.dataset.testid = 'lobby-stage-popover';
     for (let lv = 1; lv <= FINAL_CAMPAIGN_STAGE; lv++) {
       const sBtn = document.createElement('button');
       sBtn.type = 'button';
       sBtn.className = lv === FINAL_CAMPAIGN_STAGE ? 'arena-stage-btn is-boss-stage' : 'arena-stage-btn';
       sBtn.dataset.testid = `btn-stage-${lv}`;
       sBtn.textContent = lv === FINAL_CAMPAIGN_STAGE ? `Lv.${lv} ☠` : `Lv.${lv}`;
-      const onStageClick = () => this.callbacks.onSelectStage(lv);
+      const onStageClick = () => {
+        this.stagePopoverOpen = false;
+        stagePopoverEl.classList.add('hidden');
+        this.callbacks.onSelectStage(lv);
+      };
       sBtn.addEventListener('click', onStageClick);
       this.cleanups.push(() => sBtn.removeEventListener('click', onStageClick));
       this.stageButtons.set(lv, sBtn);
-      stageRow.appendChild(sBtn);
+      stagePopoverEl.appendChild(sBtn);
     }
+
+    const onPrevStage = () => {
+      const next = Math.max(1, this.currentLobbyStage - 1);
+      this.callbacks.onSelectStage(next);
+    };
+    const onNextStage = () => {
+      const next = Math.min(FINAL_CAMPAIGN_STAGE, this.currentLobbyStage + 1);
+      this.callbacks.onSelectStage(next);
+    };
+    const onTogglePicker = (e: MouseEvent) => {
+      e.stopPropagation();
+      this.stagePopoverOpen = !this.stagePopoverOpen;
+      stagePopoverEl.classList.toggle('hidden', !this.stagePopoverOpen);
+    };
+    stagePrevBtn.addEventListener('click', onPrevStage);
+    stageNextBtn.addEventListener('click', onNextStage);
+    stagePickerBtn.addEventListener('click', onTogglePicker);
+    this.cleanups.push(() => {
+      stagePrevBtn.removeEventListener('click', onPrevStage);
+      stageNextBtn.removeEventListener('click', onNextStage);
+      stagePickerBtn.removeEventListener('click', onTogglePicker);
+    });
+
+    stageRow.append(stagePrevBtn, stagePickerBtn, stageNextBtn, stagePopoverEl);
+    this.stagePrevBtn = stagePrevBtn;
+    this.stagePickerBtn = stagePickerBtn;
+    this.stageNextBtn = stageNextBtn;
+    this.stagePopoverEl = stagePopoverEl;
 
     const mapRow = document.createElement('div');
     mapRow.className = 'arena-map-selector';
@@ -585,8 +717,8 @@ export class ArenaHudOverlay {
     mapGuideBtn.type = 'button';
     mapGuideBtn.className = 'arena-map-compare-btn';
     mapGuideBtn.dataset.testid = 'btn-open-map-guide';
-    mapGuideBtn.textContent = '3맵 비교 ⓘ';
-    mapGuideBtn.title = '3개 아레나 전장 지형 · 중앙 거점 · 전술 요약 비교';
+    mapGuideBtn.textContent = '🗺 3맵';
+    mapGuideBtn.title = '3개 아레나 전장 지형 · 중앙 거점 비교';
     this.mapGuideBtn = mapGuideBtn;
     const onOpenMapGuideClick = () => {
       this.mapGuideOpen = !this.mapGuideOpen;
@@ -678,8 +810,36 @@ export class ArenaHudOverlay {
       }
     });
 
+    const onCloseStageOutside = (e: MouseEvent) => {
+      if (this.stagePopoverOpen && !(e.target as HTMLElement | null)?.closest('.arena-stage-stepper')) {
+        this.stagePopoverOpen = false;
+        stagePopoverEl.classList.add('hidden');
+      }
+    };
+    titleOverlay.addEventListener('click', onCloseStageOutside);
+    this.cleanups.push(() => titleOverlay.removeEventListener('click', onCloseStageOutside));
+
+    // Compact Cargo Gambit Selector (Pre-battle trade cargo trade-off)
+    const cargoRow = document.createElement('div');
+    cargoRow.className = 'lobby-cargo-selector';
+    cargoRow.dataset.testid = 'lobby-cargo-selector';
+    for (const cId of CARGO_GAMBIT_ORDER) {
+      const cSpec = CARGO_GAMBIT_SPECS[cId];
+      const cBtn = document.createElement('button');
+      cBtn.type = 'button';
+      cBtn.className = 'lobby-cargo-btn';
+      cBtn.dataset.testid = `btn-cargo-${cId}`;
+      cBtn.title = cSpec.shortDesc;
+      cBtn.innerHTML = `<span>${cSpec.icon} ${cSpec.name}</span>`;
+      const onCargoClick = () => this.callbacks.onSelectCargo?.(cId);
+      cBtn.addEventListener('click', onCargoClick);
+      this.cleanups.push(() => cBtn.removeEventListener('click', onCargoClick));
+      this.cargoButtons.set(cId, cBtn);
+      cargoRow.appendChild(cBtn);
+    }
+
     titleActions.append(startBtn, openCampBtn);
-    lobbyRight.append(stageRow, scoutCard, mapBarRow, titleActions);
+    lobbyRight.append(stageRow, scoutCard, mapBarRow, cargoRow, titleActions);
     titleCard.append(titleFsBtn, lobbyLeft, lobbyRight);
     titleOverlay.append(titleCard, mapGuidePopoverEl);
     layer2.appendChild(titleOverlay);
@@ -787,6 +947,18 @@ export class ArenaHudOverlay {
       stanceBar.appendChild(sBtn);
     }
 
+    const controlModeBtn = document.createElement('button');
+    controlModeBtn.type = 'button';
+    controlModeBtn.className = 'arena-control-mode-toggle';
+    controlModeBtn.dataset.testid = 'btn-control-mode-toggle';
+    controlModeBtn.textContent = '🤖 자동';
+    controlModeBtn.title = '터치 시 표시되는 자동/수동 조향 전환 토글';
+    const onControlModeClick = () => this.callbacks.onToggleControlMode();
+    controlModeBtn.addEventListener('click', onControlModeClick);
+    this.cleanups.push(() => controlModeBtn.removeEventListener('click', onControlModeClick));
+    stanceBar.appendChild(controlModeBtn);
+    this.controlModeToggleBtn = controlModeBtn;
+
     const actionDeck = document.createElement('div');
     actionDeck.className = 'arena-action-deck';
 
@@ -878,6 +1050,7 @@ export class ArenaHudOverlay {
     this.btnToggleMinimap = minimapToggleBtn;
     this.allyStatusBar = allyBar;
 
+    this.turretBtnEl = turretCtl.btn;
     this.turretSubEl = turretCtl.sub;
     this.btnSynergyCombo = comboCtl.btn;
     this.comboBtnSubEl = comboCtl.sub;
@@ -920,7 +1093,12 @@ export class ArenaHudOverlay {
       this.layer1El.classList.toggle('hidden', !isBattleScene);
       this.layer3El.classList.toggle('hidden', !isBattleScene);
       this.allyStatusBar.classList.toggle('hidden', !isBattleScene);
+      this.enemyStatusBar.classList.toggle('hidden', !isBattleScene);
       this.btnPause.disabled = !isBattleScene;
+      if (snap.scene !== 'TITLE' && this.stagePopoverOpen) {
+        this.stagePopoverOpen = false;
+        this.stagePopoverEl.classList.add('hidden');
+      }
     } else if (snap.scene === 'CAMP') {
       this.campModal.sync(snap.saveState);
     }
@@ -971,6 +1149,58 @@ export class ArenaHudOverlay {
       }
     }
 
+    // Top-Right Symmetric 4-Enemy Escort Portrait Strip
+    const linkJustBroke = snap.enemyLinkBroken && !this.lastEnemyLinkBroken;
+    this.lastEnemyLinkBroken = snap.enemyLinkBroken;
+    for (let i = 0; i < this.enemySlotCards.length; i++) {
+      const slot = this.enemySlotCards[i];
+      const e = snap.enemies[i];
+      if (!e) {
+        slot.card.classList.add('hidden');
+        continue;
+      }
+      slot.card.classList.remove('hidden');
+      const elMeta = ELEMENT_META[e.element];
+      if (slot.lastElement !== e.element) {
+        slot.lastElement = e.element;
+        slot.card.title = `${e.name} (${elMeta.name})`;
+        slot.card.style.setProperty('--el-color', elMeta.colorHex);
+      }
+      slot.card.classList.toggle('is-dead', !e.alive);
+      slot.card.classList.toggle('is-link-unit', e.alive && e.isCoreLinkUnit);
+      if (linkJustBroke && e.isCoreLinkUnit) {
+        slot.card.classList.add('is-link-break');
+      } else if (!snap.enemyLinkBroken) {
+        slot.card.classList.remove('is-link-break');
+      }
+      if (e.alive) {
+        const pct = e.maxHp > 0 ? Math.max(0, Math.min(100, (e.hp / e.maxHp) * 100)) : 0;
+        slot.hpFill.style.width = `${pct.toFixed(1)}%`;
+        slot.elBadge.textContent = elMeta.icon;
+      } else {
+        slot.hpFill.style.width = '0%';
+        slot.elBadge.textContent = `${Math.ceil(e.respawnRemainSec)}`;
+      }
+    }
+
+    // Touch-Triggered Auto/Manual Control Toggle & Manual Pinned Joystick
+    const isManualMode = snap.controlMode === 'MANUAL';
+    const showControlToggle = isBattleScene && (isManualMode || snap.controlToggleRemainSec > 0);
+    this.controlModeToggleBtn.classList.toggle('is-visible', showControlToggle);
+    this.controlModeToggleBtn.classList.toggle('is-manual', isManualMode);
+    this.controlModeToggleBtn.textContent = isManualMode ? '🕹 수동' : '🤖 자동';
+    if (isBattleScene && isManualMode) {
+      this.joystickBase.classList.add('is-manual-pinned', 'is-visible');
+      this.joystickBase.style.left = '';
+      this.joystickBase.style.top = '';
+    } else {
+      const wasPinned = this.joystickBase.classList.contains('is-manual-pinned');
+      this.joystickBase.classList.remove('is-manual-pinned');
+      if (wasPinned) {
+        this.joystickBase.classList.remove('is-visible');
+      }
+    }
+
     if (snap.selectedMapId !== this.lastSelectedMap) {
       this.lastSelectedMap = snap.selectedMapId;
       this.mapButtons.forEach((btn, id) => {
@@ -978,9 +1208,24 @@ export class ArenaHudOverlay {
       });
     }
 
+    const activeCargo = snap.saveState.selectedCargo ?? snap.selectedCargo ?? 'NONE';
+    if (activeCargo !== this.lastSelectedCargo) {
+      this.lastSelectedCargo = activeCargo;
+      this.cargoButtons.forEach((btn, id) => {
+        btn.classList.toggle('is-active', id === activeCargo);
+      });
+    }
+
     // Live Main Lobby Progress, Active 5-Hero Strip, Enemy Scout & Camp Chest Alert
     const st = snap.saveState.matchStats;
     const squadKey = snap.saveState.activeSquadIds.join(',');
+    this.currentLobbyStage = st.currentStage;
+    this.stagePrevBtn.disabled = st.currentStage <= 1;
+    this.stageNextBtn.disabled = st.currentStage >= FINAL_CAMPAIGN_STAGE;
+    this.stagePickerBtn.textContent =
+      st.currentStage >= FINAL_CAMPAIGN_STAGE
+        ? `Stage Lv.${st.currentStage} ☠ ▾`
+        : `Stage Lv.${st.currentStage} / ${FINAL_CAMPAIGN_STAGE} ▾`;
     this.stageButtons.forEach((btn, lv) => {
       btn.classList.toggle('is-active', lv === st.currentStage);
     });
@@ -1026,21 +1271,26 @@ export class ArenaHudOverlay {
       const coreBadgesHtml = scout.coreElements
         .map((el) => {
           const m = ELEMENT_META[el];
-          return `<span style="color:${m.colorHex}">${m.icon}${m.name}</span>`;
+          return `<span class="arena-scout-core-chip" style="color:${m.colorHex}">${m.icon}${m.name}</span>`;
         })
-        .join('·');
-      const escortText = scout.squadElements
-        .map((el, i) => `${ELEMENT_META[el].icon}${scout.escortNames[i] ?? ELEMENT_META[el].name}`)
-        .join(' · ');
-      const eqTurretEl = ELEMENT_META[TURRET_ELEMENT_MAP[snap.saveState.wagon.equippedTurret]];
+        .join('');
+      const escortChipsHtml = scout.squadElements
+        .map((el, i) => {
+          const m = ELEMENT_META[el];
+          const label = scout.escortNames[i] ?? m.name;
+          return `<span class="arena-scout-mini-chip" title="${label}" style="border-color:${m.colorHex};color:${m.colorHex}">${m.icon}</span>`;
+        })
+        .join('');
+      const traitIcon = scout.stage >= 10 ? '☠ 5원소 보스' : '🛡 코어 링크';
       this.lobbyScoutEl.innerHTML = `
         <div class="arena-scout-header">
           <span class="arena-scout-title">🔭 Lv.${scout.stage} ${scout.leaderName} (${scout.difficultyMult.toFixed(2)}×)</span>
           <span class="arena-scout-leader" style="border-color:${leaderMeta.colorHex};color:${leaderMeta.colorHex}">${coreBadgesHtml}</span>
         </div>
-        <div class="arena-scout-row">링크: <b>${scout.linkName}</b> · 호위: ${escortText}</div>
-        <div class="arena-scout-gimmick">⚡ ${scout.gimmickDesc}</div>
-        <div class="arena-scout-row">내 포탑: <b style="color:${eqTurretEl.colorHex}">${eqTurretEl.icon} ${TURRET_TABLE[turretTypeToId(snap.saveState.wagon.equippedTurret)].name}</b> · <span class="arena-scout-tip">${scout.hint}</span></div>
+        <div class="arena-scout-clue-strip">
+          <span class="arena-scout-trait-pill">${traitIcon}</span>
+          <span class="arena-scout-escort-icons">호위 ${escortChipsHtml}</span>
+        </div>
       `;
     }
 
@@ -1119,7 +1369,10 @@ export class ArenaHudOverlay {
     const turretId = turretTypeToId(snap.equippedTurret);
     const turretName = TURRET_TABLE[turretId].name;
     const turretEl = TURRET_ELEMENT_MAP[snap.equippedTurret];
-    this.turretSubEl.textContent = `${ELEMENT_META[turretEl].icon} ${turretName}`;
+    this.turretBtnEl.classList.toggle('is-cadence-primed', Boolean(snap.primedCadenceLabel));
+    this.turretSubEl.textContent = snap.primedCadenceLabel
+      ? `⚡ ${snap.primedCadenceLabel}`
+      : `${ELEMENT_META[turretEl].icon} ${turretName}`;
 
     if (snap.comboActiveRemainSec > 0) {
       this.btnSynergyCombo.disabled = true;
@@ -1192,7 +1445,6 @@ export class ArenaHudOverlay {
           <div class="lobby-map-objective-box">${spec.objectiveBadge}</div>
           <div class="lobby-map-chips">${chipsHtml}</div>
           <div class="lobby-map-tip">🎯 ${spec.tacticalTip}</div>
-          <div class="lobby-map-turret-hint">🔫 ${spec.recommendedTurretHint}</div>
           <button
             type="button"
             class="lobby-map-pick-btn ${isManuallySelected ? 'is-selected' : ''}"

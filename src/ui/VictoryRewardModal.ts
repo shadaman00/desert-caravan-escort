@@ -34,6 +34,8 @@ export interface VictoryRewardState {
   adAmplified: boolean;
   endingCelebration?: EndingCelebrationState | null;
   defeatDiagnosis?: DefeatDiagnosisState | null;
+  mvpBriefing?: { headline: string; category: string } | null;
+  unlockedTrophyName?: string | null;
 }
 
 export interface VictoryRewardCallbacks {
@@ -60,6 +62,7 @@ export class VictoryRewardModal {
   private readonly defeatDiagHeadlineEl: HTMLElement;
   private readonly defeatDiagDetailEl: HTMLElement;
   private readonly defeatDiagActionBtn: HTMLButtonElement;
+  private readonly mvpBriefingEl: HTMLElement;
   private readonly endingBannerEl: HTMLElement;
   private readonly endingStatsEl: HTMLElement;
   private readonly endingBonusEl: HTMLElement;
@@ -119,6 +122,11 @@ export class VictoryRewardModal {
     defeatDiagBtn.addEventListener('click', onDefeatDiagAction);
     this.cleanups.push(() => defeatDiagBtn.removeEventListener('click', onDefeatDiagAction));
     defeatDiag.append(defeatDiagHeadline, defeatDiagDetail, defeatDiagBtn);
+
+    const mvpBriefing = document.createElement('div');
+    mvpBriefing.className = 'mvp-briefing-box hidden';
+    mvpBriefing.dataset.testid = 'mvp-briefing-box';
+    this.mvpBriefingEl = mvpBriefing;
 
     const endingBanner = document.createElement('div');
     endingBanner.className = 'arena-ending-banner hidden';
@@ -194,7 +202,7 @@ export class VictoryRewardModal {
     });
 
     navActions.append(campBtn, rematchBtn, titleBtn);
-    card.append(title, summary, rewards, bonusNote, defeatDiag, endingBanner, specialRow, navActions);
+    card.append(title, summary, rewards, bonusNote, mvpBriefing, defeatDiag, endingBanner, specialRow, navActions);
     overlay.appendChild(card);
     containerEl.appendChild(overlay);
 
@@ -246,6 +254,14 @@ export class VictoryRewardModal {
       this.rewardsEl.textContent = `정산 보상: 금화 +${state.totalGoldEarned} · 태엽 +${state.totalGearsEarned} · 강철판 +${r.steelPlates} · 교본 +${r.trainingTomes}${chestTxt}`;
     } else {
       this.rewardsEl.textContent = '';
+    }
+
+    if (state.mvpBriefing?.headline) {
+      this.mvpBriefingEl.classList.remove('hidden');
+      const trophyText = state.unlockedTrophyName ? ` · 🏅 훈장 [${state.unlockedTrophyName}] 해금!` : '';
+      this.mvpBriefingEl.textContent = `🏆 결정적 한 수: ${state.mvpBriefing.headline}${trophyText}`;
+    } else {
+      this.mvpBriefingEl.classList.add('hidden');
     }
 
     if (!state.won) {

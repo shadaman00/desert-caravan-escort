@@ -42,27 +42,35 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
 
     await page.goto('/');
     await expect(page.getByTestId('lobby-stage-selector')).toBeVisible();
+    await expect(page.getByTestId('btn-stage-prev')).toBeVisible();
+    await expect(page.getByTestId('btn-stage-picker')).toBeVisible();
+    await expect(page.getByTestId('btn-stage-next')).toBeVisible();
 
+    // Open stage quick-jump popover and confirm Lv.1..Lv.10
+    await page.getByTestId('btn-stage-picker').click();
+    await expect(page.getByTestId('lobby-stage-popover')).toBeVisible();
     for (let lv = 1; lv <= 10; lv++) {
       await expect(page.getByTestId(`btn-stage-${lv}`)).toBeVisible();
     }
+    await page.getByTestId('btn-stage-picker').click();
 
-    // Default Lv.1 check
+    // Default Lv.1 check (icon-centric discovery scout without spoiler hint)
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 1/10 도전');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.1 아포피스 잔재 마차 (1.00×)');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('사막 외피');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('코어 링크');
 
-    // Click Stage 6 -> Dual core Twin Storm Fortress
+    // Pick Stage 6 via quick-jump popover -> Dual core Twin Storm Fortress
+    await page.getByTestId('btn-stage-picker').click();
     await page.getByTestId('btn-stage-6').click();
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 6/10 도전');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.6 쌍두 모래폭풍 요새 (4.95×)');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('풍화 공명');
 
-    // Click Stage 10 -> Primordial Apophis Overlord
+    // Pick Stage 10 -> Primordial Apophis Overlord
+    await page.getByTestId('btn-stage-picker').click();
     await page.getByTestId('btn-stage-10').click();
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 10/10 도전');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.10 태초의 아포피스 오행 패왕차 (11.60×)');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('5인 완전 [태양 오행진]');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('5원소 보스');
 
     // Duplicate formation buttons must stay absent; 3-map guide button opens summary card popover
     await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
@@ -77,19 +85,20 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     await expect(page.getByTestId('btn-map-ARENA_CANYON')).toHaveClass(/is-active/);
     await page.getByTestId('btn-map-AUTO').click();
 
-    // Sole Camp Entry -> Formation Tab opens with Counter Hero highlight + Recommended Turret guide
+    // Sole Camp Entry -> Formation Tab opens in Discovery mode (spoiler guide & counter tags removed)
+    await page.getByTestId('btn-stage-picker').click();
     await page.getByTestId('btn-stage-1').click();
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
-    await expect(page.getByTestId('formation-scout-guide')).toBeVisible();
-    await expect(page.getByTestId('formation-rec-hero-zara')).toBeVisible();
+    await expect(page.getByTestId('formation-scout-guide')).toHaveCount(0);
+    await expect(page.getByTestId('formation-rec-hero-zara')).toHaveCount(0);
 
     // Stage 1 Growth Cap (Lv.2): Lv.1->2 upgrade allowed, Lv.2->3 shows lock badge & disabled button
     await page.getByTestId('camp-tab-wagon').click();
     await page.getByTestId('btn-upgrade-armor').click();
     await expect(page.getByTestId('btn-upgrade-armor')).toBeDisabled();
     await expect(page.getByTestId('btn-upgrade-armor')).toContainText('상한 도달');
-    await expect(page.getByTestId('cap-lock-btn-upgrade-armor')).toContainText('적 마차 Lv.1 격파 시 상한 해금');
+    await expect(page.getByTestId('cap-lock-btn-upgrade-armor')).toContainText('적 Lv.1 격파 해금');
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
@@ -108,6 +117,7 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     await page.goto('/');
 
     // 1. Lv.5 ARENA_TEMPLE (철갑 전갈 중장갑차)
+    await page.getByTestId('btn-stage-picker').click();
     await page.getByTestId('btn-stage-5').click();
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(350);
@@ -126,6 +136,7 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     await expect(page.getByTestId('title-overlay')).toBeVisible();
 
     // 2. Lv.10 Final Boss (태초의 아포피스 오행 패왕차)
+    await page.getByTestId('btn-stage-picker').click();
     await page.getByTestId('btn-stage-10').click();
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(450);

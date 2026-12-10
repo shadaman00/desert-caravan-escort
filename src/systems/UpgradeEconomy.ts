@@ -16,6 +16,10 @@ import {
   type GearRarity,
   type GearSlot,
 } from '@/data/upgradeItemData';
+import {
+  CARGO_GAMBIT_SPECS,
+  type CargoGambitId,
+} from '@/data/tacticalDifferentiatorsData';
 
 export interface MatchRewardSettlement {
   readonly won: boolean;
@@ -138,11 +142,17 @@ export function computeHeroUpgradePreview(
  * Gears_win = 3 + floor(K / 2)
  * Defeat: 35% Gold consolation, 1 gear, 0 items/chests.
  */
+export interface MatchRewardOptions {
+  readonly cargo?: CargoGambitId;
+  readonly playerHpRatio?: number;
+}
+
 export function computeMatchReward(
   stageTier: number,
   winStreak: number,
   won: boolean,
-  bonusMult = 1.0
+  bonusMult = 1.0,
+  options?: MatchRewardOptions
 ): MatchRewardSettlement {
   const k = Math.max(1, Math.floor(stageTier));
   const safeMult = Math.max(0.5, bonusMult);
@@ -162,13 +172,21 @@ export function computeMatchReward(
     };
   }
 
+  const cargoSpec = CARGO_GAMBIT_SPECS[options?.cargo ?? 'NONE'] ?? CARGO_GAMBIT_SPECS.NONE;
   const clampedStreak = Math.max(0, Math.min(5, Math.floor(winStreak)));
   const streakMult = 1 + 0.1 * clampedStreak;
   const baseWinGold = Math.floor((180 + 75 * (k - 1)) * streakMult);
-  const gold = Math.floor(baseWinGold * safeMult);
+  const gold = Math.floor(baseWinGold * safeMult * cargoSpec.victoryGoldMult);
+  const doubleMats =
+    cargoSpec.hpThresholdForDoubleMats !== null &&
+    (options?.playerHpRatio ?? 0) >= cargoSpec.hpThresholdForDoubleMats;
+  const matMult = doubleMats ? cargoSpec.materialMult : 1;
   const baseGears = 3 + Math.floor(k / 2);
-  const gears = Math.max(1, Math.floor(baseGears * (safeMult > 1 ? Math.max(1, safeMult * 0.75) : 1)));
-  const steelPlates = k >= 4 ? 2 : 1;
+  const gears = Math.max(
+    1,
+    Math.floor(baseGears * (safeMult > 1 ? Math.max(1, safeMult * 0.75) : 1) * matMult)
+  );
+  const steelPlates = Math.floor((k >= 4 ? 2 : 1) * matMult);
   const trainingTomes = k >= 3 ? 2 : 1;
   const chestTier: ChestTier = k % 3 === 0 ? 'rare' : 'common';
 

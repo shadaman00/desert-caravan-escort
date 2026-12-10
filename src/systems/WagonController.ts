@@ -306,6 +306,13 @@ export class WagonController {
     this.state.shieldRemainSec = Math.max(this.state.shieldRemainSec, durationSec);
   }
 
+  public shatterShield(): number {
+    const broken = this.state.shieldHp;
+    this.state.shieldHp = 0;
+    this.state.shieldRemainSec = 0;
+    return broken;
+  }
+
   public applyWeakMark(durationSec: number): void {
     if (durationSec <= 0) return;
     this.state.weakMarkRemainSec = Math.max(this.state.weakMarkRemainSec, durationSec);
@@ -595,7 +602,7 @@ export class WagonController {
     const baseSpeed = this.isEnemyWagon
       ? computeEnemyWagonSpeed(this.state.engineLv, terrainMult, dashMult)
       : computeWagonSpeed(this.state.engineLv, terrainMult, dashMult);
-    const maxSpeed = baseSpeed * Math.max(1.0, speedBonusMult);
+    const maxSpeed = baseSpeed * Math.max(0, speedBonusMult);
 
     const targetVx = ux * maxSpeed;
     const targetVy = uy * maxSpeed;

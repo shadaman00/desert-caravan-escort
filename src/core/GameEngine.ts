@@ -10,7 +10,7 @@ import {
   type ArenaMapSpec,
 } from '@/data/arenaMapData';
 import type { AmbienceId, AudioSettingsState, BgmId } from '@/data/audioManifest';
-import { CAMERA_LERP_LAMBDA, MAX_DT_SEC, TURRET_TABLE } from '@/data/masterData';
+import { CAMERA_LERP_LAMBDA, MAX_DT_SEC } from '@/data/masterData';
 import type { MiniGameType } from '@/data/miniGameData';
 import {
   BOSS_SHOCKWAVE_INTERVAL_SEC,
@@ -31,9 +31,15 @@ import {
 import {
   WAGON_TURRET_ORDER,
   createArenaSaveStore,
-  turretTypeToId,
   type WagonTurretType,
 } from '@/data/saveStore';
+import {
+  CARGO_GAMBIT_SPECS,
+  TURRET_CADENCE_SPECS,
+  WAGON_TROPHY_SPECS,
+  type CargoGambitId,
+  type MatchMvpEvent,
+} from '@/data/tacticalDifferentiatorsData';
 import { AssetLoader } from './AssetLoader';
 import { AudioManager } from './AudioManager';
 import { InputManager } from './InputManager';
@@ -63,6 +69,7 @@ import {
   ArenaHudOverlay,
   getTerrainDisplayLabel,
   type AllyHudCardState,
+  type EnemyEscortHudState,
   type EngineScene,
   type HudSnapshot,
 } from '@/ui/ArenaHudOverlay';
@@ -126,6 +133,8 @@ export interface ArenaDebugApi {
     campaignCleared: boolean;
     bestEndlessStage: number;
     autoPilotActive: boolean;
+    controlMode: 'AUTO' | 'MANUAL';
+    controlToggleVisible: boolean;
     tacticalStance: WagonTacticalStance;
     tacticalBriefingVisible: boolean;
     comboGauge: number;
@@ -139,6 +148,15 @@ export interface ArenaDebugApi {
     enemyLinkBreakVulnRemainSec: number;
     highestUnlockedStage: number;
     growthLevelCap: number;
+    selectedCargo: CargoGambitId;
+    primedCadence: string | null;
+    cadenceWindowOpen: boolean;
+    cadenceShotCount: number;
+    terrainReactionCount: number;
+    bossPartActive: boolean;
+    hijackRemainSec: number;
+    enemyEscortsCount: number;
+    mvpHeadline: string | null;
   };
 }
 
@@ -215,9 +233,15 @@ export class GameEngine {
   private readonly enemyInputBuf = { x: 0, y: 0 };
   private readonly playerAutoInputBuf = { x: 0, y: 0 };
   private manualOverrideHoldSec = 0;
+  private manualControlLocked = false;
+  private controlToggleRemainSec = 0;
   private tacticalStance: WagonTacticalStance = 'ESCORT';
   private stanceRingRemainSec = 0;
   private showMinimap = false;
+  private lastMatchMvp: MatchMvpEvent | null = null;
+  private lastUnlockedTrophyName: string | null = null;
+  private cadenceFlashRemainSec = 0;
+  private linkBreakFlashRemainSec = 0;
 
   private readonly allyCardsBuf: AllyHudCardState[] = SUPPORT_ORDER.map((id) => ({
     id,
@@ -227,6 +251,17 @@ export class GameEngine {
     alive: true,
     respawnRemainSec: 0,
     skillFlashActive: false,
+  }));
+
+  private readonly enemyCardsBuf: EnemyEscortHudState[] = Array.from({ length: 4 }, (_, idx) => ({
+    id: `enemy_${idx}`,
+    name: `적 호위 ${idx + 1}`,
+    element: 'SAND',
+    hp: 100,
+    maxHp: 100,
+    alive: true,
+    respawnRemainSec: 0,
+    isCoreLinkUnit: idx === 0,
   }));
 
   private readonly renderFrame: ArenaRenderFrame;
@@ -260,6 +295,11 @@ export class GameEngine {
           this.syncActiveMapFromSelection();
           this.audioManager.playSfx('sfx_manual_lockon');
         },
+        onSelectCargo: (cargo) => {
+          this.saveStore.getState().setSelectedCargo(cargo);
+          this.audioManager.playSfx('sfx_manual_lockon');
+          this.syncHudSnapshot();
+        },
         onSelectStage: (stage) => {
           this.saveStore.getState().setStageTier(stage);
           this.syncActiveMapFromSelection();
@@ -268,6 +308,16 @@ export class GameEngine {
         onCycleTurret: () => this.input.bufferAction('TURRET_CYCLE'),
         onEquipTurret: (turret) => this.equipTurretType(turret),
         onSetStance: (stance) => this.setTacticalStance(stance),
+        onToggleControlMode: () => {
+          this.manualControlLocked = !this.manualControlLocked;
+          this.controlToggleRemainSec = this.manualControlLocked ? 3.0 : 0;
+          if (!this.manualControlLocked) {
+            this.input.clearMovement();
+            this.manualOverrideHoldSec = 0;
+          }
+          this.audioManager.playSfx('sfx_manual_lockon');
+          this.syncHudSnapshot();
+        },
         onActivateFormationCombo: () => {
           if (this.synergySystem.tryActivateFormationCombo(this.playerWagon.getState())) {
             this.audioManager.playSfx('sfx_solar_shield');
@@ -332,6 +382,8 @@ export class GameEngine {
             this.audioManager.playSfx('sfx_manual_lockon');
             this.syncHudSnapshot();
           },
+          onEquipTrophy: (trophy) =>
+            this.handleUpgradeAction(() => this.saveStore.getState().equipWagonTrophy(trophy)),
         },
         miniGame: {
           onClockworkStop: () => {
@@ -383,6 +435,11 @@ export class GameEngine {
     this.input = new InputManager(this.hud.canvas, {
       onPauseToggle: () => this.togglePause(),
       onFullscreenToggle: () => this.handleFullscreenToggle(),
+      onCanvasTouch: () => {
+        if (this.scene === 'MATCH') {
+          this.controlToggleRemainSec = 3.0;
+        }
+      },
     });
     this.input.setLogicalSize(initViewSize.width, initViewSize.height);
     this.input.bindFloatingJoystick(this.hud.canvas, this.hud.joystickBase, this.hud.joystickKnob);
@@ -464,6 +521,8 @@ export class GameEngine {
       hookBannerVariant: null,
       tacticalBriefingText: null,
       tacticalStance: this.tacticalStance,
+      controlMode: 'AUTO',
+      controlToggleRemainSec: 0,
       comboGauge: this.synergySystem.getModifiers().comboGauge,
       comboActiveRemainSec: this.synergySystem.getModifiers().comboActiveRemainSec,
       soloResonanceActive: this.synergySystem.getModifiers().soloResonanceActive,
@@ -475,6 +534,7 @@ export class GameEngine {
       fullscreenActive: this.fullscreenActive,
       showMinimap: this.showMinimap,
       allies: this.allyCardsBuf,
+      enemies: this.enemyCardsBuf,
       fullSynergyActive: this.synergySystem.getModifiers().fullSynergyActive,
       activeSynergyLinks: this.synergySystem.getLinkActiveMap(),
       wuXingResonanceTier: this.synergySystem.getModifiers().wuXingResonanceTier,
@@ -641,7 +701,10 @@ export class GameEngine {
           isBossStage: this.isBossStage,
           campaignCleared: save.matchStats.campaignCleared,
           bestEndlessStage: save.matchStats.bestEndlessStage,
-          autoPilotActive: this.manualOverrideHoldSec <= 0,
+          autoPilotActive: !this.manualControlLocked && this.manualOverrideHoldSec <= 0,
+          controlMode: this.manualControlLocked ? 'MANUAL' : 'AUTO',
+          controlToggleVisible:
+            this.scene === 'MATCH' && (this.manualControlLocked || this.controlToggleRemainSec > 0),
           tacticalStance: this.tacticalStance,
           tacticalBriefingVisible: this.scene === 'MATCH' && Boolean(this.tacticalBriefingText),
           comboGauge: Number(this.synergySystem.getModifiers().comboGauge.toFixed(1)),
@@ -671,6 +734,15 @@ export class GameEngine {
           stanceRingRemainSec: Number(this.stanceRingRemainSec.toFixed(2)),
           showMinimap: this.showMinimap,
           combatTempoScale: COMBAT_TEMPO_SCALE,
+          selectedCargo: save.selectedCargo ?? 'NONE',
+          primedCadence: this.combatSystem.getPrimedCadenceKind(),
+          cadenceWindowOpen: this.combatSystem.getCadenceWindowRemainSec() > 0,
+          cadenceShotCount: this.combatSystem.getCadenceShotCount(),
+          terrainReactionCount: this.combatSystem.getTerrainReactionCount(),
+          bossPartActive: this.combatSystem.getBossDropPart().active,
+          hijackRemainSec: Number(this.combatSystem.getHijackRemainSec().toFixed(2)),
+          enemyEscortsCount: this.squadAI.getUnits().filter((u) => u.team === 'ENEMY').length,
+          mvpHeadline: this.lastMatchMvp?.headline ?? null,
           activeFloatingTexts: this.combatSystem.floatingTextPool.getActiveCount(),
           activeHealOrbs: this.combatSystem.healOrbPool.getActiveCount(),
           activeBlockWaves: this.combatSystem.blockWavePool.getActiveCount(),
@@ -767,6 +839,10 @@ export class GameEngine {
       save.selectedMapId !== 'AUTO' ? getArenaMapById(save.selectedMapId) : getArenaMapByStage(stage);
     this.lastPlayedStage = stage;
     this.lastMatchReward = null;
+    this.lastMatchMvp = null;
+    this.lastUnlockedTrophyName = null;
+    this.cadenceFlashRemainSec = 0;
+    this.linkBreakFlashRemainSec = 0;
     this.totalGoldEarned = 0;
     this.totalGearsEarned = 0;
     this.pendingMiniGameType = null;
@@ -829,14 +905,14 @@ export class GameEngine {
     this.matchElapsedSec = 0;
     this.suddenDeathBgmTriggered = false;
     this.manualOverrideHoldSec = 0;
+    this.manualControlLocked = false;
+    this.controlToggleRemainSec = 0;
     this.tacticalStance = 'ESCORT';
     this.stanceRingRemainSec = 0;
     const enemySpec = getEnemyStageSynergySpec(mapSpec.id, stage);
     const coreMeta = ELEMENT_META[enemySpec.coreElement];
-    const counterMeta = ELEMENT_META[enemySpec.counterElement];
-    const counterTurretName = TURRET_TABLE[turretTypeToId(enemySpec.counterTurret)].name;
     this.tacticalBriefingRemainSec = 2.2;
-    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · [${enemySpec.linkName}] — 추천: ${counterMeta.icon}${counterTurretName} (+38%)`;
+    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · 코어 [${coreMeta.name}] · [${enemySpec.linkName}]`;
     if (stage === 1 && save.matchStats.winsCount === 0) {
       this.openingOverchargeSec = 10.0;
       this.hookBannerRemainSec = 6.0;
@@ -940,6 +1016,15 @@ export class GameEngine {
     if (this.stanceRingRemainSec > 0) {
       this.stanceRingRemainSec = Math.max(0, this.stanceRingRemainSec - dt);
     }
+    if (this.controlToggleRemainSec > 0) {
+      this.controlToggleRemainSec = Math.max(0, this.controlToggleRemainSec - rawDt);
+    }
+    if (this.cadenceFlashRemainSec > 0) {
+      this.cadenceFlashRemainSec = Math.max(0, this.cadenceFlashRemainSec - rawDt);
+    }
+    if (this.linkBreakFlashRemainSec > 0) {
+      this.linkBreakFlashRemainSec = Math.max(0, this.linkBreakFlashRemainSec - rawDt);
+    }
 
     if (!this.suddenDeathBgmTriggered && this.matchElapsedSec >= SUDDEN_DEATH_START_SEC) {
       this.suddenDeathBgmTriggered = true;
@@ -975,6 +1060,7 @@ export class GameEngine {
     if (this.input.consumeAction('TURRET_CYCLE')) {
       const nextTurret = this.saveStore.getState().cycleWagonTurret();
       this.playerWagon.setEquippedTurret(nextTurret);
+      this.combatSystem.onPlayerManualTurretSwitch(nextTurret);
       this.audioManager.playSfx('sfx_turret_switch');
     }
     if (this.input.consumeAction('TURRET_0')) {
@@ -1023,12 +1109,18 @@ export class GameEngine {
     }
 
     // 1. Update Player & Enemy Wagons (Auto-Pilot default + instant manual override, capped speed mult)
-    const effTeamSpeedMult = Math.min(
-      MAX_MOVE_SPEED_MULT,
-      Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult)
-    );
+    const saveBeforeWagon = this.saveStore.getState();
+    const cargoMoveMult =
+      CARGO_GAMBIT_SPECS[saveBeforeWagon.selectedCargo ?? 'NONE']?.moveSpeedMult ?? 1.0;
+    const effTeamSpeedMult =
+      Math.min(
+        MAX_MOVE_SPEED_MULT,
+        Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult)
+      ) * cargoMoveMult;
     const hasManualInput = Math.hypot(mv.x, mv.y) > 0.08;
-    if (hasManualInput) {
+    if (this.manualControlLocked) {
+      this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
+    } else if (hasManualInput) {
       this.manualOverrideHoldSec = 0.35;
       this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
     } else if (this.manualOverrideHoldSec > 0) {
@@ -1072,7 +1164,7 @@ export class GameEngine {
       this.enemyInputBuf.x,
       this.enemyInputBuf.y,
       this.mapSystem,
-      Math.min(MAX_MOVE_SPEED_MULT, synMods.enemyMoveSpeedMult)
+      this.combatSystem.isEnemyRooted() ? 0 : Math.min(MAX_MOVE_SPEED_MULT, synMods.enemyMoveSpeedMult)
     );
 
     const wState = this.playerWagon.getState();
@@ -1109,8 +1201,16 @@ export class GameEngine {
       synergySystem: this.synergySystem,
       kasimAtkMult,
       playerFireRateMult: this.openingOverchargeSec > 0 ? 1.2 : 1.0,
+      selectedCargo: save.selectedCargo ?? 'NONE',
     };
     this.combatSystem.update(dt, combatCtx);
+    const frameEv = this.combatSystem.getFrameEvents();
+    if (frameEv.cadenceShotFired) {
+      this.cadenceFlashRemainSec = 0.75;
+    }
+    if (frameEv.enemyLinkBroken) {
+      this.linkBreakFlashRemainSec = 0.85;
+    }
     if (this.isBossStage) {
       this.bossShockwaveCdSec -= dt;
       if (this.bossShockwaveCdSec <= 0) {
@@ -1195,16 +1295,23 @@ export class GameEngine {
     );
     if (outcome !== 'ONGOING') {
       const won = outcome === 'MATCH_VICTORY';
-      const harunBonusMult =
-        won && this.saveStore.getState().activeSquadIds.includes('harun') ? 1.15 : 1.0;
-      const reward = this.saveStore
-        .getState()
-        .settleMatchReward(won, harunBonusMult, this.lastPlayedStage);
+      const saveNow = this.saveStore.getState();
+      const pwEnd = this.playerWagon.getState();
+      const playerHpRatio = pwEnd.maxHp > 0 ? pwEnd.hp / pwEnd.maxHp : 0;
+      const harunBonusMult = won && saveNow.activeSquadIds.includes('harun') ? 1.15 : 1.0;
+      const reward = saveNow.settleMatchReward(won, harunBonusMult, this.lastPlayedStage, {
+        cargo: saveNow.selectedCargo ?? 'NONE',
+        playerHpRatio,
+      });
       this.lastMatchReward = reward;
+      this.lastMatchMvp = this.combatSystem.getMvpEvent();
       this.totalGoldEarned = reward.gold;
       this.totalGearsEarned = reward.gears;
 
       if (won) {
+        const unlockedNow = saveNow.unlockTrophiesForStage(this.lastPlayedStage);
+        this.lastUnlockedTrophyName =
+          unlockedNow.length > 0 ? WAGON_TROPHY_SPECS[unlockedNow[0]].name : null;
         const postSave = this.saveStore.getState();
         if (this.lastPlayedStage >= FINAL_CAMPAIGN_STAGE) {
           const clearRes = postSave.recordCampaignClear(this.lastPlayedStage);
@@ -1262,6 +1369,9 @@ export class GameEngine {
   private equipTurretType(target: WagonTurretType): void {
     if (this.saveStore.getState().equipWagonTurret(target)) {
       this.playerWagon.setEquippedTurret(target);
+      if (this.scene === 'MATCH') {
+        this.combatSystem.onPlayerManualTurretSwitch(target);
+      }
       this.audioManager.playSfx('sfx_turret_switch');
       this.syncHudSnapshot();
     }
@@ -1293,19 +1403,33 @@ export class GameEngine {
     const suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
 
     const units = this.squadAI.getUnits();
+    const synModsNow = this.synergySystem.getModifiers();
     let cardIdx = 0;
-    for (let i = 0; i < units.length && cardIdx < this.allyCardsBuf.length; i++) {
+    let enemyCardIdx = 0;
+    for (let i = 0; i < units.length; i++) {
       const u = units[i];
-      if (u.team !== 'PLAYER') continue;
-      const card = this.allyCardsBuf[cardIdx];
-      card.id = u.charId;
-      card.name = u.name;
-      card.hp = u.hp;
-      card.maxHp = u.maxHp;
-      card.alive = u.alive;
-      card.respawnRemainSec = u.respawnTimerSec;
-      card.skillFlashActive = u.skillFlashRemainSec > 0;
-      cardIdx += 1;
+      if (u.team === 'PLAYER' && cardIdx < this.allyCardsBuf.length) {
+        const card = this.allyCardsBuf[cardIdx];
+        card.id = u.charId;
+        card.name = u.name;
+        card.hp = u.hp;
+        card.maxHp = u.maxHp;
+        card.alive = u.alive;
+        card.respawnRemainSec = u.respawnTimerSec;
+        card.skillFlashActive = u.skillFlashRemainSec > 0;
+        cardIdx += 1;
+      } else if (u.team === 'ENEMY' && enemyCardIdx < this.enemyCardsBuf.length) {
+        const eCard = this.enemyCardsBuf[enemyCardIdx];
+        eCard.id = u.id;
+        eCard.name = u.name;
+        eCard.element = u.element;
+        eCard.hp = u.hp;
+        eCard.maxHp = u.maxHp;
+        eCard.alive = u.alive;
+        eCard.respawnRemainSec = u.respawnTimerSec;
+        eCard.isCoreLinkUnit = u.id === synModsNow.enemyCoreSupportUnitId;
+        enemyCardIdx += 1;
+      }
     }
 
     const displayStage =
@@ -1339,9 +1463,14 @@ export class GameEngine {
     this.hudSnapshot.hookBannerVariant = this.hookBannerVariant;
     this.hudSnapshot.tacticalBriefingText = this.tacticalBriefingText;
     this.hudSnapshot.tacticalStance = this.tacticalStance;
+    this.hudSnapshot.controlMode = this.manualControlLocked ? 'MANUAL' : 'AUTO';
+    this.hudSnapshot.controlToggleRemainSec = this.controlToggleRemainSec;
+    this.hudSnapshot.selectedCargo = save.selectedCargo ?? 'NONE';
+    const primedKind = this.combatSystem.getPrimedCadenceKind();
+    this.hudSnapshot.primedCadenceLabel = primedKind ? TURRET_CADENCE_SPECS[primedKind].name : null;
+    this.hudSnapshot.hijackRemainSec = this.combatSystem.getHijackRemainSec();
     this.hudSnapshot.fullscreenActive = this.fullscreenActive;
     this.hudSnapshot.showMinimap = this.showMinimap;
-    const synModsNow = this.synergySystem.getModifiers();
     this.hudSnapshot.comboGauge = synModsNow.comboGauge;
     this.hudSnapshot.comboActiveRemainSec = synModsNow.comboActiveRemainSec;
     this.hudSnapshot.soloResonanceActive = synModsNow.soloResonanceActive;
@@ -1373,16 +1502,15 @@ export class GameEngine {
       const hasCounterStrategy = turretCounter || resonanceCounter;
 
       if (!hasFullWuXing || !hasCounterStrategy) {
-        const scenarioInfo = getStageScenarioSpec(this.lastPlayedStage);
-        const scoutInfo = getEnemyStageSynergySpec(mapSpec.id, this.lastPlayedStage);
-        const recCounterMeta = ELEMENT_META[scoutInfo.counterElement];
-        const recTurretName = TURRET_TABLE[turretTypeToId(scenarioInfo.recommendedTurret)].name;
+        const coreLabels = synModsNow.enemyCoreElements
+          .map((el) => ELEMENT_META[el].name)
+          .join('·');
         const detailText = !hasCounterStrategy
-          ? `상극 약점 미적용 — [${recCounterMeta.name}] 영웅 또는 ${recTurretName} 편성 시 피해량 +38%!`
-          : '5원소 완전 상생(5/5)이 비어 있어 효율이 저하되었습니다. 편성에서 5속성을 맞춰 보세요.';
+          ? `적 마차 [${coreLabels}] 코어 방어력이 높았습니다 · 오행도 '상극 보기'에서 유리한 상극 속성을 탐색해 보세요.`
+          : '5원소 완전 상생(5/5)이 비어 있어 효율이 저하되었습니다 · 편성에서 5속성 균형을 맞춰 보세요.';
         defeatDiagnosis = {
           tier: 'STRATEGY_MISSING',
-          headline: '1차 진단: 상생·상극 전략 미충족',
+          headline: '1차 단서: 오행 상생·상극 조합 탐색',
           detail: detailText,
           actionLabel: '출전 편성 바로가기',
         };
@@ -1417,6 +1545,8 @@ export class GameEngine {
       adAmplified: this.adAmplified,
       endingCelebration: this.endingCelebration,
       defeatDiagnosis,
+      mvpBriefing: this.lastMatchMvp,
+      unlockedTrophyName: this.lastUnlockedTrophyName,
     };
     this.hudSnapshot.miniGameState = this.miniGameManager.getState();
     this.hudSnapshot.saveState = save;
@@ -1484,8 +1614,13 @@ export class GameEngine {
     this.renderFrame.suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
     this.renderFrame.isBossStage = this.isBossStage;
     this.renderFrame.showMinimap = this.showMinimap;
+    const save = this.saveStore.getState();
     this.renderFrame.tacticalStance = this.tacticalStance;
     this.renderFrame.stanceRingRemainSec = this.stanceRingRemainSec;
+    this.renderFrame.selectedCargo = save.selectedCargo ?? 'NONE';
+    this.renderFrame.equippedTrophy = save.equippedTrophy ?? 'NONE';
+    this.renderFrame.cadenceFlashRemainSec = this.cadenceFlashRemainSec;
+    this.renderFrame.linkBreakFlashRemainSec = this.linkBreakFlashRemainSec;
 
     this.renderer.render(this.renderFrame);
   }

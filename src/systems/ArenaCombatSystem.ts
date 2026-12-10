@@ -32,6 +32,19 @@ import {
   type TeamSide,
 } from '@/data/rosterSynergyData';
 import type { WagonTurretType } from '@/data/saveStore';
+import {
+  CARGO_GAMBIT_SPECS,
+  TERRAIN_REACTION_SPECS,
+  TURRET_CADENCE_COOLDOWN_SEC,
+  TURRET_CADENCE_SPECS,
+  TURRET_CADENCE_WINDOW_SEC,
+  computeMatchMvpHeadline,
+  evaluateTurretCadence,
+  type CargoGambitId,
+  type MatchMvpEvent,
+  type TerrainReactionKind,
+  type TurretCadenceKind,
+} from '@/data/tacticalDifferentiatorsData';
 import { ObjectPool, type Poolable } from '@/core/ObjectPool';
 import { ArenaMapSystem } from './ArenaMapSystem';
 import {
@@ -71,6 +84,7 @@ export interface ArenaProjectile extends Poolable {
   splashRadius: number;
   blocksOnObstacle: boolean;
   appliesWeakMark: boolean;
+  cadenceKind: TurretCadenceKind | null;
   lifeSec: number;
   colorHex: string;
 }
@@ -86,7 +100,10 @@ export type AoeKind =
   | 'CHILL_FIELD'
   | 'SOLAR_BEAM_LINE'
   | 'VORTEX_ZONE'
-  | 'SEISMIC_LINE';
+  | 'SEISMIC_LINE'
+  | 'STEAM_SMOKE'
+  | 'GLASSIFIED_TRAP'
+  | 'SAND_VORTEX';
 
 export interface ArenaAoeEffect extends Poolable {
   kind: AoeKind;
@@ -151,6 +168,19 @@ export interface CombatFrameEvents {
   enemyLinkBroken: boolean;
   pairSkillTriggered: boolean;
   comboActivated: boolean;
+  terrainReactionTriggered: boolean;
+  cadenceShotFired: boolean;
+  bossPartDropped: boolean;
+  bossPartHijacked: boolean;
+  shieldShatteredByPowder: boolean;
+}
+
+export interface BossDropPartState {
+  active: boolean;
+  x: number;
+  y: number;
+  remainSec: number;
+  patternKind: 'FLAME_WAVE' | 'SHOCK_RING';
 }
 
 export interface DamageFormulaInput {
@@ -205,6 +235,7 @@ function createProjectile(): ArenaProjectile {
     splashRadius: 0,
     blocksOnObstacle: true,
     appliesWeakMark: false,
+    cadenceKind: null,
     lifeSec: 0,
     colorHex: '#facc15',
   };
@@ -216,6 +247,7 @@ function resetProjectile(p: ArenaProjectile): void {
   p.lifeSec = 0;
   p.splashRadius = 0;
   p.appliesWeakMark = false;
+  p.cadenceKind = null;
 }
 
 function createAoeEffect(): ArenaAoeEffect {
@@ -318,6 +350,7 @@ export interface CombatStepContext {
   kasimAtkMult?: number;
   playerSynergyMult?: number;
   playerFireRateMult?: number;
+  selectedCargo?: CargoGambitId;
 }
 
 /**
@@ -359,6 +392,11 @@ export class ArenaCombatSystem {
     enemyLinkBroken: false,
     pairSkillTriggered: false,
     comboActivated: false,
+    terrainReactionTriggered: false,
+    cadenceShotFired: false,
+    bossPartDropped: false,
+    bossPartHijacked: false,
+    shieldShatteredByPowder: false,
   };
 
   private playerTurretCdSec = 0.2;
@@ -379,6 +417,34 @@ export class ArenaCombatSystem {
   private playerWagonBatchTimerSec = 0;
   private enemyWagonBatchDmg = 0;
   private enemyWagonBatchTimerSec = 0;
+
+  // Phase 2 v4.0 Tactical Differentiator States (Zero-GC pre-allocated)
+  private steamSmokeCdSec = 0;
+  private glassTrapCdSec = 0;
+  private sandVortexCdSec = 0;
+  private enemyRootRemainSec = 0;
+  private enemyMoltenDefShredRemainSec = 0;
+  private lastPlayerTurretFired: WagonTurretType | null = null;
+  private cadenceWindowRemainSec = 0;
+  private cadenceCooldownSec = 0;
+  private primedCadenceKind: TurretCadenceKind | null = null;
+  private hijackBuffRemainSec = 0;
+  private hijackPulseCdSec = 0;
+  private readonly bossDropPart: BossDropPartState = {
+    active: false,
+    x: 0,
+    y: 0,
+    remainSec: 0,
+    patternKind: 'FLAME_WAVE',
+  };
+  private mvpLinkBreakerName: string | null = null;
+  private mvpLinkBreakSec: number | null = null;
+  private mvpTerrainReactionCount = 0;
+  private mvpLastTerrainLabel: string | null = null;
+  private mvpCadenceShotCount = 0;
+  private mvpBossPartHijackCount = 0;
+  private mvpShieldShatteredByPowder = false;
+  private readonly mvpHeroDamage = new Map<string, number>();
 
   public reset(): void {
     this.projectilePool.releaseAll();
@@ -404,7 +470,95 @@ export class ArenaCombatSystem {
     this.playerWagonBatchTimerSec = 0;
     this.enemyWagonBatchDmg = 0;
     this.enemyWagonBatchTimerSec = 0;
+    this.steamSmokeCdSec = 0;
+    this.glassTrapCdSec = 0;
+    this.sandVortexCdSec = 0;
+    this.enemyRootRemainSec = 0;
+    this.enemyMoltenDefShredRemainSec = 0;
+    this.lastPlayerTurretFired = null;
+    this.cadenceWindowRemainSec = 0;
+    this.cadenceCooldownSec = 0;
+    this.primedCadenceKind = null;
+    this.hijackBuffRemainSec = 0;
+    this.hijackPulseCdSec = 0;
+    this.bossDropPart.active = false;
+    this.bossDropPart.remainSec = 0;
+    this.mvpLinkBreakerName = null;
+    this.mvpLinkBreakSec = null;
+    this.mvpTerrainReactionCount = 0;
+    this.mvpLastTerrainLabel = null;
+    this.mvpCadenceShotCount = 0;
+    this.mvpBossPartHijackCount = 0;
+    this.mvpShieldShatteredByPowder = false;
+    this.mvpHeroDamage.clear();
     this.clearEvents();
+  }
+
+  public onPlayerManualTurretSwitch(nextTurret: WagonTurretType): TurretCadenceKind | null {
+    if (this.cadenceCooldownSec > 0 || this.cadenceWindowRemainSec <= 0) {
+      return null;
+    }
+    const spec = evaluateTurretCadence(this.lastPlayerTurretFired, nextTurret);
+    if (!spec) {
+      return null;
+    }
+    this.primedCadenceKind = spec.kind;
+    this.playerTurretCdSec = Math.min(this.playerTurretCdSec, 0.08);
+    return spec.kind;
+  }
+
+  public getPrimedCadenceKind(): TurretCadenceKind | null {
+    return this.primedCadenceKind;
+  }
+
+  public getCadenceCooldownSec(): number {
+    return this.cadenceCooldownSec;
+  }
+
+  public getCadenceWindowRemainSec(): number {
+    return this.cadenceWindowRemainSec;
+  }
+
+  public isEnemyRooted(): boolean {
+    return this.enemyRootRemainSec > 0;
+  }
+
+  public getBossDropPart(): Readonly<BossDropPartState> {
+    return this.bossDropPart;
+  }
+
+  public getHijackRemainSec(): number {
+    return this.hijackBuffRemainSec;
+  }
+
+  public getTerrainReactionCount(): number {
+    return this.mvpTerrainReactionCount;
+  }
+
+  public getCadenceShotCount(): number {
+    return this.mvpCadenceShotCount;
+  }
+
+  public getMvpEvent(): MatchMvpEvent {
+    let topDamagerName: string | null = null;
+    let topDamageAmount = 0;
+    this.mvpHeroDamage.forEach((dmg, name) => {
+      if (dmg > topDamageAmount) {
+        topDamageAmount = dmg;
+        topDamagerName = name;
+      }
+    });
+    return computeMatchMvpHeadline({
+      linkBreakerName: this.mvpLinkBreakerName,
+      linkBreakSec: this.mvpLinkBreakSec,
+      terrainReactionCount: this.mvpTerrainReactionCount,
+      lastTerrainLabel: this.mvpLastTerrainLabel,
+      cadenceShotCount: this.mvpCadenceShotCount,
+      bossPartHijackCount: this.mvpBossPartHijackCount,
+      shieldShatteredByPowder: this.mvpShieldShatteredByPowder,
+      topDamagerName,
+      topDamageAmount,
+    });
   }
 
   public getManualLockTargetId(): string | null {
@@ -432,6 +586,11 @@ export class ArenaCombatSystem {
     this.events.enemyLinkBroken = false;
     this.events.pairSkillTriggered = false;
     this.events.comboActivated = false;
+    this.events.terrainReactionTriggered = false;
+    this.events.cadenceShotFired = false;
+    this.events.bossPartDropped = false;
+    this.events.bossPartHijacked = false;
+    this.events.shieldShatteredByPowder = false;
   }
 
   public selectManualTargetAtWorld(
@@ -485,12 +644,28 @@ export class ArenaCombatSystem {
       }
     }
 
-    // Decay dash collision immunity map
+    // Decay dash collision immunity & v4.0 tactical cooldowns
     this.dashHitImmunity.forEach((rem, key) => {
       const next = rem - dtSec;
       if (next <= 0) this.dashHitImmunity.delete(key);
       else this.dashHitImmunity.set(key, next);
     });
+    if (this.steamSmokeCdSec > 0) this.steamSmokeCdSec = Math.max(0, this.steamSmokeCdSec - dtSec);
+    if (this.glassTrapCdSec > 0) this.glassTrapCdSec = Math.max(0, this.glassTrapCdSec - dtSec);
+    if (this.sandVortexCdSec > 0) this.sandVortexCdSec = Math.max(0, this.sandVortexCdSec - dtSec);
+    if (this.enemyRootRemainSec > 0) {
+      this.enemyRootRemainSec = Math.max(0, this.enemyRootRemainSec - dtSec);
+    }
+    if (this.enemyMoltenDefShredRemainSec > 0) {
+      this.enemyMoltenDefShredRemainSec = Math.max(0, this.enemyMoltenDefShredRemainSec - dtSec);
+    }
+    if (this.cadenceWindowRemainSec > 0) {
+      this.cadenceWindowRemainSec = Math.max(0, this.cadenceWindowRemainSec - dtSec);
+    }
+    if (this.cadenceCooldownSec > 0) {
+      this.cadenceCooldownSec = Math.max(0, this.cadenceCooldownSec - dtSec);
+    }
+    this.updateBossDropAndHijack(dtSec, ctx, suddenDeathActive);
 
     // 1. Player & Enemy Wagon Turret Auto-Fire
     const synMods = ctx.synergySystem?.getModifiers();
@@ -666,12 +841,35 @@ export class ArenaCombatSystem {
         enemyShieldAtkMult *
         (1 + (scenarioSpec.difficultyMult - 1) * 0.16)
       : 1.0;
+    const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'] ?? CARGO_GAMBIT_SPECS.NONE;
     const enemyScale = !isPlayer
       ? Math.max(ENDGAME_BASE_TURRET_SCALE, getEnemyTurretAtkScale(Math.min(10, ctx.stage)))
       : 1.0;
-    const atkScaled = isPlayer
+    let atkScaled = isPlayer
       ? atkRaw * kasimMult * soloKasimMult
-      : atkRaw * enemyScale * enemyLinkAtkMult;
+      : atkRaw * enemyScale * enemyLinkAtkMult * cargoSpec.enemyAtkMult;
+
+    let activeCadence: TurretCadenceKind | null = null;
+    if (isPlayer) {
+      this.lastPlayerTurretFired = shooterWagon.equippedTurret;
+      this.cadenceWindowRemainSec = TURRET_CADENCE_WINDOW_SEC;
+      if (this.primedCadenceKind) {
+        activeCadence = this.primedCadenceKind;
+        const cSpec = TURRET_CADENCE_SPECS[activeCadence];
+        atkScaled *= cSpec.damageMult;
+        this.primedCadenceKind = null;
+        this.cadenceCooldownSec = TURRET_CADENCE_COOLDOWN_SEC;
+        this.mvpCadenceShotCount += 1;
+        this.events.cadenceShotFired = true;
+        this.spawnFloatingText(
+          shooterWagon.x,
+          shooterWagon.y - 54,
+          `⚡ ${cSpec.name}!`,
+          cSpec.colorHex,
+          true
+        );
+      }
+    }
 
     const proj = this.projectilePool.acquire();
     if (!proj) return;
@@ -710,8 +908,9 @@ export class ArenaCombatSystem {
     proj.splashRadius = spec.splashRadius;
     proj.blocksOnObstacle = spec.blocksOnObstacle;
     proj.appliesWeakMark = false;
+    proj.cadenceKind = activeCadence;
     proj.lifeSec = (spec.rangePx + 60) / spec.projSpeed;
-    proj.colorHex = spec.colorHex;
+    proj.colorHex = activeCadence ? TURRET_CADENCE_SPECS[activeCadence].colorHex : spec.colorHex;
 
     if (isPlayer) {
       this.playerTurretCdSec = spec.cooldownSec;
@@ -763,6 +962,20 @@ export class ArenaCombatSystem {
         const dmg = 45 * (suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0);
         this.damageWagon(enemyWagon, dmg, false, 'ENEMY', ctx);
         this.events.dashKnockback = true;
+        const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'];
+        if (cargoSpec?.dashShattersBossShield) {
+          const brokenShield = enemyWagon.shatterShield();
+          const brokeLink = ctx.synergySystem?.forceBreakEnemyLink() ?? false;
+          if (brokenShield > 0 || brokeLink) {
+            this.events.shieldShatteredByPowder = true;
+            this.mvpShieldShatteredByPowder = true;
+            this.spawnFloatingText(ew.x, ew.y - 64, '💣 화약통 실드 분쇄!', '#f97316', true);
+            if (brokeLink) {
+              this.events.enemyLinkBroken = true;
+              this.spawnBossDropPart(ctx);
+            }
+          }
+        }
       }
     }
   }
@@ -972,6 +1185,12 @@ export class ArenaCombatSystem {
           Math.max(8, Math.round(u.atk * 0.65 * synergyMult * skillDmgMult)),
           '#9333ea'
         );
+        if (u.team === 'PLAYER') {
+          const obj = ctx.mapSystem.getMapSpec().centralObjective;
+          if (Math.hypot(tx - obj.x, ty - obj.y) <= obj.radius + 75) {
+            this.tryTriggerTerrainReaction('SAND_VORTEX', obj.x, obj.y, ctx);
+          }
+        }
         return;
       }
 
@@ -1336,9 +1555,20 @@ export class ArenaCombatSystem {
         Math.abs(p.x - targetWagon.x) <= halfW &&
         Math.abs(p.y - targetWagon.y) <= halfH
       ) {
+        if (targetTeam === 'PLAYER' && this.isPointCoveredBySteamSmoke(targetWagon.x, targetWagon.y) && Math.random() < 0.55) {
+          this.spawnFloatingText(targetWagon.x, targetWagon.y - 38, '연막 회피!', '#e2e8f0', false);
+          this.projectilePool.release(p);
+          return;
+        }
         if (p.splashRadius > 0) {
           this.triggerSplash(p, ctx, suddenDeathActive);
         } else {
+          if (p.team === 'PLAYER' && p.cadenceKind === 'MOLTEN_SHELL') {
+            this.enemyMoltenDefShredRemainSec = Math.max(this.enemyMoltenDefShredRemainSec, 5.0);
+          }
+          if (p.team === 'PLAYER' && p.kind === 'LASER' && ctx.mapSystem.getTerrainZoneAt(p.x, p.y) === 'WATER_STREAM') {
+            this.tryTriggerTerrainReaction('STEAM_SMOKE', p.x, p.y, ctx);
+          }
           const isSeraWeakCrit = p.kind === 'SERA_ARROW' && targetWagon.weakMarkRemainSec > 0;
           const seraBonusCrit = isSeraWeakCrit ? seraCritVal : p.critMult;
           const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
@@ -1346,10 +1576,15 @@ export class ArenaCombatSystem {
             targetTeam === 'ENEMY'
               ? synMods?.enemyCoreElements ?? getStageEnemyScout(ctx.stage).coreElements
               : [TURRET_ELEMENT_MAP[ctx.playerWagon.getState().equippedTurret]];
+          const moltenShred = targetTeam === 'ENEMY' && this.enemyMoltenDefShredRemainSec > 0 ? 0.2 : 0;
           const enemyDefMult =
-            targetTeam === 'ENEMY' && synMods
+            targetTeam === 'ENEMY'
               ? 1 -
-                Math.min(0.65, synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction)
+                Math.min(
+                  0.7,
+                  (synMods ? synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction : 0) +
+                    moltenShred
+                )
               : 1.0;
           const baseCounterMult =
             targetTeam === 'ENEMY'
@@ -1411,19 +1646,32 @@ export class ArenaCombatSystem {
         if (!u.alive || u.team !== targetTeam) continue;
         const hitR = u.radius + p.radius;
         if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 <= hitR * hitR) {
+          if (targetTeam === 'PLAYER' && this.isPointCoveredBySteamSmoke(u.x, u.y) && Math.random() < 0.55) {
+            this.spawnFloatingText(u.x, u.y - 22, '회피!', '#e2e8f0', false);
+            this.projectilePool.release(p);
+            return;
+          }
           if (p.splashRadius > 0) {
             this.triggerSplash(p, ctx, suddenDeathActive);
           } else {
+            if (p.team === 'PLAYER' && p.kind === 'LASER' && ctx.mapSystem.getTerrainZoneAt(u.x, u.y) === 'WATER_STREAM') {
+              this.tryTriggerTerrainReaction('STEAM_SMOKE', u.x, u.y, ctx);
+            }
+            if (p.team === 'PLAYER' && p.cadenceKind === 'MOLTEN_SHELL') {
+              this.enemyMoltenDefShredRemainSec = Math.max(this.enemyMoltenDefShredRemainSec, 5.0);
+            }
             const isSeraWeakCrit = p.kind === 'SERA_ARROW' && u.weakMarkRemainSec > 0;
             const seraCrit = isSeraWeakCrit ? seraCritVal : p.critMult;
             const seraPen = isSeraWeakCrit ? seraPenVal : p.armorPen;
+            const moltenShred = targetTeam === 'ENEMY' && this.enemyMoltenDefShredRemainSec > 0 ? 0.2 : 0;
             const targetDefEff =
               (u.id === 'player_tarek' && synMods ? u.def * synMods.tarekDefBonusMult : u.def) *
-              (targetTeam === 'ENEMY' && synMods
+              (targetTeam === 'ENEMY'
                 ? 1 -
                   Math.min(
-                    0.65,
-                    synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction
+                    0.7,
+                    (synMods ? synMods.comboEnemyDefReduction + synMods.enemyLinkBreakDefReduction : 0) +
+                      moltenShred
                   )
                 : 1.0);
             const baseCounterMult = computeElementCounterMult(p.element, u.element);
@@ -1494,6 +1742,12 @@ export class ArenaCombatSystem {
       0,
       p.kind === 'ZARA_ORB' ? '#9333ea' : '#f97316'
     );
+    if (p.team === 'PLAYER' && p.cadenceKind === 'MOLTEN_SHELL') {
+      this.enemyMoltenDefShredRemainSec = Math.max(this.enemyMoltenDefShredRemainSec, 5.0);
+    }
+    if (p.team === 'PLAYER' && p.kind === 'MORTAR' && ctx.mapSystem.getTerrainZoneAt(p.x, p.y) === 'QUICKSAND') {
+      this.tryTriggerTerrainReaction('GLASSIFIED_TRAP', p.x, p.y, ctx);
+    }
 
     const rSq = p.splashRadius * p.splashRadius;
     const synMods = ctx.synergySystem?.getModifiers();
@@ -1588,6 +1842,25 @@ export class ArenaCombatSystem {
       a.remainSec -= dtSec;
       if (a.remainSec <= 0) {
         this.aoePool.release(a);
+        return;
+      }
+
+      if (a.kind === 'SAND_VORTEX') {
+        const pullR = a.radius + 30;
+        const pullRSq = pullR * pullR;
+        const speed = TERRAIN_REACTION_SPECS.SAND_VORTEX.pullSpeedPx;
+        for (let i = 0; i < units.length; i++) {
+          const u = units[i];
+          if (!u.alive || u.team !== 'ENEMY') continue;
+          const dx = a.x - u.x;
+          const dy = a.y - u.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 16 && dSq <= pullRSq) {
+            const d = Math.sqrt(dSq);
+            u.x += (dx / d) * speed * dtSec;
+            u.y += (dy / d) * speed * dtSec;
+          }
+        }
         return;
       }
 
@@ -1728,8 +2001,11 @@ export class ArenaCombatSystem {
 
         if (u.team === 'ENEMY' && ctx.synergySystem?.onEnemyUnitKilled(u.id)) {
           this.events.enemyLinkBroken = true;
+          this.mvpLinkBreakerName = fromTurret ? '주포 일격' : '아군 호위대';
+          this.mvpLinkBreakSec = ctx.matchElapsedSec;
+          this.spawnBossDropPart(ctx);
           const ew = ctx.enemyWagon.getState();
-          this.spawnFloatingText(ew.x, ew.y - 68, '상생 차단! DEF -25% (6s)', '#38bdf8', true);
+          this.spawnFloatingText(ew.x, ew.y - 68, '상생 차단! 부품 낙하!', '#38bdf8', true);
         }
       }
     }
@@ -1769,6 +2045,10 @@ export class ArenaCombatSystem {
     if (ctx.synergySystem) {
       const mods = ctx.synergySystem.getModifiers();
       if (targetTeam === 'PLAYER') {
+        const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'];
+        if (cargoSpec && cargoSpec.playerDamageTakenMult !== 1.0) {
+          effectiveDamage = Math.max(1, Math.round(effectiveDamage * cargoSpec.playerDamageTakenMult));
+        }
         const totalDr = Math.min(0.25, mods.wuXingDmgReduction);
         if (totalDr > 0) {
           effectiveDamage = Math.max(1, Math.floor(effectiveDamage * (1 - totalDr)));
@@ -1827,6 +2107,10 @@ export class ArenaCombatSystem {
     wagon.takeDamage(effectiveDamage);
     const afterHp = wagon.getState().hp;
     const dealt = Math.max(1, Math.round(beforeHp - afterHp));
+    if (targetTeam === 'ENEMY') {
+      const trackerKey = meleeAttackerUnit ? meleeAttackerUnit.name : '카심';
+      this.mvpHeroDamage.set(trackerKey, (this.mvpHeroDamage.get(trackerKey) ?? 0) + dealt);
+    }
     this.events.wagonHit = true;
     if (isCrit || isCounterWeakness) this.events.critHit = true;
     if (targetTeam === 'ENEMY' && isCounterWeakness) {
@@ -2427,6 +2711,119 @@ export class ArenaCombatSystem {
         u.slowRemainSec = Math.max(u.slowRemainSec, 1.5);
       }
     }
+  }
+
+  private tryTriggerTerrainReaction(
+    kind: TerrainReactionKind,
+    x: number,
+    y: number,
+    ctx: CombatStepContext
+  ): void {
+    const spec = TERRAIN_REACTION_SPECS[kind];
+    if (kind === 'STEAM_SMOKE') {
+      if (this.steamSmokeCdSec > 0) return;
+      this.steamSmokeCdSec = 5.0;
+    } else if (kind === 'GLASSIFIED_TRAP') {
+      if (this.glassTrapCdSec > 0) return;
+      this.glassTrapCdSec = 6.0;
+      const ew = ctx.enemyWagon.getState();
+      if (Math.hypot(ew.x - x, ew.y - y) <= spec.radiusPx + 70) {
+        this.enemyRootRemainSec = Math.max(this.enemyRootRemainSec, spec.rootDurationSec);
+      }
+      const units = ctx.squadAI.getMutableUnits();
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i];
+        if (u.alive && u.team === 'ENEMY' && Math.hypot(u.x - x, u.y - y) <= spec.radiusPx) {
+          u.stunRemainSec = Math.max(u.stunRemainSec, spec.rootDurationSec);
+        }
+      }
+    } else if (kind === 'SAND_VORTEX') {
+      if (this.sandVortexCdSec > 0) return;
+      this.sandVortexCdSec = 6.0;
+    }
+
+    this.spawnAoeEffect(kind, 'PLAYER', 'WIND', x, y, spec.radiusPx, spec.durationSec, 0, spec.colorHex);
+    this.events.terrainReactionTriggered = true;
+    this.mvpTerrainReactionCount += 1;
+    this.mvpLastTerrainLabel = spec.label.split('!')[0];
+    this.spawnFloatingText(x, y - 34, `⚗ ${spec.label}`, spec.colorHex, true);
+  }
+
+  private spawnBossDropPart(ctx: CombatStepContext): void {
+    const ew = ctx.enemyWagon.getState();
+    const pw = ctx.playerWagon.getState();
+    const dirX = Math.sign(pw.x - ew.x) || -1;
+    this.bossDropPart.active = true;
+    this.bossDropPart.x = Math.max(90, Math.min(ARENA_WORLD_WIDTH - 90, ew.x + dirX * 72));
+    this.bossDropPart.y = Math.max(90, Math.min(ARENA_WORLD_HEIGHT - 90, ew.y));
+    this.bossDropPart.remainSec = 14.0;
+    this.bossDropPart.patternKind = ctx.stage >= 6 ? 'SHOCK_RING' : 'FLAME_WAVE';
+    this.events.bossPartDropped = true;
+  }
+
+  private updateBossDropAndHijack(
+    dtSec: number,
+    ctx: CombatStepContext,
+    suddenDeathActive: boolean
+  ): void {
+    const pw = ctx.playerWagon.getState();
+    if (this.bossDropPart.active) {
+      this.bossDropPart.remainSec -= dtSec;
+      if (this.bossDropPart.remainSec <= 0) {
+        this.bossDropPart.active = false;
+      } else if (Math.hypot(pw.x - this.bossDropPart.x, pw.y - this.bossDropPart.y) <= 78) {
+        this.bossDropPart.active = false;
+        this.hijackBuffRemainSec = 10.0;
+        this.hijackPulseCdSec = 0.25;
+        this.events.bossPartHijacked = true;
+        this.mvpBossPartHijackCount += 1;
+        this.spawnFloatingText(pw.x, pw.y - 56, '⚙ 보스 부품 역이용! (10초)', '#facc15', true);
+      }
+    }
+
+    if (this.hijackBuffRemainSec > 0) {
+      this.hijackBuffRemainSec = Math.max(0, this.hijackBuffRemainSec - dtSec);
+      this.hijackPulseCdSec -= dtSec;
+      if (this.hijackPulseCdSec <= 0) {
+        this.hijackPulseCdSec = 2.5;
+        const ew = ctx.enemyWagon.getState();
+        const ang = Math.atan2(ew.y - pw.y, ew.x - pw.x);
+        const proj = this.projectilePool.acquire();
+        if (proj) {
+          proj.team = 'PLAYER';
+          proj.kind = 'MORTAR';
+          proj.element = 'SUN';
+          proj.x = pw.x;
+          proj.y = pw.y;
+          proj.vx = Math.cos(ang) * 480;
+          proj.vy = Math.sin(ang) * 480;
+          proj.radius = 9;
+          proj.atk = 55 * (suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0);
+          proj.turretMult = 1.0;
+          proj.synergyMult = 1.0;
+          proj.armorPen = 0.25;
+          proj.critMult = 1.15;
+          proj.lockOnMult = 1.0;
+          proj.splashRadius = 64;
+          proj.blocksOnObstacle = false;
+          proj.appliesWeakMark = false;
+          proj.cadenceKind = null;
+          proj.lifeSec = 1.8;
+          proj.colorHex = '#facc15';
+        }
+      }
+    }
+  }
+
+  private isPointCoveredBySteamSmoke(x: number, y: number): boolean {
+    let covered = false;
+    this.aoePool.forEachActive((a) => {
+      if (covered || a.kind !== 'STEAM_SMOKE' || a.remainSec <= 0) return;
+      if ((a.x - x) ** 2 + (a.y - y) ** 2 <= a.radius * a.radius) {
+        covered = true;
+      }
+    });
+    return covered;
   }
 
   public evaluateOutcome(

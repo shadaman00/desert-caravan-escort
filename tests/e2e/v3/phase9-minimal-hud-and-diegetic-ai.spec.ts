@@ -72,11 +72,12 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
 
         const top = rectArea('[data-testid="layer-1-hud"]');
         const ally = rectArea('[data-testid="ally-status-bar"]');
+        const enemy = rectArea('[data-testid="enemy-status-bar"]');
         const dock = rectArea('[data-testid="layer-3-controls"]');
         const leftDock = rectArea('[data-testid="hud-stance-group"]');
         const rightDock = rectArea('.arena-action-deck');
 
-        const hudArea = top.area + ally.area + leftDock.area + rightDock.area;
+        const hudArea = top.area + ally.area + enemy.area + leftDock.area + rightDock.area;
         return {
           topH: top.height,
           dockH: dock.height,
