@@ -64,7 +64,8 @@ import {
   type MatchRewardSettlement,
 } from '@/systems/UpgradeEconomy';
 import { WagonController, type WagonTacticalStance } from '@/systems/WagonController';
-import { ArenaRenderer, type ArenaRenderFrame } from '@/render/ArenaRenderer';
+import { ArenaRenderer } from '@/render/ArenaRenderer';
+import type { ArenaRenderFrame, IBattleRenderer } from '@/render/IBattleRenderer';
 import {
   ArenaHudOverlay,
   getTerrainDisplayLabel,
@@ -157,6 +158,14 @@ export interface ArenaDebugApi {
     hijackRemainSec: number;
     enemyEscortsCount: number;
     mvpHeadline: string | null;
+    entityScale: number;
+    logicalViewW: number;
+    logicalViewH: number;
+    activeTracks: number;
+    activeMuzzles: number;
+    activeSparks: number;
+    hitstopRemainSec: number;
+    zoomPunch: number;
   };
 }
 
@@ -190,7 +199,7 @@ export class GameEngine {
   private readonly miniGameManager = new MiniGameManager();
 
   private readonly hud: ArenaHudOverlay;
-  private readonly renderer: ArenaRenderer;
+  private readonly renderer: IBattleRenderer;
   private readonly input: InputManager;
 
   private scene: EngineScene = 'BOOT';
@@ -242,6 +251,7 @@ export class GameEngine {
   private lastUnlockedTrophyName: string | null = null;
   private cadenceFlashRemainSec = 0;
   private linkBreakFlashRemainSec = 0;
+  private hitstopRemainSec = 0;
 
   private readonly allyCardsBuf: AllyHudCardState[] = SUPPORT_ORDER.map((id) => ({
     id,
@@ -657,6 +667,7 @@ export class GameEngine {
         const w = this.playerWagon.getState();
         const ew = this.enemyWagon.getState();
         const save = this.saveStore.getState();
+        const visMetrics = this.renderer.getVisualMetrics();
         return {
           scene: this.scene,
           mapId: this.mapSystem.getMapSpec().id,
@@ -743,6 +754,14 @@ export class GameEngine {
           hijackRemainSec: Number(this.combatSystem.getHijackRemainSec().toFixed(2)),
           enemyEscortsCount: this.squadAI.getUnits().filter((u) => u.team === 'ENEMY').length,
           mvpHeadline: this.lastMatchMvp?.headline ?? null,
+          entityScale: visMetrics.entityScale,
+          logicalViewW: visMetrics.logicalW,
+          logicalViewH: visMetrics.logicalH,
+          activeTracks: visMetrics.activeTracks,
+          activeMuzzles: visMetrics.activeMuzzles,
+          activeSparks: visMetrics.activeSparks,
+          hitstopRemainSec: Number(this.hitstopRemainSec.toFixed(3)),
+          zoomPunch: Number(visMetrics.zoomPunch.toFixed(3)),
           activeFloatingTexts: this.combatSystem.floatingTextPool.getActiveCount(),
           activeHealOrbs: this.combatSystem.healOrbPool.getActiveCount(),
           activeBlockWaves: this.combatSystem.blockWavePool.getActiveCount(),
@@ -843,6 +862,7 @@ export class GameEngine {
     this.lastUnlockedTrophyName = null;
     this.cadenceFlashRemainSec = 0;
     this.linkBreakFlashRemainSec = 0;
+    this.hitstopRemainSec = 0;
     this.totalGoldEarned = 0;
     this.totalGearsEarned = 0;
     this.pendingMiniGameType = null;
@@ -990,6 +1010,14 @@ export class GameEngine {
     }
 
     if (this.scene !== 'MATCH') {
+      this.syncHudSnapshot();
+      return;
+    }
+
+    this.renderer.updateCameraFx(rawDt);
+
+    if (this.hitstopRemainSec > 0) {
+      this.hitstopRemainSec = Math.max(0, this.hitstopRemainSec - rawDt);
       this.syncHudSnapshot();
       return;
     }
@@ -1210,6 +1238,32 @@ export class GameEngine {
     }
     if (frameEv.enemyLinkBroken) {
       this.linkBreakFlashRemainSec = 0.85;
+      this.renderer.triggerCameraShake(9.5, 0.28);
+      this.renderer.triggerZoomPunch(1.03, 0.18);
+      this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.052);
+    }
+    if (frameEv.shieldShatteredByPowder) {
+      this.renderer.triggerCameraShake(8.0, 0.24);
+      this.renderer.triggerZoomPunch(1.025, 0.16);
+      this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.045);
+    }
+    if (frameEv.comboActivated) {
+      this.renderer.triggerCameraShake(7.5, 0.25);
+      this.renderer.triggerZoomPunch(1.03, 0.18);
+      this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.045);
+    }
+    if (frameEv.bossPartHijacked) {
+      this.renderer.triggerCameraShake(6.5, 0.22);
+      this.renderer.triggerZoomPunch(1.025, 0.16);
+      this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.04);
+    }
+    if (frameEv.mortarFired) {
+      this.renderer.triggerCameraShake(4.0, 0.16);
+    }
+    if (frameEv.dashKnockback) {
+      this.renderer.triggerCameraShake(5.5, 0.18);
+    } else if (frameEv.critHit) {
+      this.renderer.triggerCameraShake(3.2, 0.12);
     }
     if (this.isBossStage) {
       this.bossShockwaveCdSec -= dt;
@@ -1285,7 +1339,14 @@ export class GameEngine {
       )
     );
 
-    this.renderer.updateParticles(dt, wState, this.squadAI.getUnits());
+    this.renderer.updateParticles(
+      dt,
+      wState,
+      this.squadAI.getUnits(),
+      ewState,
+      this.combatSystem,
+      mapSpec
+    );
 
     // 6. Check Victory / Defeat Resolution
     const outcome = this.combatSystem.evaluateOutcome(
@@ -1612,6 +1673,7 @@ export class GameEngine {
     this.renderFrame.camY = this.camY;
     this.renderFrame.elapsedSec = this.matchElapsedSec;
     this.renderFrame.suddenDeathActive = this.matchElapsedSec >= SUDDEN_DEATH_START_SEC;
+    this.renderFrame.stage = this.lastPlayedStage;
     this.renderFrame.isBossStage = this.isBossStage;
     this.renderFrame.showMinimap = this.showMinimap;
     const save = this.saveStore.getState();

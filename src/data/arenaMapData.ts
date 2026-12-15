@@ -25,8 +25,8 @@ export const MINIMAP_HEIGHT = 72;
 export const PLAYER_SPAWN = { x: 180, y: 360 } as const;
 export const ENEMY_SPAWN = { x: 1100, y: 360 } as const;
 
-export const WAGON_HITBOX_W = 76;
-export const WAGON_HITBOX_H = 56;
+export const WAGON_HITBOX_W = 38;
+export const WAGON_HITBOX_H = 32;
 export const WAGON_BASE_HP = 1350;
 export const WAGON_HP_PER_ARMOR_LV = 250;
 export const MATCH_DURATION_SEC = 180;

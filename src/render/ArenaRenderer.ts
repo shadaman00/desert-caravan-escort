@@ -10,7 +10,6 @@ import {
 } from '@/data/arenaMapData';
 import type { AssetKey, TurretId } from '@/data/masterData';
 import { turretTypeToId, type WagonTurretType } from '@/data/saveStore';
-import type { CargoGambitId, WagonTrophyId } from '@/data/tacticalDifferentiatorsData';
 import type { TiledMapData, TiledTileLayer } from '@/data/tiledMapTypes';
 import type { AssetLoader, FacingDir4 } from '@/core/AssetLoader';
 import { ObjectPool } from '@/core/ObjectPool';
@@ -35,6 +34,16 @@ import {
   type TeamAffiliation,
 } from './FallbackShapes';
 
+import {
+  computeEntityScale,
+  type ArenaRenderFrame,
+  type IBattleRenderer,
+  type RendererVisualMetrics,
+} from './IBattleRenderer';
+
+export type { ArenaRenderFrame };
+export { computeEntityScale };
+
 export interface DustParticle {
   active: boolean;
   x: number;
@@ -47,27 +56,57 @@ export interface DustParticle {
   color: string;
 }
 
-export interface ArenaRenderFrame {
-  mapSpec: ArenaMapSpec;
-  objective: Readonly<ObjectiveRuntimeState>;
-  playerWagon: Readonly<WagonState>;
-  enemyWagon: Readonly<WagonState>;
-  units: readonly SupportUnitState[];
-  combat: ArenaCombatSystem;
-  synergy?: SynergySystem;
-  manualLockTargetId: string | null;
-  camX: number;
-  camY: number;
-  elapsedSec: number;
-  suddenDeathActive: boolean;
-  isBossStage?: boolean;
-  showMinimap?: boolean;
-  tacticalStance?: WagonTacticalStance;
-  stanceRingRemainSec?: number;
-  selectedCargo?: CargoGambitId;
-  equippedTrophy?: WagonTrophyId;
-  cadenceFlashRemainSec?: number;
-  linkBreakFlashRemainSec?: number;
+export interface WheelTrack {
+  active: boolean;
+  x: number;
+  y: number;
+  headingRad: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  width: number;
+}
+
+export interface MuzzleFlash {
+  active: boolean;
+  x: number;
+  y: number;
+  angleRad: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  radius: number;
+  colorHex: string;
+}
+
+export interface ImpactSpark {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  length: number;
+  colorHex: string;
+}
+
+export interface HeatWaveRing {
+  active: boolean;
+  x: number;
+  y: number;
+  maxRadius: number;
+  lifeSec: number;
+  maxLifeSec: number;
+  colorHex: string;
+}
+
+interface SandWindParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  length: number;
+  alpha: number;
+  phase: number;
 }
 
 type SortableEntityKind = 'OBSTACLE' | 'UNIT' | 'PLAYER_WAGON' | 'ENEMY_WAGON';
@@ -107,6 +146,77 @@ function resetDustParticle(p: DustParticle): void {
   p.lifeSec = 0;
 }
 
+function createWheelTrack(): WheelTrack {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    headingRad: 0,
+    lifeSec: 0,
+    maxLifeSec: 3.0,
+    width: 24,
+  };
+}
+
+function resetWheelTrack(t: WheelTrack): void {
+  t.active = false;
+  t.lifeSec = 0;
+}
+
+function createMuzzleFlash(): MuzzleFlash {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    angleRad: 0,
+    lifeSec: 0,
+    maxLifeSec: 0.09,
+    radius: 10,
+    colorHex: '#fde047',
+  };
+}
+
+function resetMuzzleFlash(m: MuzzleFlash): void {
+  m.active = false;
+  m.lifeSec = 0;
+}
+
+function createImpactSpark(): ImpactSpark {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    lifeSec: 0,
+    maxLifeSec: 0.24,
+    length: 8,
+    colorHex: '#fef08a',
+  };
+}
+
+function resetImpactSpark(s: ImpactSpark): void {
+  s.active = false;
+  s.lifeSec = 0;
+}
+
+function createHeatWaveRing(): HeatWaveRing {
+  return {
+    active: false,
+    x: 0,
+    y: 0,
+    maxRadius: 42,
+    lifeSec: 0,
+    maxLifeSec: 0.32,
+    colorHex: '#fed7aa',
+  };
+}
+
+function resetHeatWaveRing(h: HeatWaveRing): void {
+  h.active = false;
+  h.lifeSec = 0;
+}
+
 const TURRET_ASSET_BY_ID: Record<TurretId, AssetKey> = {
   TUR_01: 'TURRET_HARPOON',
   TUR_02: 'TURRET_LASER',
@@ -120,18 +230,40 @@ const TILED_FLIP_MASK = 0x1fffffff;
  * Supports 4-direction cel-shaded unit sprites, independent 360-degree turret rotation,
  * preallocated Y-sorting, and cached Tiled arena ground rendering with automatic fallbacks.
  */
-export class ArenaRenderer {
+export class ArenaRenderer implements IBattleRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly assets: AssetLoader;
   private readonly dustPool: ObjectPool<DustParticle>;
+  private readonly wheelTrackPool: ObjectPool<WheelTrack>;
+  private readonly muzzleFlashPool: ObjectPool<MuzzleFlash>;
+  private readonly sparkPool: ObjectPool<ImpactSpark>;
+  private readonly heatWavePool: ObjectPool<HeatWaveRing>;
+  private readonly sandWindParticles: SandWindParticle[] = [];
   private readonly ySortQueue: RenderableSortItem[] = [];
   private readonly ySortPool: RenderableSortItem[] = [];
   private readonly tiledGroundCache = new Map<ArenaMapId, HTMLCanvasElement>();
+  private readonly atmosphereCache = new Map<string, HTMLCanvasElement>();
+  private readonly flashCanvas: HTMLCanvasElement | null = null;
+  private readonly flashCtx: CanvasRenderingContext2D | null = null;
   private dpr = 1;
   private logicalW = ARENA_CANVAS_W;
   private logicalH = 540;
+  private entityScale = 1.0;
   private dustAccumSec = 0;
+  private playerTrackAccumSec = 0;
+  private enemyTrackAccumSec = 0;
+  private playerTurretRecoil = 0;
+  private enemyTurretRecoil = 0;
+  private shakeIntensity = 0;
+  private shakeDurationSec = 0.2;
+  private shakeElapsedSec = 0;
+  private shakeOffsetX = 0;
+  private shakeOffsetY = 0;
+  private zoomPunchScale = 1.0;
+  private activeTracksCount = 0;
+  private activeMuzzlesCount = 0;
+  private activeSparksCount = 0;
 
   constructor(canvas: HTMLCanvasElement, assets: AssetLoader) {
     this.canvas = canvas;
@@ -142,11 +274,40 @@ export class ArenaRenderer {
     this.ctx = context;
     this.assets = assets;
     this.dustPool = new ObjectPool<DustParticle>(120, createDustParticle, resetDustParticle);
+    this.wheelTrackPool = new ObjectPool<WheelTrack>(180, createWheelTrack, resetWheelTrack);
+    this.muzzleFlashPool = new ObjectPool<MuzzleFlash>(24, createMuzzleFlash, resetMuzzleFlash);
+    this.sparkPool = new ObjectPool<ImpactSpark>(128, createImpactSpark, resetImpactSpark);
+    this.heatWavePool = new ObjectPool<HeatWaveRing>(12, createHeatWaveRing, resetHeatWaveRing);
+
+    for (let i = 0; i < 32; i++) {
+      this.sandWindParticles.push({
+        x: ((i * 197) % 1280),
+        y: ((i * 113) % 720),
+        vx: -115 - (i % 5) * 24,
+        vy: 14 + (i % 4) * 5,
+        length: 22 + (i % 4) * 11,
+        alpha: 0.08 + (i % 4) * 0.035,
+        phase: i * 0.7,
+      });
+    }
+
+    if (typeof document !== 'undefined') {
+      const fc = document.createElement('canvas');
+      fc.width = 128;
+      fc.height = 128;
+      this.flashCanvas = fc;
+      this.flashCtx = fc.getContext('2d');
+    }
+
     this.resizeCanvas();
   }
 
   public getLogicalSize(): { width: number; height: number } {
     return { width: this.logicalW, height: this.logicalH };
+  }
+
+  public getEntityScale(): number {
+    return this.entityScale;
   }
 
   public resizeCanvas(): void {
@@ -161,20 +322,116 @@ export class ArenaRenderer {
       this.logicalH = 540;
       this.logicalW = Math.max(540, Math.min(1280, Math.round(this.logicalH * aspect)));
     }
+    this.entityScale = computeEntityScale(this.logicalW, this.logicalH);
     this.canvas.width = Math.round(this.logicalW * this.dpr);
     this.canvas.height = Math.round(this.logicalH * this.dpr);
   }
 
   public clearParticles(): void {
     this.dustPool.releaseAll();
+    this.wheelTrackPool.releaseAll();
+    this.muzzleFlashPool.releaseAll();
+    this.sparkPool.releaseAll();
+    this.heatWavePool.releaseAll();
     this.dustAccumSec = 0;
+    this.playerTrackAccumSec = 0;
+    this.enemyTrackAccumSec = 0;
+    this.playerTurretRecoil = 0;
+    this.enemyTurretRecoil = 0;
+    this.shakeIntensity = 0;
+    this.shakeElapsedSec = 0;
+    this.shakeOffsetX = 0;
+    this.shakeOffsetY = 0;
+    this.zoomPunchScale = 1.0;
+    this.activeTracksCount = 0;
+    this.activeMuzzlesCount = 0;
+    this.activeSparksCount = 0;
+  }
+
+  public triggerCameraShake(intensityPx: number, durationSec = 0.22): void {
+    if (intensityPx >= this.shakeIntensity * Math.exp(-8 * this.shakeElapsedSec)) {
+      this.shakeIntensity = Math.min(18, Math.max(0, intensityPx));
+      this.shakeDurationSec = Math.max(0.06, durationSec);
+      this.shakeElapsedSec = 0;
+    }
+  }
+
+  public triggerZoomPunch(targetScale = 1.03, durationSec = 0.16): void {
+    void durationSec;
+    this.zoomPunchScale = Math.max(this.zoomPunchScale, Math.min(1.06, targetScale));
+  }
+
+  public updateCameraFx(dtSec: number): void {
+    const dt = Math.max(0, Math.min(0.1, dtSec));
+    if (this.shakeIntensity > 0.15) {
+      this.shakeElapsedSec += dt;
+      const amp = this.shakeIntensity * Math.exp(-9.5 * this.shakeElapsedSec);
+      if (amp <= 0.15 || this.shakeElapsedSec >= this.shakeDurationSec) {
+        this.shakeIntensity = 0;
+        this.shakeOffsetX = 0;
+        this.shakeOffsetY = 0;
+      } else {
+        const t = this.shakeElapsedSec * 58;
+        this.shakeOffsetX = Math.cos(t) * amp;
+        this.shakeOffsetY = Math.sin(t * 1.37) * amp * 0.85;
+      }
+    } else {
+      this.shakeOffsetX = 0;
+      this.shakeOffsetY = 0;
+    }
+
+    if (Math.abs(this.zoomPunchScale - 1.0) > 0.0005) {
+      this.zoomPunchScale += (1.0 - this.zoomPunchScale) * Math.min(1, dt * 15);
+    } else {
+      this.zoomPunchScale = 1.0;
+    }
+  }
+
+  public getVisualMetrics(): RendererVisualMetrics {
+    return {
+      entityScale: this.entityScale,
+      logicalW: this.logicalW,
+      logicalH: this.logicalH,
+      shakeX: this.shakeOffsetX,
+      shakeY: this.shakeOffsetY,
+      zoomPunch: this.zoomPunchScale,
+      activeTracks: this.activeTracksCount,
+      activeMuzzles: this.activeMuzzlesCount,
+      activeSparks: this.activeSparksCount,
+      activeSandWind: this.sandWindParticles.length,
+    };
+  }
+
+  private isPointInWaterStream(x: number, y: number, mapSpec?: ArenaMapSpec): boolean {
+    if (!mapSpec) return false;
+    const zones = mapSpec.terrainZones;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (
+        z.kind === 'WATER_STREAM' &&
+        x >= z.x &&
+        x <= z.x + z.width &&
+        y >= z.y &&
+        y <= z.y + z.height
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public updateParticles(
     dtSec: number,
     wagon: Readonly<WagonState>,
-    units?: readonly SupportUnitState[]
+    units?: readonly SupportUnitState[],
+    enemyWagon?: Readonly<WagonState>,
+    combat?: ArenaCombatSystem,
+    mapSpec?: ArenaMapSpec
   ): void {
+    const dt = Math.max(0, Math.min(0.1, dtSec));
+    this.playerTurretRecoil *= Math.exp(-16 * dt);
+    this.enemyTurretRecoil *= Math.exp(-16 * dt);
+
     const speed = Math.hypot(wagon.vx, wagon.vy);
     if (wagon.dirChangedThisFrame) {
       for (let i = 0; i < 3; i++) {
@@ -182,29 +439,29 @@ export class ArenaRenderer {
         if (!p) break;
         const spreadAngle = wagon.headingRad + Math.PI + (i - 1) * 0.55;
         p.active = true;
-        p.x = wagon.x + Math.cos(spreadAngle) * 18;
-        p.y = wagon.y + 16 + Math.sin(spreadAngle) * 10;
+        p.x = wagon.x + Math.cos(spreadAngle) * 14;
+        p.y = wagon.y + 12 + Math.sin(spreadAngle) * 8;
         p.vx = Math.cos(spreadAngle) * 34 - wagon.vx * 0.15;
         p.vy = Math.sin(spreadAngle) * 24 - wagon.vy * 0.15;
         p.maxLifeSec = 0.36;
         p.lifeSec = 0.36;
-        p.radius = 8 + i;
+        p.radius = 6 + i;
         p.color =
           wagon.terrainKind === 'WATER_STREAM'
-            ? 'rgba(103, 232, 249, 0.62)'
+            ? 'rgba(103, 232, 249, 0.72)'
             : 'rgba(217, 179, 120, 0.62)';
       }
     }
 
     if (speed > 25) {
       const interval = wagon.dashRemainSec > 0 ? 0.025 : 0.07;
-      this.dustAccumSec += dtSec;
+      this.dustAccumSec += dt;
       if (this.dustAccumSec >= interval) {
         this.dustAccumSec = 0;
         const p = this.dustPool.acquire();
         if (p) {
-          const backX = -Math.cos(wagon.headingRad) * 28;
-          const backY = -Math.sin(wagon.headingRad) * 28;
+          const backX = -Math.cos(wagon.headingRad) * 18;
+          const backY = -Math.sin(wagon.headingRad) * 18;
           p.active = true;
           p.x = wagon.x + backX;
           p.y = wagon.y + backY;
@@ -212,13 +469,48 @@ export class ArenaRenderer {
           p.vy = -wagon.vy * 0.2;
           p.maxLifeSec = wagon.dashRemainSec > 0 ? 0.42 : 0.32;
           p.lifeSec = p.maxLifeSec;
-          p.radius = wagon.dashRemainSec > 0 ? 10 : 6;
+          p.radius = wagon.dashRemainSec > 0 ? 8 : 5;
           p.color =
             wagon.dashRemainSec > 0
               ? 'rgba(251, 191, 36, 0.55)'
               : wagon.terrainKind === 'WATER_STREAM'
-                ? 'rgba(103, 232, 249, 0.55)'
+                ? 'rgba(125, 211, 252, 0.68)'
                 : 'rgba(217, 179, 120, 0.5)';
+        }
+      }
+
+      this.playerTrackAccumSec += dt;
+      if (this.playerTrackAccumSec >= 0.08) {
+        this.playerTrackAccumSec = 0;
+        const track = this.wheelTrackPool.acquire();
+        if (track) {
+          track.active = true;
+          track.x = wagon.x;
+          track.y = wagon.y + 8 * this.entityScale;
+          track.headingRad = wagon.headingRad;
+          track.maxLifeSec = 3.0;
+          track.lifeSec = 3.0;
+          track.width = 20 * this.entityScale;
+        }
+      }
+    }
+
+    if (enemyWagon && enemyWagon.hp > 0) {
+      const eSpd = Math.hypot(enemyWagon.vx, enemyWagon.vy);
+      if (eSpd > 20) {
+        this.enemyTrackAccumSec += dt;
+        if (this.enemyTrackAccumSec >= 0.09) {
+          this.enemyTrackAccumSec = 0;
+          const track = this.wheelTrackPool.acquire();
+          if (track) {
+            track.active = true;
+            track.x = enemyWagon.x;
+            track.y = enemyWagon.y + 8 * this.entityScale;
+            track.headingRad = enemyWagon.headingRad;
+            track.maxLifeSec = 3.0;
+            track.lifeSec = 3.0;
+            track.width = 20 * this.entityScale;
+          }
         }
       }
     }
@@ -226,36 +518,152 @@ export class ArenaRenderer {
     if (units) {
       for (let i = 0; i < units.length; i++) {
         const u = units[i];
-        if (!u.alive || (!u.isKitingRetreat && u.stanceBoostRemainSec <= 0)) continue;
+        if (!u.alive) continue;
         const uSpd = Math.hypot(u.vx, u.vy);
         if (uSpd < 25) continue;
-        if (Math.random() > dtSec * 14) continue;
+        const inWater = this.isPointInWaterStream(u.x, u.y, mapSpec);
+        if (!inWater && !u.isKitingRetreat && u.stanceBoostRemainSec <= 0) continue;
+        if (Math.random() > dt * (inWater ? 18 : 14)) continue;
         const p = this.dustPool.acquire();
         if (!p) break;
         const backAng = Math.atan2(-u.vy, -u.vx);
         p.active = true;
-        p.x = u.x + Math.cos(backAng) * 8;
-        p.y = u.y + 8 + Math.sin(backAng) * 6;
+        p.x = u.x + Math.cos(backAng) * 6;
+        p.y = u.y + 6 + Math.sin(backAng) * 5;
         p.vx = -u.vx * 0.18;
         p.vy = -u.vy * 0.18;
-        p.maxLifeSec = 0.3;
-        p.lifeSec = 0.3;
-        p.radius = u.isKitingRetreat ? 4.5 : 5.5;
-        p.color = u.isKitingRetreat
-          ? 'rgba(134, 239, 172, 0.55)'
-          : 'rgba(253, 224, 71, 0.5)';
+        p.maxLifeSec = 0.28;
+        p.lifeSec = 0.28;
+        p.radius = inWater ? 4.5 : u.isKitingRetreat ? 4 : 5;
+        p.color = inWater
+          ? 'rgba(125, 211, 252, 0.72)'
+          : u.isKitingRetreat
+            ? 'rgba(134, 239, 172, 0.55)'
+            : 'rgba(253, 224, 71, 0.5)';
       }
     }
 
+    if (combat) {
+      const muzzles = combat.getFrameMuzzles();
+      const mCount = combat.getFrameMuzzleCount();
+      const isMortar = combat.getFrameEvents().mortarFired;
+      for (let i = 0; i < mCount; i++) {
+        const ev = muzzles[i];
+        if (Math.hypot(ev.x - wagon.x, ev.y - wagon.y) < 42) {
+          this.playerTurretRecoil = Math.max(this.playerTurretRecoil, 4.5);
+        } else if (enemyWagon && Math.hypot(ev.x - enemyWagon.x, ev.y - enemyWagon.y) < 42) {
+          this.enemyTurretRecoil = Math.max(this.enemyTurretRecoil, 4.5);
+        }
+        const m = this.muzzleFlashPool.acquire();
+        if (!m) break;
+        m.active = true;
+        m.x = ev.x;
+        m.y = ev.y;
+        m.angleRad = ev.angleRad;
+        m.maxLifeSec = 0.09;
+        m.lifeSec = 0.09;
+        m.radius = isMortar ? 13 : 9;
+        m.colorHex = ev.colorHex;
+      }
+
+      const impacts = combat.getFrameImpacts();
+      const iCount = combat.getFrameImpactCount();
+      for (let i = 0; i < iCount; i++) {
+        const imp = impacts[i];
+        const isHeavy = imp.isHeatWave || imp.intensity >= 1.2;
+        const sparkCount = isHeavy ? 8 : 6;
+        for (let s = 0; s < sparkCount; s++) {
+          const sp = this.sparkPool.acquire();
+          if (!sp) break;
+          const a = (s * Math.PI * 2) / sparkCount + (i * 0.45);
+          const spd = (isHeavy ? 175 : 120) + (s % 3) * 32;
+          sp.active = true;
+          sp.x = imp.x;
+          sp.y = imp.y;
+          sp.vx = Math.cos(a) * spd;
+          sp.vy = Math.sin(a) * spd;
+          sp.maxLifeSec = isHeavy ? 0.28 : 0.2;
+          sp.lifeSec = sp.maxLifeSec;
+          sp.length = isHeavy ? 11 : 7;
+          sp.colorHex = imp.colorHex;
+        }
+        if (imp.isHeatWave || isHeavy) {
+          const hw = this.heatWavePool.acquire();
+          if (hw) {
+            hw.active = true;
+            hw.x = imp.x;
+            hw.y = imp.y;
+            hw.maxRadius = 46;
+            hw.maxLifeSec = 0.34;
+            hw.lifeSec = 0.34;
+            hw.colorHex = imp.colorHex;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < this.sandWindParticles.length; i++) {
+      const w = this.sandWindParticles[i];
+      w.x += w.vx * dt;
+      w.y += (w.vy + Math.sin(w.phase) * 8) * dt;
+      w.phase += dt * 3;
+      if (w.x < -60) w.x += ARENA_WORLD_WIDTH + 120;
+      if (w.y > ARENA_WORLD_HEIGHT + 20) w.y -= ARENA_WORLD_HEIGHT + 40;
+    }
+
     this.dustPool.forEachActive((p) => {
-      p.lifeSec -= dtSec;
+      p.lifeSec -= dt;
       if (p.lifeSec <= 0) {
         this.dustPool.release(p);
         return;
       }
-      p.x += p.vx * dtSec;
-      p.y += p.vy * dtSec;
-      p.radius += 12 * dtSec;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.radius += 10 * dt;
+    });
+
+    let tracksCount = 0;
+    this.wheelTrackPool.forEachActive((t) => {
+      t.lifeSec -= dt;
+      if (t.lifeSec <= 0) {
+        this.wheelTrackPool.release(t);
+        return;
+      }
+      tracksCount += 1;
+    });
+    this.activeTracksCount = tracksCount;
+
+    let muzzlesCount = 0;
+    this.muzzleFlashPool.forEachActive((m) => {
+      m.lifeSec -= dt;
+      if (m.lifeSec <= 0) {
+        this.muzzleFlashPool.release(m);
+        return;
+      }
+      muzzlesCount += 1;
+    });
+    this.activeMuzzlesCount = muzzlesCount;
+
+    let sparksCount = 0;
+    this.sparkPool.forEachActive((s) => {
+      s.lifeSec -= dt;
+      if (s.lifeSec <= 0) {
+        this.sparkPool.release(s);
+        return;
+      }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vx *= Math.exp(-5 * dt);
+      s.vy *= Math.exp(-5 * dt);
+      sparksCount += 1;
+    });
+    this.activeSparksCount = sparksCount;
+
+    this.heatWavePool.forEachActive((hw) => {
+      hw.lifeSec -= dt;
+      if (hw.lifeSec <= 0) {
+        this.heatWavePool.release(hw);
+      }
     });
   }
 
@@ -323,18 +731,33 @@ export class ArenaRenderer {
   public render(frame: ArenaRenderFrame): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+
+    const isBoss = Boolean(
+      frame.isBossStage || (frame.stage !== undefined && (frame.stage === 6 || frame.stage === 10))
+    );
 
     // 1. World Backdrop
     ctx.fillStyle = frame.mapSpec.palette.borderTint;
     ctx.fillRect(0, 0, this.logicalW, this.logicalH);
 
     ctx.save();
-    ctx.translate(-frame.camX, -frame.camY);
+    if (
+      Math.abs(this.zoomPunchScale - 1.0) > 0.0005 ||
+      Math.abs(this.shakeOffsetX) > 0.05 ||
+      Math.abs(this.shakeOffsetY) > 0.05
+    ) {
+      ctx.translate(this.logicalW * 0.5 + this.shakeOffsetX, this.logicalH * 0.5 + this.shakeOffsetY);
+      ctx.scale(this.zoomPunchScale, this.zoomPunchScale);
+      ctx.translate(-this.logicalW * 0.5, -this.logicalH * 0.5);
+    }
+    ctx.translate(-Math.round(frame.camX), -Math.round(frame.camY));
 
     const playerTurretEl: ElementType = TURRET_ELEMENT_MAP[frame.playerWagon.equippedTurret];
 
-    // 2. Ground Plane & Terrain Overlays
+    // 2. Ground Plane, Wheel Skid Tracks & Terrain Overlays
     this.drawArenaGround(ctx, frame.mapSpec);
+    this.drawWheelTracks(ctx);
     this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
     this.drawCentralObjective(ctx, frame.mapSpec, frame.objective, frame.elapsedSec);
     if (frame.stanceRingRemainSec && frame.stanceRingRemainSec > 0 && frame.tacticalStance) {
@@ -372,7 +795,7 @@ export class ArenaRenderer {
     if (synMods && synMods.comboActiveRemainSec > 0) {
       const domainX = synMods.comboCenterX || frame.playerWagon.x;
       const domainY = synMods.comboCenterY || frame.playerWagon.y;
-      const domainR = synMods.comboRadiusPx || 250;
+      const domainR = synMods.comboRadiusPx || 185;
       this.drawFormationComboDomain(
         ctx,
         domainX,
@@ -385,7 +808,13 @@ export class ArenaRenderer {
 
     // Enemy Wagon Core <-> Core Support Link Tether
     if (synMods?.enemyLinkActive && synMods.enemyCoreSupportUnitId) {
-      this.drawEnemyCoreLinkTether(ctx, frame.enemyWagon, frame.units, synMods.enemyCoreSupportUnitId, frame.elapsedSec);
+      this.drawEnemyCoreLinkTether(
+        ctx,
+        frame.enemyWagon,
+        frame.units,
+        synMods.enemyCoreSupportUnitId,
+        frame.elapsedSec
+      );
     }
 
     // 3. Y-Sorted Obstacles, Support Units, Player Wagon & Enemy Wagon (zero-GC preallocated queue)
@@ -412,7 +841,7 @@ export class ArenaRenderer {
     for (let i = 0; i < this.ySortQueue.length; i++) {
       const item = this.ySortQueue[i];
       if (item.kind === 'OBSTACLE' && item.obstacle) {
-        this.drawSingleObstacle(ctx, item.obstacle, frame.mapSpec);
+        this.drawSingleObstacle(ctx, item.obstacle, frame.mapSpec, frame.elapsedSec);
       } else if (item.kind === 'UNIT' && item.unit) {
         const soloActive =
           item.unit.team === 'PLAYER' && Boolean(synMods?.soloResonanceActive[item.unit.charId]);
@@ -430,8 +859,8 @@ export class ArenaRenderer {
           frame.enemyWagon.maxHp,
           frame.enemyWagon.dashRemainSec > 0,
           frame.enemyWagon.ultActiveSec > 0,
-          frame.enemyWagon.hitFlashSec > 0,
-          Boolean(frame.isBossStage),
+          frame.enemyWagon.hitFlashSec > 0.04,
+          isBoss,
           frame.elapsedSec,
           playerTurretEl,
           frame.enemyWagon.turningTiltRad,
@@ -454,7 +883,7 @@ export class ArenaRenderer {
           frame.playerWagon.maxHp,
           frame.playerWagon.dashRemainSec > 0,
           frame.playerWagon.ultActiveSec > 0,
-          frame.playerWagon.hitFlashSec > 0,
+          frame.playerWagon.hitFlashSec > 0.04,
           false,
           frame.elapsedSec,
           playerTurretEl,
@@ -465,19 +894,24 @@ export class ArenaRenderer {
       }
     }
 
-    // 4. Foreground Combat Overlays
+    // 4. Foreground Combat Overlays & Additive VFX
     this.drawManualLockReticle(ctx, frame);
     this.drawLinkBreakVfx(ctx, frame);
     if (frame.synergy) {
       this.drawSynergyBeams(ctx, frame.synergy);
     }
     this.drawProjectiles(ctx, frame.combat);
+    this.drawAdditiveCombatVfx(ctx);
     this.drawCombatDiegeticVfx(ctx, frame.combat);
+    this.drawSandWindParticles(ctx, frame.camX, frame.camY);
     this.drawFloatingTexts(ctx, frame.combat);
 
     ctx.restore();
 
-    // 5. Screen-Space Overlays
+    // 5. Atmospheric Screen Grading (Top-left Sunlight + Subtle Corner Vignette)
+    this.drawAtmosphereOverlay(ctx, frame.mapSpec);
+
+    // 6. Screen-Space HUD / Minimap Overlays
     this.drawOhengBurstVfx(ctx, frame, synMods);
     if (frame.suddenDeathActive) {
       const pulse = 0.12 + 0.08 * Math.sin(frame.elapsedSec * 5);
@@ -574,6 +1008,15 @@ export class ArenaRenderer {
         this.drawTiledLayersToContext(ctx, tiledMap, tilesetImg);
       }
 
+      // Subtle low-contrast desert wash so crisp 40x40 silhouettes & glowing VFX pop cleanly
+      ctx.fillStyle =
+        mapSpec.id === 'ARENA_TEMPLE'
+          ? 'rgba(30, 27, 46, 0.14)'
+          : mapSpec.id === 'ARENA_CANYON'
+            ? 'rgba(124, 58, 24, 0.10)'
+            : 'rgba(218, 192, 152, 0.12)';
+      ctx.fillRect(0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
+
       // Center symmetry line X=640
       ctx.save();
       ctx.setLineDash([8, 8]);
@@ -652,47 +1095,86 @@ export class ArenaRenderer {
     for (const z of mapSpec.terrainZones) {
       ctx.save();
       if (z.kind === 'WATER_STREAM') {
-        ctx.fillStyle = 'rgba(14, 165, 233, 0.28)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
-        ctx.lineWidth = 2;
-        ctx.fillRect(z.x, z.y, z.width, z.height);
-        ctx.strokeRect(z.x, z.y, z.width, z.height);
-
-        // Animated water ripple lines
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
+        const wGrad = ctx.createLinearGradient(z.x, z.y, z.x + z.width, z.y + z.height);
+        wGrad.addColorStop(0, 'rgba(14, 165, 233, 0.22)');
+        wGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.34)');
+        wGrad.addColorStop(1, 'rgba(2, 132, 199, 0.22)');
+        ctx.fillStyle = wGrad;
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.38)';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        const phase = (elapsedSec * 36) % 40;
-        for (let wy = z.y + 20 + phase; wy < z.y + z.height - 12; wy += 40) {
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(z.x, z.y, z.width, z.height, 14);
+        } else {
+          ctx.rect(z.x, z.y, z.width, z.height);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        // Flowing water highlight bands & specular shimmer flecks
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        const phase = (elapsedSec * 44) % 36;
+        for (let wy = z.y + 16 + phase; wy < z.y + z.height - 10; wy += 36) {
           ctx.moveTo(z.x + 12, wy);
-          ctx.lineTo(z.x + z.width - 12, wy);
+          ctx.quadraticCurveTo(z.x + z.width * 0.5, wy - 4, z.x + z.width - 12, wy);
         }
         ctx.stroke();
-      } else if (z.kind === 'QUICKSAND') {
-        ctx.fillStyle = 'rgba(120, 72, 24, 0.48)';
-        ctx.strokeStyle = 'rgba(217, 119, 6, 0.7)';
-        ctx.lineWidth = 2;
-        ctx.fillRect(z.x, z.y, z.width, z.height);
-        ctx.strokeRect(z.x, z.y, z.width, z.height);
 
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        for (let s = 0; s < 5; s++) {
+          const sx = z.x + 14 + ((s * 37 + elapsedSec * 12) % Math.max(20, z.width - 28));
+          const sy = z.y + 12 + ((s * 53 + elapsedSec * 42) % Math.max(20, z.height - 24));
+          const twinkle = 0.5 + 0.5 * Math.sin(elapsedSec * 6 + s * 1.4);
+          ctx.globalAlpha = twinkle * 0.65;
+          ctx.fillRect(Math.round(sx), Math.round(sy), 4, 2);
+        }
+      } else if (z.kind === 'QUICKSAND') {
         const cx = z.x + z.width * 0.5;
         const cy = z.y + z.height * 0.5;
+        const maxR = Math.min(z.width, z.height) * 0.48;
+
+        // 4-step sunken radial depression pit (zero text label)
+        const sinkGrad = ctx.createRadialGradient(cx, cy, maxR * 0.08, cx, cy, maxR);
+        sinkGrad.addColorStop(0, 'rgba(42, 20, 6, 0.86)');
+        sinkGrad.addColorStop(0.35, 'rgba(92, 49, 16, 0.72)');
+        sinkGrad.addColorStop(0.75, 'rgba(146, 86, 30, 0.45)');
+        sinkGrad.addColorStop(1, 'rgba(180, 118, 48, 0.14)');
+        ctx.fillStyle = sinkGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, z.width * 0.49, z.height * 0.49, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.42)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Swirling sinking ripples + inward dust specks
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.rotate(elapsedSec * 1.4);
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-        ctx.lineWidth = 2;
-        for (let r = 18; r <= Math.min(z.width, z.height) * 0.38; r += 14) {
+        ctx.rotate(elapsedSec * 1.65);
+        for (let step = 0; step < 4; step++) {
+          const r = maxR * (0.24 + step * 0.2);
+          ctx.strokeStyle =
+            step === 0 ? 'rgba(251, 191, 36, 0.52)' : 'rgba(217, 119, 6, 0.40)';
+          ctx.lineWidth = step === 0 ? 2.2 : 1.6;
           ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 1.25);
+          ctx.arc(0, 0, r, 0, Math.PI * 1.28);
           ctx.stroke();
-          ctx.rotate(Math.PI * 0.55);
+          ctx.rotate(Math.PI * 0.58);
         }
         ctx.restore();
 
-        ctx.fillStyle = 'rgba(253, 230, 138, 0.85)';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('유사 -35%', cx, cy + 4);
+        // Inward pulling sand particles
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.55)';
+        for (let i = 0; i < 6; i++) {
+          const pullPhase = (elapsedSec * 0.75 + i / 6) % 1;
+          const r = maxR * (1 - pullPhase * 0.85);
+          const ang = i * 1.05 + pullPhase * 3.8;
+          ctx.globalAlpha = (1 - pullPhase) * 0.7;
+          ctx.fillRect(Math.round(cx + Math.cos(ang) * r), Math.round(cy + Math.sin(ang) * r), 3, 3);
+        }
       }
       ctx.restore();
     }
@@ -766,50 +1248,113 @@ export class ArenaRenderer {
   private drawSingleObstacle(
     ctx: CanvasRenderingContext2D,
     obs: ArenaObstacle,
-    mapSpec: ArenaMapSpec
+    mapSpec: ArenaMapSpec,
+    elapsedSec = 0
   ): void {
+    const rx = Math.round(obs.x);
+    const ry = Math.round(obs.y);
+    const rw = Math.round(obs.width);
+    const rh = Math.round(obs.height);
+    const cx = rx + rw * 0.5;
+    const baseY = ry + rh;
+
     ctx.save();
-    // Drop shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-    ctx.fillRect(obs.x + 4, obs.y + 5, obs.width, obs.height);
+    // Directional top-left sun cast shadow + tight contact shadow beneath base
+    const castRy = Math.min(rh * 0.24, rw * 0.34);
+    const contactRy = Math.min(rh * 0.18, rw * 0.26);
+    ctx.fillStyle = 'rgba(18, 10, 4, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(cx + 8, baseY - 2, rw * 0.54, castRy, 0.16, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.fillStyle = mapSpec.palette.obstacleFill;
-    ctx.strokeStyle = mapSpec.palette.obstacleStroke;
-    ctx.lineWidth = 2.5;
-    ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
-    ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+    ctx.fillStyle = 'rgba(10, 6, 3, 0.46)';
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY - 3, rw * 0.44, contactRy, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Top bevel highlight for rock/pillar depth
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.fillRect(obs.x + 3, obs.y + 3, Math.max(4, obs.width - 6), 6);
+    const propImg = this.assets.getPropImage(obs.kind);
+    if (propImg) {
+      if (obs.kind === 'PALM_CLUSTER') {
+        const drawW = Math.round(rw * 1.22);
+        const drawH = Math.round(rh * 1.28);
+        const sway = Math.sin(elapsedSec * 1.9 + obs.x * 0.04) * 0.035;
+        ctx.save();
+        ctx.translate(Math.round(cx), Math.round(baseY + 2));
+        ctx.rotate(sway);
+        ctx.drawImage(propImg, Math.round(-drawW * 0.5), -drawH, drawW, drawH);
+        ctx.restore();
+      } else if (rh > rw * 1.35) {
+        const segW = Math.round(rw * 1.22);
+        const segH = Math.round(rw * 1.24);
+        const steps = Math.max(2, Math.ceil((rh - rw * 0.4) / (rw * 0.62)) + 1);
+        const topY = ry - 6;
+        const bottomY = baseY + 2 - segH;
+        for (let s = 0; s < steps; s++) {
+          const t = steps > 1 ? s / (steps - 1) : 0;
+          const sy = Math.round(topY + (bottomY - topY) * t);
+          const jx = s % 2 === 0 ? -2 : 2;
+          ctx.drawImage(propImg, Math.round(cx - segW * 0.5 + jx), sy, segW, segH);
+        }
+      } else {
+        const drawW = Math.round(rw * 1.22);
+        const drawH = Math.round(rh * 1.28);
+        ctx.drawImage(
+          propImg,
+          Math.round(cx - drawW * 0.5),
+          Math.round(baseY + 2 - drawH),
+          drawW,
+          drawH
+        );
+      }
+      ctx.restore();
+      return;
+    }
 
+    // Crisp 2.5D procedural fallback when PNG props aren't loaded (e.g. unit tests)
     if (obs.kind === 'PALM_CLUSTER') {
-      const cx = obs.x + obs.width * 0.5;
-      const cy = obs.y + obs.height * 0.5;
-      const rad = Math.min(obs.width, obs.height) * 0.42;
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(Math.round(cx - 5), Math.round(ry + rh * 0.36), 10, Math.round(rh * 0.6));
+      const rad = Math.min(rw, rh) * 0.44;
       ctx.fillStyle = '#15803d';
       ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.arc(cx, ry + rh * 0.34, rad, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#4ade80';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
       for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI * 2) / 6;
+        const a = (i * Math.PI * 2) / 6 + Math.sin(elapsedSec * 1.8) * 0.04;
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(a) * rad * 0.9, cy + Math.sin(a) * rad * 0.9);
+        ctx.moveTo(cx, ry + rh * 0.34);
+        ctx.lineTo(cx + Math.cos(a) * rad * 0.95, ry + rh * 0.34 + Math.sin(a) * rad * 0.95);
         ctx.stroke();
       }
     } else if (obs.kind === 'TEMPLE_PILLAR') {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(rx + 4, ry + 8, rw - 8, rh - 8);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(rx + 6, ry, rw - 12, Math.max(10, rh * 0.36));
       ctx.strokeStyle = '#d4af37';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(obs.x + 7, obs.y + 7, obs.width - 14, obs.height - 14);
-      ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
-      ctx.fillRect(obs.x + obs.width * 0.5 - 4, obs.y + obs.height * 0.5 - 4, 8, 8);
+      ctx.strokeRect(rx + 6, ry + 2, rw - 12, rh - 6);
     } else {
-      ctx.strokeStyle = 'rgba(255, 237, 213, 0.22)';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(obs.x + 5, obs.y + 5, Math.max(4, obs.width - 10), Math.max(4, obs.height - 10));
+      ctx.fillStyle = mapSpec.palette.obstacleStroke;
+      ctx.beginPath();
+      ctx.moveTo(rx + 4, baseY);
+      ctx.lineTo(rx, ry + rh * 0.42);
+      ctx.lineTo(rx + rw * 0.28, ry);
+      ctx.lineTo(rx + rw * 0.78, ry + 4);
+      ctx.lineTo(rx + rw, ry + rh * 0.5);
+      ctx.lineTo(rx + rw - 4, baseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = mapSpec.palette.obstacleFill;
+      ctx.beginPath();
+      ctx.moveTo(rx + 6, ry + rh * 0.56);
+      ctx.lineTo(rx + rw * 0.28, ry + 2);
+      ctx.lineTo(rx + rw * 0.76, ry + 6);
+      ctx.lineTo(rx + rw - 6, ry + rh * 0.52);
+      ctx.closePath();
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -825,6 +1370,150 @@ export class ArenaRenderer {
       ctx.fill();
       ctx.restore();
     });
+  }
+
+  private drawWheelTracks(ctx: CanvasRenderingContext2D): void {
+    this.wheelTrackPool.forEachActive((t) => {
+      const ratio = t.maxLifeSec > 0 ? Math.max(0, t.lifeSec / t.maxLifeSec) : 0;
+      ctx.save();
+      ctx.translate(Math.round(t.x), Math.round(t.y));
+      ctx.rotate(t.headingRad);
+      ctx.globalAlpha = ratio * 0.32;
+      ctx.fillStyle = '#452714';
+      const halfSpan = t.width * 0.45;
+      ctx.fillRect(-5, -halfSpan - 1.5, 10, 3);
+      ctx.fillRect(-5, halfSpan - 1.5, 10, 3);
+      ctx.restore();
+    });
+  }
+
+  private drawSandWindParticles(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
+    ctx.save();
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.25;
+    for (let i = 0; i < this.sandWindParticles.length; i++) {
+      const w = this.sandWindParticles[i];
+      if (
+        w.x < camX - 60 ||
+        w.x > camX + this.logicalW + 60 ||
+        w.y < camY - 30 ||
+        w.y > camY + this.logicalH + 30
+      ) {
+        continue;
+      }
+      ctx.globalAlpha = w.alpha;
+      ctx.beginPath();
+      ctx.moveTo(w.x, w.y);
+      ctx.lineTo(w.x + w.length, w.y - w.length * 0.14);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawShadowEllipse(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number
+  ): void {
+    ctx.save();
+    // Soft sun cast shadow toward bottom-right
+    ctx.fillStyle = 'rgba(18, 10, 4, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(x + 4, y + 3, rx * 1.1, ry * 0.92, 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    // Tight contact shadow directly under base
+    ctx.fillStyle = 'rgba(10, 6, 3, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawWhiteSilhouette(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    flipX = false
+  ): void {
+    if (!this.flashCanvas || !this.flashCtx || dw <= 0 || dh <= 0) return;
+    const fc = this.flashCanvas;
+    const fctx = this.flashCtx;
+    const w = Math.min(128, Math.max(1, dw));
+    const h = Math.min(128, Math.max(1, dh));
+    fctx.clearRect(0, 0, fc.width, fc.height);
+    fctx.imageSmoothingEnabled = false;
+    fctx.save();
+    fctx.globalCompositeOperation = 'source-over';
+    if (flipX) {
+      fctx.translate(w, 0);
+      fctx.scale(-1, 1);
+    }
+    fctx.drawImage(img, 0, 0, w, h);
+    fctx.globalCompositeOperation = 'source-in';
+    fctx.fillStyle = '#ffffff';
+    fctx.fillRect(0, 0, w, h);
+    fctx.restore();
+
+    ctx.drawImage(fc, 0, 0, w, h, dx, dy, dw, dh);
+  }
+
+  private drawAtmosphereOverlay(ctx: CanvasRenderingContext2D, mapSpec: ArenaMapSpec): void {
+    if (typeof document === 'undefined') return;
+    const key = `${mapSpec.id}_${this.logicalW}_${this.logicalH}`;
+    let atmo = this.atmosphereCache.get(key);
+    if (!atmo) {
+      atmo = document.createElement('canvas');
+      atmo.width = this.logicalW;
+      atmo.height = this.logicalH;
+      const actx = atmo.getContext('2d');
+      if (actx) {
+        // Warm top-left directional sunlight bloom
+        const sun = actx.createRadialGradient(
+          this.logicalW * 0.14,
+          this.logicalH * 0.12,
+          20,
+          this.logicalW * 0.2,
+          this.logicalH * 0.2,
+          Math.max(this.logicalW, this.logicalH) * 0.85
+        );
+        if (mapSpec.id === 'ARENA_TEMPLE') {
+          sun.addColorStop(0, 'rgba(253, 224, 71, 0.08)');
+          sun.addColorStop(0.55, 'rgba(99, 102, 241, 0.03)');
+          sun.addColorStop(1, 'rgba(15, 23, 42, 0.18)');
+        } else if (mapSpec.id === 'ARENA_CANYON') {
+          sun.addColorStop(0, 'rgba(254, 215, 170, 0.12)');
+          sun.addColorStop(0.55, 'rgba(249, 115, 22, 0.04)');
+          sun.addColorStop(1, 'rgba(41, 15, 8, 0.20)');
+        } else {
+          sun.addColorStop(0, 'rgba(254, 243, 199, 0.11)');
+          sun.addColorStop(0.55, 'rgba(251, 191, 36, 0.03)');
+          sun.addColorStop(1, 'rgba(28, 18, 10, 0.16)');
+        }
+        actx.fillStyle = sun;
+        actx.fillRect(0, 0, this.logicalW, this.logicalH);
+
+        // Subtle soft vignette at edges so battle center stays crisp
+        const vig = actx.createRadialGradient(
+          this.logicalW * 0.5,
+          this.logicalH * 0.5,
+          Math.min(this.logicalW, this.logicalH) * 0.38,
+          this.logicalW * 0.5,
+          this.logicalH * 0.5,
+          Math.max(this.logicalW, this.logicalH) * 0.78
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(1, 'rgba(10, 6, 4, 0.22)');
+        actx.fillStyle = vig;
+        actx.fillRect(0, 0, this.logicalW, this.logicalH);
+      }
+      this.atmosphereCache.set(key, atmo);
+    }
+    ctx.drawImage(atmo, 0, 0);
   }
 
   private drawWagonEntity(
@@ -851,19 +1540,30 @@ export class ArenaRenderer {
     enemyMods?: Readonly<SynergyModifiers>
   ): void {
     const turretId = turretTypeToId(equippedTurret);
+    const scale = this.entityScale;
+    const bossScale = isBoss ? 1.2 : 1.0;
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    const bodySize = Math.round(40 * bossScale * scale);
+    const turretSize = Math.round(22 * bossScale * scale);
+    const footRadius = Math.round((isBoss ? 21 : 17) * scale);
+    const recoil = team === 'PLAYER' ? this.playerTurretRecoil : this.enemyTurretRecoil;
 
-    // 1. Foot team ring + double Gold Captain ring + direction arrow
-    drawFootRing(ctx, x, y, isBoss ? 54 : 42, team, true, headingRad);
+    // 0. Ground contact shadow + top-left cast shadow
+    this.drawShadowEllipse(ctx, rx, ry + Math.round(12 * scale), Math.round(20 * bossScale * scale), Math.round(8 * bossScale * scale));
+
+    // 1. Foot team ring + double Gold Captain ring (r=17) + direction arrow
+    drawFootRing(ctx, rx, ry, footRadius, team, true, headingRad);
 
     // Lv.5 Frontal 120° Steel Ram visual shield arc
     if (team === 'ENEMY' && enemyMods?.enemyScenarioLevel === 5) {
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(rx, ry);
       ctx.rotate(headingRad);
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 56, -Math.PI / 3, Math.PI / 3);
+      ctx.arc(0, 0, Math.round(26 * scale), -Math.PI / 3, Math.PI / 3);
       ctx.stroke();
       ctx.restore();
     }
@@ -871,12 +1571,12 @@ export class ArenaRenderer {
     // Lv.10 Phase 2 Awakening Aura
     if (team === 'ENEMY' && enemyMods?.enemyPhase === 2) {
       ctx.save();
-      const p2Pulse = 64 + Math.sin(elapsedSec * 7) * 5;
+      const p2Pulse = Math.round((31 + Math.sin(elapsedSec * 7) * 3) * scale);
       ctx.strokeStyle = 'rgba(220, 38, 38, 0.9)';
-      ctx.lineWidth = 3.5;
-      ctx.setLineDash([12, 5]);
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 4]);
       ctx.beginPath();
-      ctx.arc(x, y, p2Pulse, 0, Math.PI * 2);
+      ctx.arc(rx, ry, p2Pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -884,81 +1584,108 @@ export class ArenaRenderer {
     // 2. Captain Ultimate or Boss aura ring
     if (isBoss) {
       ctx.save();
-      const bossPulse = 58 + Math.sin(elapsedSec * 5) * 4;
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)';
-      ctx.lineWidth = 3.5;
-      ctx.setLineDash([10, 6]);
+      const bossPulse = Math.round((27 + Math.sin(elapsedSec * 5) * 3) * scale);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([7, 4]);
       ctx.beginPath();
-      ctx.arc(x, y, bossPulse, 0, Math.PI * 2);
+      ctx.arc(rx, ry, bossPulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     } else if (ultActive) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.88)';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(x, y, 56, 0, Math.PI * 2);
+      ctx.arc(rx, ry, Math.round(25 * scale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 3. Wagon Sprite (Stage 6 Boss keeps BOSS_SANDWORM; normal wagons use 4-direction cel-shaded sheet + independent rotating turret)
+    // 3. Unified 40x40 (48x48 boss) Wagon Sprite + Independent Rotating 22x22 Turret
     const bossAsset = isBoss ? this.assets.getImage('BOSS_SANDWORM') : null;
     const facingDir = radToFacingDir4(headingRad);
-    const dirBodyAsset = !isBoss
+    const dirBodyAsset = !bossAsset
       ? this.assets.getDirectionalImage(team === 'PLAYER' ? 'sandwalker' : 'enemy_carriage', facingDir)
       : null;
 
-    let hpBarOffsetY = isBoss ? 62 : 48;
+    const hpBarOffsetY = Math.round((isBoss ? 40 : 34) * scale);
+    const bouncePhase = turnBounceSec > 0 ? Math.sin((turnBounceSec / 0.12) * Math.PI) : 0;
 
     if (bossAsset) {
       ctx.save();
-      ctx.translate(x, y);
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = 14;
-      if (hitFlash) {
-        ctx.globalAlpha = 0.72;
-      }
-      ctx.scale(-1, 1);
-      ctx.drawImage(bossAsset, -58, -58, 116, 112);
-      ctx.restore();
-    } else if (dirBodyAsset) {
-      hpBarOffsetY = 68;
-      ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(rx, ry);
       if (dashActive) {
         ctx.shadowColor = '#fbbf24';
-        ctx.shadowBlur = 16;
+        ctx.shadowBlur = 12;
+      } else {
+        ctx.shadowColor = '#ef4444';
+        ctx.shadowBlur = 10;
       }
+      ctx.scale(-1, 1);
+      const drawW = bodySize;
+      const drawH = Math.round(bodySize * 0.96);
+      const dx = Math.round(-drawW * 0.5);
+      const dy = Math.round(-drawH * 0.68);
       if (hitFlash) {
-        ctx.globalAlpha = 0.72;
+        this.drawWhiteSilhouette(ctx, bossAsset, dx, dy, drawW, drawH);
+      } else {
+        ctx.drawImage(bossAsset, dx, dy, drawW, drawH);
+      }
+      ctx.restore();
+    } else if (dirBodyAsset) {
+      ctx.save();
+      ctx.translate(rx, ry);
+      if (dashActive) {
+        ctx.shadowColor = '#fbbf24';
+        ctx.shadowBlur = 12;
       }
 
-      // 2.5D hull interpolation: slight pitch/tilt & squash-stretch wheel bounce (0.12s) on 4-dir change
-      const bouncePhase = turnBounceSec > 0 ? Math.sin((turnBounceSec / 0.12) * Math.PI) : 0;
-      const scaleX = 1 + 0.06 * bouncePhase;
-      const scaleY = 1 - 0.06 * bouncePhase;
+      const scaleX = 1 + 0.05 * bouncePhase;
+      const scaleY = 1 - 0.05 * bouncePhase;
+      const pivotY = Math.round(14 * scale);
 
       ctx.save();
-      ctx.translate(0, 26);
-      ctx.rotate(turningTiltRad);
+      ctx.translate(0, pivotY);
+      ctx.rotate(turningTiltRad * 0.5);
       ctx.scale(scaleX, scaleY);
-      ctx.drawImage(dirBodyAsset, -52, -104, 104, 104);
+      const bx0 = Math.round(-bodySize * 0.5);
+      const by0 = -bodySize;
+      if (hitFlash) {
+        this.drawWhiteSilhouette(ctx, dirBodyAsset, bx0, by0, bodySize, bodySize);
+      } else {
+        ctx.drawImage(dirBodyAsset, bx0, by0, bodySize, bodySize);
+      }
       ctx.restore();
 
       const turretModule = this.assets.getTurretModuleImage(turretId);
       if (turretModule) {
         ctx.save();
-        ctx.translate(0, -16 - bouncePhase * 2);
-        ctx.rotate(aimRad);
-        const turretSize = 52;
-        ctx.drawImage(
-          turretModule,
-          -turretSize * 0.3,
-          -turretSize * 0.5,
-          turretSize,
-          turretSize
+        const recoilX = -Math.cos(aimRad) * recoil;
+        const recoilY = -Math.sin(aimRad) * recoil;
+        ctx.translate(
+          Math.round(recoilX),
+          Math.round(-8 * scale - bouncePhase * 2 + recoilY)
         );
+        ctx.rotate(aimRad);
+        if (hitFlash) {
+          this.drawWhiteSilhouette(
+            ctx,
+            turretModule,
+            Math.round(-turretSize * 0.3),
+            Math.round(-turretSize * 0.5),
+            turretSize,
+            turretSize
+          );
+        } else {
+          ctx.drawImage(
+            turretModule,
+            Math.round(-turretSize * 0.3),
+            Math.round(-turretSize * 0.5),
+            turretSize,
+            turretSize
+          );
+        }
         ctx.restore();
       }
       ctx.restore();
@@ -967,86 +1694,91 @@ export class ArenaRenderer {
       const legacyTurretAsset = this.assets.getImage(TURRET_ASSET_BY_ID[turretId]);
       if (legacyBodyAsset) {
         ctx.save();
-        ctx.translate(x, y);
+        ctx.translate(rx, ry);
         ctx.rotate(headingRad);
         if (dashActive) {
           ctx.shadowColor = '#fbbf24';
-          ctx.shadowBlur = 16;
-        }
-        if (hitFlash) {
-          ctx.globalAlpha = 0.72;
+          ctx.shadowBlur = 12;
         }
         if (team === 'ENEMY') {
           ctx.scale(1, -1);
         }
-        ctx.drawImage(legacyBodyAsset, -46, -34, 92, 68);
+        const half = Math.round(bodySize * 0.5);
+        if (hitFlash) {
+          this.drawWhiteSilhouette(ctx, legacyBodyAsset, -half, -half, bodySize, bodySize);
+        } else {
+          ctx.drawImage(legacyBodyAsset, -half, -half, bodySize, bodySize);
+        }
         if (legacyTurretAsset) {
-          ctx.drawImage(legacyTurretAsset, -12, -16, 44, 32);
+          ctx.drawImage(
+            legacyTurretAsset,
+            Math.round(-turretSize * 0.3 - recoil),
+            Math.round(-turretSize * 0.45),
+            turretSize,
+            Math.round(turretSize * 0.85)
+          );
         }
         ctx.restore();
       } else {
-        drawTopDownWagonFallback(ctx, x, y, headingRad, team, turretId, dashActive, hitFlash);
+        drawTopDownWagonFallback(ctx, rx, ry, headingRad, team, turretId, dashActive, hitFlash, scale * bossScale);
       }
     }
 
-    // 4. World-space crisp HP Bar above Wagon / Boss
-    const barW = isBoss ? 92 : 72;
-    const barH = isBoss ? 8 : 7;
-    const bx = x - barW * 0.5;
-    const by = y - hpBarOffsetY;
+    // 4. Tiered High-Contrast World-Space HP Bar (42x5px @ y-34 for wagons)
+    const barW = Math.round((isBoss ? 50 : 42) * scale);
+    const barH = Math.round((isBoss ? 6 : 5) * scale);
+    const bx = Math.round(rx - barW * 0.5);
+    const by = ry - hpBarOffsetY;
     const hpRatio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-    ctx.fillStyle = team === 'PLAYER' ? '#3b82f6' : isBoss ? '#f43f5e' : '#ef4444';
-    ctx.fillRect(bx, by, barW * hpRatio, barH);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.94)';
+    ctx.fillRect(bx - 1.5, by - 1.5, barW + 3, barH + 3);
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+    ctx.fillRect(bx, by, barW, barH);
+    const fillW = Math.round(barW * hpRatio);
+    ctx.fillStyle = team === 'PLAYER' ? '#38bdf8' : isBoss ? '#f43f5e' : '#ef4444';
+    ctx.fillRect(bx, by, fillW, barH);
+    if (fillW > 2) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.fillRect(bx, by, fillW, 1.5);
+    }
 
-    // Captain / Boss tag + Wu Xing multi-core element indicator on enemy wagon
-    ctx.font = isBoss ? 'bold 11px sans-serif' : 'bold 10px sans-serif';
-    ctx.textAlign = 'center';
+    // 5. Concise Enemy Wagon Icon Badge (zero verbose text) or Player Element Pip
     if (team === 'ENEMY') {
       const coreList: readonly ElementType[] =
         enemyMods?.enemyCoreElements && enemyMods.enemyCoreElements.length > 0
           ? enemyMods.enemyCoreElements
           : [isBoss ? 'SUN' : enemyCoreEl ?? TURRET_ELEMENT_MAP[equippedTurret]];
       const mult = computeMultiCoreCounterMult(playerTurretEl, coreList);
-      const arrow = mult > 1.05 ? ' ▲' : mult < 0.95 ? ' ▼' : '';
+      const arrow = mult > 1.05 ? '▲' : mult < 0.95 ? '▼' : '';
       const coreIcons = coreList.map((el) => ELEMENT_META[el].icon).join('');
-      const wagonName =
-        enemyMods?.enemyWagonName ?? (isBoss ? '태초의 아포피스 오행 패왕차' : '적군 지휘 마차');
-      const lvPrefix = enemyMods?.enemyScenarioLevel ? `Lv.${enemyMods.enemyScenarioLevel} ` : '';
-      const linkSuffix = enemyLinkActive
-        ? enemyMods && enemyMods.enemyLinkRequiredKills > 1
-          ? ` [링크 ${enemyMods.enemyEscortsDeadCount}/${enemyMods.enemyLinkRequiredKills}]`
-          : ' [링크]'
-        : enemyLinkBroken
-          ? ' [BREAK]'
-          : '';
-      const rotSuffix =
+      const lvStr = enemyMods?.enemyScenarioLevel ? `Lv.${enemyMods.enemyScenarioLevel}` : '';
+      const statusIcon = enemyLinkActive ? '🛡' : enemyLinkBroken ? '💥' : '';
+      const rotStr =
         enemyMods?.enemyCoreRotationRemainSec && enemyMods.enemyCoreRotationRemainSec > 0
-          ? ` [${Math.ceil(enemyMods.enemyCoreRotationRemainSec)}s]`
+          ? ` ${Math.ceil(enemyMods.enemyCoreRotationRemainSec)}s`
           : '';
-      ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#fee2e2';
-      ctx.fillText(
-        `${coreIcons} ${lvPrefix}${wagonName}${arrow}${linkSuffix}${rotSuffix}`,
-        x,
-        by - 4
-      );
+      const badge = `${coreIcons} ${lvStr}${arrow}${statusIcon}${rotStr}`.trim();
+
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.lineWidth = 2.5;
+      ctx.strokeText(badge, rx, by - 4);
+      ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#f8fafc';
+      ctx.fillText(badge, rx, by - 4);
+
       if (enemyMods && enemyMods.enemyCoreExposedRemainSec > 0) {
         ctx.fillStyle = '#fde047';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(
-          `💥 코어 노출 +50%! (${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s)`,
-          x,
-          by - 18
-        );
+        ctx.font = 'bold 10px sans-serif';
+        ctx.strokeText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 15);
+        ctx.fillText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 15);
       }
     } else {
-      // Minimal Player Wagon indicator: crisp element dot instead of verbose nameplate text
       const pElMeta = ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]];
       ctx.fillStyle = pElMeta.colorHex;
       ctx.beginPath();
-      ctx.arc(bx - 7, by + barH * 0.5, 4, 0, Math.PI * 2);
+      ctx.arc(bx - 5, by + barH * 0.5, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1330,17 +2062,27 @@ export class ArenaRenderer {
     elapsedSec = 0
   ): void {
     const spec = SUPPORT_UNIT_SPECS[u.charId];
-    drawFootRing(ctx, u.x, u.y, 20, u.team, false, u.facingRad);
+    const scale = this.entityScale;
+    const rx = Math.round(u.x);
+    const ry = Math.round(u.y);
+    const unitSize = Math.round(40 * scale);
+    const footRadius = Math.round(15 * scale);
+
+    // 0. Contact shadow + sun cast shadow beneath feet
+    this.drawShadowEllipse(ctx, rx, ry + Math.round(9 * scale), Math.round(11 * scale), Math.round(5 * scale));
+
+    // 1. Thin foot ring (r=15)
+    drawFootRing(ctx, rx, ry, footRadius, u.team, false, u.facingRad);
 
     if (soloResonanceActive) {
       ctx.save();
-      ctx.translate(u.x, u.y);
+      ctx.translate(rx, ry);
       ctx.rotate(elapsedSec * 2.2);
       ctx.strokeStyle = ELEMENT_META[u.element].colorHex;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.arc(0, 0, 25, 0, Math.PI * 2);
+      ctx.arc(0, 0, Math.round(18 * scale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -1348,14 +2090,15 @@ export class ArenaRenderer {
     if (u.shieldHp > 0 && u.shieldRemainSec > 0) {
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(u.x, u.y, 23, 0, Math.PI * 2);
+      ctx.arc(rx, ry, Math.round(17 * scale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    const dirRad = Math.hypot(u.vx, u.vy) > 5 ? Math.atan2(u.vy, u.vx) : u.facingRad;
+    const spd = Math.hypot(u.vx, u.vy);
+    const dirRad = spd > 5 ? Math.atan2(u.vy, u.vx) : u.facingRad;
     const facingDir = radToFacingDir4(dirRad);
 
     const enemyDisplaySpec = ENEMY_UNIT_DISPLAY_SPECS[u.charId];
@@ -1366,40 +2109,56 @@ export class ArenaRenderer {
           ? this.assets.getDirectionalImage('sand_raider', facingDir)
           : null;
 
-    let hpOffsetY = 29;
+    // 4-frame stride bounce + attack lunge offset
+    const strideBob =
+      spd > 15 ? -Math.round(Math.abs(Math.sin(elapsedSec * (6 + spd * 0.04))) * 2.5) : 0;
+    const isAttacking =
+      u.attackCooldownSec > 0 && u.attackTimerSec > u.attackCooldownSec * 0.72;
+    const attackLunge = isAttacking ? 3.5 * scale : 0;
+    const lungeX = Math.round(Math.cos(u.facingRad) * attackLunge);
+    const lungeY = Math.round(Math.sin(u.facingRad) * attackLunge);
+    const isWhiteHit = u.hitFlashSec > 0.04;
 
     if (dirImg) {
-      hpOffsetY = 46;
       ctx.save();
-      ctx.translate(u.x, u.y);
-      if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
+      ctx.translate(rx + lungeX, ry + strideBob + lungeY);
       if (u.team === 'ENEMY') {
-        ctx.shadowColor = 'rgba(239, 68, 68, 0.75)';
-        ctx.shadowBlur = 8;
+        ctx.shadowColor = 'rgba(239, 68, 68, 0.72)';
+        ctx.shadowBlur = 6;
       }
-      // 4-direction sprite with bottom-center pivot (0.5, 1.0) at (u.x, u.y + 10) — no horizontal flip
-      ctx.drawImage(dirImg, -26, -42, 52, 52);
+      const dx = Math.round(-unitSize * 0.5);
+      const dy = Math.round(-unitSize * 0.8);
+      if (isWhiteHit) {
+        this.drawWhiteSilhouette(ctx, dirImg, dx, dy, unitSize, unitSize);
+      } else {
+        ctx.drawImage(dirImg, dx, dy, unitSize, unitSize);
+      }
       ctx.restore();
     } else {
       const assetKey = u.team === 'ENEMY' ? enemyDisplaySpec.assetKey : spec.assetKey;
       const legacyImg = this.assets.getImage(assetKey);
       if (legacyImg) {
         ctx.save();
-        ctx.translate(u.x, u.y);
-        if (u.hitFlashSec > 0) ctx.globalAlpha = 0.7;
+        ctx.translate(rx + lungeX, ry + strideBob + lungeY);
         if (u.team === 'ENEMY') {
-          ctx.shadowColor = 'rgba(239, 68, 68, 0.75)';
-          ctx.shadowBlur = 8;
-          ctx.scale(-1, 1);
+          ctx.shadowColor = 'rgba(239, 68, 68, 0.72)';
+          ctx.shadowBlur = 6;
         }
-        ctx.drawImage(legacyImg, -20, -24, 40, 44);
+        const dx = Math.round(-unitSize * 0.5);
+        const dy = Math.round(-unitSize * 0.8);
+        if (isWhiteHit) {
+          this.drawWhiteSilhouette(ctx, legacyImg, dx, dy, unitSize, unitSize, u.team === 'ENEMY');
+        } else {
+          if (u.team === 'ENEMY') ctx.scale(-1, 1);
+          ctx.drawImage(legacyImg, dx, dy, unitSize, unitSize);
+        }
         ctx.restore();
       } else {
         drawTopDownUnitFallback(
           ctx,
-          u.x,
-          u.y,
-          u.hitFlashSec > 0 ? '#ffffff' : u.team === 'ENEMY' ? '#dc2626' : spec.colorHex,
+          rx + lungeX,
+          ry + lungeY,
+          isWhiteHit ? '#ffffff' : u.team === 'ENEMY' ? '#dc2626' : spec.colorHex,
           u.radius
         );
       }
@@ -1408,38 +2167,38 @@ export class ArenaRenderer {
     if (u.weakMarkRemainSec > 0) {
       ctx.save();
       ctx.strokeStyle = '#22c55e';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(u.x, u.y, 13, 0, Math.PI * 2);
+      ctx.arc(rx, ry, Math.round(12 * scale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Overhead ultra-clean mini HP bar + element dot (nameplate text hidden during battle to avoid text clutter)
-    const barW = 34;
-    const barH = 4;
-    const bx = u.x - barW * 0.5;
-    const by = u.y - hpOffsetY;
+    // Overhead compact tiered HP bar (30x3.5px @ y-32 for units)
+    const barW = Math.round(30 * scale);
+    const barH = 3.5;
+    const bx = Math.round(rx - barW * 0.5);
+    const by = ry - Math.round(32 * scale);
     const ratio = u.maxHp > 0 ? Math.max(0, Math.min(1, u.hp / u.maxHp)) : 0;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
     ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
-    ctx.fillStyle = u.team === 'PLAYER' ? '#3b82f6' : '#ef4444';
-    ctx.fillRect(bx, by, barW * ratio, barH);
+    ctx.fillStyle = u.team === 'PLAYER' ? '#38bdf8' : '#ef4444';
+    ctx.fillRect(bx, by, Math.round(barW * ratio), barH);
 
     const elMeta = ELEMENT_META[u.element];
     ctx.fillStyle = elMeta.colorHex;
     ctx.beginPath();
-    ctx.arc(bx - 5, by + barH * 0.5, 3.2, 0, Math.PI * 2);
+    ctx.arc(bx - 4, by + barH * 0.5, 2.8, 0, Math.PI * 2);
     ctx.fill();
 
     if (u.team === 'ENEMY') {
       const mult = computeElementCounterMult(playerTurretEl, u.element);
       if (mult > 1.05 || mult < 0.95) {
-        ctx.font = 'bold 9px sans-serif';
+        ctx.font = 'bold 8.5px sans-serif';
         ctx.textAlign = 'left';
         ctx.fillStyle = mult > 1.05 ? '#86efac' : '#fca5a5';
-        ctx.fillText(mult > 1.05 ? '▲' : '▼', bx + barW + 3, by + barH);
+        ctx.fillText(mult > 1.05 ? '▲' : '▼', bx + barW + 2, by + barH);
       }
     }
   }
@@ -1448,9 +2207,10 @@ export class ArenaRenderer {
     const targetId = frame.manualLockTargetId;
     if (!targetId) return;
 
+    const scale = this.entityScale;
     let tx = frame.enemyWagon.x;
     let ty = frame.enemyWagon.y;
-    let radius = 48;
+    let radius = Math.round(25 * scale);
 
     if (targetId !== ENEMY_WAGON_TARGET_ID) {
       let found: SupportUnitState | null = null;
@@ -1463,7 +2223,7 @@ export class ArenaRenderer {
       if (!found) return;
       tx = found.x;
       ty = found.y;
-      radius = 27;
+      radius = Math.round(19 * scale);
     }
 
     const vfxLockImg = this.assets.getOptionalVfxImage('vfx_focus_lock');
@@ -1541,10 +2301,10 @@ export class ArenaRenderer {
       ctx.save();
       ctx.rotate(frame.elapsedSec * 3.2);
       ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([10, 6]);
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 5]);
       ctx.beginPath();
-      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.arc(0, 0, Math.round(28 * this.entityScale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -1559,9 +2319,9 @@ export class ArenaRenderer {
             : '#f97316';
       ctx.fillStyle = cColor;
       ctx.strokeStyle = '#1c1412';
-      ctx.lineWidth = 2;
-      ctx.fillRect(-34, 6, 16, 14);
-      ctx.strokeRect(-34, 6, 16, 14);
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(-20, 4, 10, 8);
+      ctx.strokeRect(-20, 4, 10, 8);
     }
 
     // Equipped Boss Trophy ornament on front/top chassis
@@ -1574,11 +2334,11 @@ export class ArenaRenderer {
             : '#c084fc';
       ctx.fillStyle = tColor;
       ctx.strokeStyle = '#1c1412';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(28, -22);
-      ctx.lineTo(40, -14);
-      ctx.lineTo(28, -6);
+      ctx.moveTo(15, -14);
+      ctx.lineTo(23, -9);
+      ctx.lineTo(15, -4);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -1644,22 +2404,120 @@ export class ArenaRenderer {
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D, combat: ArenaCombatSystem): void {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
     combat.projectilePool.forEachActive((p) => {
+      // 4-frame tapered motion trail
+      if (p.trailCount > 1) {
+        for (let i = 0; i < p.trailCount - 1; i++) {
+          const tRatio = (i + 1) / p.trailCount;
+          ctx.globalAlpha = tRatio * 0.42;
+          ctx.strokeStyle = p.colorHex;
+          ctx.lineWidth = Math.max(1.2, p.radius * tRatio * 1.15);
+          ctx.beginPath();
+          ctx.moveTo(p.trailX[i], p.trailY[i]);
+          ctx.lineTo(p.trailX[i + 1], p.trailY[i + 1]);
+          ctx.stroke();
+        }
+      }
+
+      const ang = Math.atan2(p.vy, p.vx);
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(Math.atan2(p.vy, p.vx));
-      ctx.fillStyle = p.colorHex;
+      ctx.rotate(ang);
+
       if (p.kind === 'LASER') {
-        ctx.fillRect(-10, -2, 20, 4);
+        ctx.globalAlpha = 0.72;
+        ctx.fillStyle = p.colorHex;
+        ctx.fillRect(-12, -3, 24, 6);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-10, -1.3, 20, 2.6);
       } else if (p.kind === 'HARPOON' || p.kind === 'SERA_ARROW') {
-        ctx.fillRect(-8, -2, 16, 4);
+        ctx.globalAlpha = 0.78;
+        ctx.fillStyle = p.colorHex;
+        ctx.fillRect(-9, -2.5, 18, 5);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(-7, -1, 14, 2);
       } else {
+        ctx.globalAlpha = 0.65;
+        ctx.fillStyle = p.colorHex;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
+        ctx.arc(0, 0, p.radius * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1.8, p.radius * 0.55), 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
     });
+
+    ctx.restore();
+  }
+
+  private drawAdditiveCombatVfx(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    this.muzzleFlashPool.forEachActive((m) => {
+      const ratio = m.maxLifeSec > 0 ? Math.max(0, m.lifeSec / m.maxLifeSec) : 0;
+      const r = m.radius * (0.65 + (1 - ratio) * 0.6);
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.angleRad);
+      ctx.globalAlpha = ratio * 0.85;
+      ctx.fillStyle = m.colorHex;
+      ctx.beginPath();
+      ctx.ellipse(r * 0.45, 0, r, r * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = ratio;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(r * 0.25, 0, r * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+
+    this.sparkPool.forEachActive((s) => {
+      const ratio = s.maxLifeSec > 0 ? Math.max(0, s.lifeSec / s.maxLifeSec) : 0;
+      const spd = Math.hypot(s.vx, s.vy);
+      const nx = spd > 1 ? s.vx / spd : 1;
+      const ny = spd > 1 ? s.vy / spd : 0;
+      const len = s.length * ratio;
+      ctx.globalAlpha = ratio * 0.9;
+      ctx.strokeStyle = s.colorHex;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - nx * len, s.y - ny * len);
+      ctx.stroke();
+
+      ctx.globalAlpha = ratio;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - nx * len * 0.6, s.y - ny * len * 0.6);
+      ctx.stroke();
+    });
+
+    this.heatWavePool.forEachActive((hw) => {
+      const ratio = hw.maxLifeSec > 0 ? Math.max(0, hw.lifeSec / hw.maxLifeSec) : 0;
+      const rad = 10 + (1 - ratio) * hw.maxRadius;
+      ctx.globalAlpha = ratio * 0.55;
+      ctx.strokeStyle = hw.colorHex;
+      ctx.lineWidth = 2.5 * ratio;
+      ctx.beginPath();
+      ctx.arc(hw.x, hw.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    ctx.restore();
   }
 
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, combat: ArenaCombatSystem): void {

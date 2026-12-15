@@ -286,7 +286,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'SAND',
     assetKey: 'CHAR_TAREK',
     colorHex: '#E53935',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 460,
     hpPerLv: 56,
     baseAtk: 25,
@@ -298,7 +298,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 0.95,
     skillName: '방패 충격파',
     skillCooldownSec: 7.0,
-    spawnOffset: { dx: 64, dy: -26 },
+    spawnOffset: { dx: 44, dy: -18 },
   },
   sera: {
     id: 'sera',
@@ -308,7 +308,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'STEEL',
     assetKey: 'CHAR_SERA',
     colorHex: '#43A047',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 280,
     hpPerLv: 32,
     baseAtk: 28,
@@ -320,7 +320,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 0.8,
     skillName: '관통 속사',
     skillCooldownSec: 6.0,
-    spawnOffset: { dx: -24, dy: -66 },
+    spawnOffset: { dx: -16, dy: -44 },
   },
   zara: {
     id: 'zara',
@@ -330,7 +330,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'WIND',
     assetKey: 'CHAR_ZARA',
     colorHex: '#8E24AA',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 270,
     hpPerLv: 30,
     baseAtk: 27,
@@ -342,7 +342,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 1.1,
     skillName: '열사 모래폭풍',
     skillCooldownSec: 8.0,
-    spawnOffset: { dx: -56, dy: 58 },
+    spawnOffset: { dx: -34, dy: 32 },
   },
   lili: {
     id: 'lili',
@@ -352,7 +352,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'OASIS',
     assetKey: 'CHAR_LILI',
     colorHex: '#FDD835',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 300,
     hpPerLv: 36,
     baseAtk: 17,
@@ -364,7 +364,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 1.05,
     skillName: '태양빛 치유파',
     skillCooldownSec: 6.5,
-    spawnOffset: { dx: -68, dy: -10 },
+    spawnOffset: { dx: -46, dy: -8 },
   },
   harun: {
     id: 'harun',
@@ -374,7 +374,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'SAND',
     assetKey: 'CHAR_HARUN',
     colorHex: '#f59e0b',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 340,
     hpPerLv: 42,
     baseAtk: 24,
@@ -386,7 +386,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 0.95,
     skillName: '황금 보급·모래지뢰',
     skillCooldownSec: 7.5,
-    spawnOffset: { dx: -38, dy: 44 },
+    spawnOffset: { dx: -28, dy: 34 },
   },
   nadia: {
     id: 'nadia',
@@ -396,7 +396,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'WIND',
     assetKey: 'CHAR_NADIA',
     colorHex: '#14b8a6',
-    radiusPx: 17,
+    radiusPx: 14,
     baseHp: 275,
     hpPerLv: 32,
     baseAtk: 33,
@@ -408,7 +408,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 0.65,
     skillName: '질풍 쌍단검 난무',
     skillCooldownSec: 5.5,
-    spawnOffset: { dx: 46, dy: 52 },
+    spawnOffset: { dx: 34, dy: 34 },
   },
   aziz: {
     id: 'aziz',
@@ -418,7 +418,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     element: 'OASIS',
     assetKey: 'CHAR_AZIZ',
     colorHex: '#0ea5e9',
-    radiusPx: 18,
+    radiusPx: 14,
     baseHp: 310,
     hpPerLv: 38,
     baseAtk: 22,
@@ -430,7 +430,7 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     attackCooldownSec: 1.05,
     skillName: '수류 약화 결계',
     skillCooldownSec: 7.2,
-    spawnOffset: { dx: -44, dy: -52 },
+    spawnOffset: { dx: -32, dy: -36 },
   },
 };
 
@@ -527,7 +527,7 @@ export interface WagonTurretCombatSpec {
 export const COMBAT_TEMPO_SCALE = 0.75;
 export const ENEMY_LINK_BREAK_VULN_DURATION_SEC = 6.0;
 export const ENEMY_LINK_BREAK_DEF_REDUCTION = 0.25;
-export const FORMATION_COMBO_RADIUS_PX = 250;
+export const FORMATION_COMBO_RADIUS_PX = 185;
 export const LILI_WAGON_HEAL_EFFICIENCY = 0.25;
 export const PROJECTILE_SPEED_SCALE = 0.7;
 export const MAX_FIRE_RATE_MULT = 1.45;

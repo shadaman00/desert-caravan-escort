@@ -1,4 +1,4 @@
-import type { ArenaMapId } from '@/data/arenaMapData';
+import type { ArenaMapId, ObstacleKind } from '@/data/arenaMapData';
 import { ASSET_MANIFEST, type AssetKey, type TurretId } from '@/data/masterData';
 import { isTiledMapData, type TiledMapData } from '@/data/tiledMapTypes';
 
@@ -50,6 +50,13 @@ const TURRET_IDS: readonly TurretId[] = ['TUR_01', 'TUR_02', 'TUR_03'];
 const TILED_MAP_IDS: readonly ArenaMapId[] = ['ARENA_OASIS', 'ARENA_CANYON', 'ARENA_TEMPLE'];
 const OPTIONAL_VFX_NAMES = ['vfx_focus_lock', 'vfx_link_break', 'vfx_oheng_burst'] as const;
 
+export const OBSTACLE_PROP_PATHS: Record<ObstacleKind, string> = {
+  CANYON_ROCK: 'assets/props/prop_canyon_rock.png',
+  TEMPLE_PILLAR: 'assets/props/prop_temple_pillar.png',
+  PALM_CLUSTER: 'assets/props/prop_palm_cluster.png',
+};
+const OBSTACLE_PROP_KINDS: readonly ObstacleKind[] = ['CANYON_ROCK', 'TEMPLE_PILLAR', 'PALM_CLUSTER'];
+
 export interface AssetLoadSummary {
   total: number;
   loaded: number;
@@ -97,6 +104,7 @@ export class AssetLoader {
   private readonly directionalImages = new Map<string, HTMLImageElement>();
   private readonly turretModuleImages = new Map<TurretId, HTMLImageElement>();
   private readonly optionalVfxImages = new Map<string, HTMLImageElement>();
+  private readonly propImages = new Map<ObstacleKind, HTMLImageElement>();
   private tiledTilesetImage: HTMLImageElement | null = null;
   private readonly tiledMaps = new Map<ArenaMapId, TiledMapData>();
 
@@ -142,6 +150,11 @@ export class AssetLoader {
 
   public getOptionalVfxImage(name: string): HTMLImageElement | null {
     const img = this.optionalVfxImages.get(name);
+    return isValidLoadedImage(img) ? img : null;
+  }
+
+  public getPropImage(kind: ObstacleKind): HTMLImageElement | null {
+    const img = this.propImages.get(kind);
     return isValidLoadedImage(img) ? img : null;
   }
 
@@ -310,6 +323,19 @@ export class AssetLoader {
         loadImageUrl(`${cleanBase}${relPath}`).then((img) => {
           if (img) {
             this.optionalVfxImages.set(vfxName, img);
+          }
+        })
+      );
+    }
+
+    for (let i = 0; i < OBSTACLE_PROP_KINDS.length; i++) {
+      const kind = OBSTACLE_PROP_KINDS[i];
+      const relPath = OBSTACLE_PROP_PATHS[kind];
+      if (!isAvailable(relPath)) continue;
+      tasks.push(
+        loadImageUrl(`${cleanBase}${relPath}`).then((img) => {
+          if (img) {
+            this.propImages.set(kind, img);
           }
         })
       );

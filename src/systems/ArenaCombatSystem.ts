@@ -87,6 +87,24 @@ export interface ArenaProjectile extends Poolable {
   cadenceKind: TurretCadenceKind | null;
   lifeSec: number;
   colorHex: string;
+  trailX: [number, number, number, number];
+  trailY: [number, number, number, number];
+  trailCount: number;
+}
+
+export interface CombatMuzzleVfxEvent {
+  x: number;
+  y: number;
+  angleRad: number;
+  colorHex: string;
+}
+
+export interface CombatImpactVfxEvent {
+  x: number;
+  y: number;
+  colorHex: string;
+  intensity: number;
+  isHeatWave: boolean;
 }
 
 export type AoeKind =
@@ -238,6 +256,9 @@ function createProjectile(): ArenaProjectile {
     cadenceKind: null,
     lifeSec: 0,
     colorHex: '#facc15',
+    trailX: [0, 0, 0, 0],
+    trailY: [0, 0, 0, 0],
+    trailCount: 0,
   };
 }
 
@@ -248,6 +269,7 @@ function resetProjectile(p: ArenaProjectile): void {
   p.splashRadius = 0;
   p.appliesWeakMark = false;
   p.cadenceKind = null;
+  p.trailCount = 0;
 }
 
 function createAoeEffect(): ArenaAoeEffect {
@@ -446,6 +468,22 @@ export class ArenaCombatSystem {
   private mvpShieldShatteredByPowder = false;
   private readonly mvpHeroDamage = new Map<string, number>();
 
+  private readonly vfxMuzzles: CombatMuzzleVfxEvent[] = Array.from({ length: 8 }, () => ({
+    x: 0,
+    y: 0,
+    angleRad: 0,
+    colorHex: '#facc15',
+  }));
+  private vfxMuzzleCount = 0;
+  private readonly vfxImpacts: CombatImpactVfxEvent[] = Array.from({ length: 16 }, () => ({
+    x: 0,
+    y: 0,
+    colorHex: '#facc15',
+    intensity: 1,
+    isHeatWave: false,
+  }));
+  private vfxImpactCount = 0;
+
   public reset(): void {
     this.projectilePool.releaseAll();
     this.aoePool.releaseAll();
@@ -491,7 +529,50 @@ export class ArenaCombatSystem {
     this.mvpBossPartHijackCount = 0;
     this.mvpShieldShatteredByPowder = false;
     this.mvpHeroDamage.clear();
+    this.vfxMuzzleCount = 0;
+    this.vfxImpactCount = 0;
     this.clearEvents();
+  }
+
+  public getFrameMuzzles(): readonly CombatMuzzleVfxEvent[] {
+    return this.vfxMuzzles;
+  }
+
+  public getFrameMuzzleCount(): number {
+    return this.vfxMuzzleCount;
+  }
+
+  public getFrameImpacts(): readonly CombatImpactVfxEvent[] {
+    return this.vfxImpacts;
+  }
+
+  public getFrameImpactCount(): number {
+    return this.vfxImpactCount;
+  }
+
+  private pushMuzzleEvent(x: number, y: number, angleRad: number, colorHex: string): void {
+    if (this.vfxMuzzleCount >= this.vfxMuzzles.length) return;
+    const slot = this.vfxMuzzles[this.vfxMuzzleCount++];
+    slot.x = x;
+    slot.y = y;
+    slot.angleRad = angleRad;
+    slot.colorHex = colorHex;
+  }
+
+  private pushImpactEvent(
+    x: number,
+    y: number,
+    colorHex: string,
+    intensity = 1,
+    isHeatWave = false
+  ): void {
+    if (this.vfxImpactCount >= this.vfxImpacts.length) return;
+    const slot = this.vfxImpacts[this.vfxImpactCount++];
+    slot.x = x;
+    slot.y = y;
+    slot.colorHex = colorHex;
+    slot.intensity = intensity;
+    slot.isHeatWave = isHeatWave;
   }
 
   public onPlayerManualTurretSwitch(nextTurret: WagonTurretType): TurretCadenceKind | null {
@@ -591,6 +672,8 @@ export class ArenaCombatSystem {
     this.events.bossPartDropped = false;
     this.events.bossPartHijacked = false;
     this.events.shieldShatteredByPowder = false;
+    this.vfxMuzzleCount = 0;
+    this.vfxImpactCount = 0;
   }
 
   public selectManualTargetAtWorld(
@@ -886,10 +969,12 @@ export class ArenaCombatSystem {
     } else {
       proj.resonanceElement = null;
     }
-    proj.x = shooterWagon.x + (dx / dist) * 28;
-    proj.y = shooterWagon.y + (dy / dist) * 28;
+    proj.x = shooterWagon.x + (dx / dist) * 18;
+    proj.y = shooterWagon.y + (dy / dist) * 18;
     proj.vx = (dx / dist) * spec.projSpeed;
     proj.vy = (dy / dist) * spec.projSpeed;
+    proj.trailCount = 0;
+    this.pushMuzzleEvent(proj.x, proj.y, Math.atan2(dy, dx), activeCadence ? TURRET_CADENCE_SPECS[activeCadence].colorHex : spec.colorHex);
     proj.radius = spec.type === 'MORTAR' ? 8 : spec.type === 'LASER' ? 4 : 6;
     proj.atk = atkScaled;
     proj.turretMult = 1.0;
@@ -941,9 +1026,9 @@ export class ArenaCombatSystem {
       const dx = u.x - pw.x;
       const dy = u.y - pw.y;
       const dist = Math.hypot(dx, dy);
-      if (dist <= 52) {
+      if (dist <= 44) {
         this.dashHitImmunity.set(u.id, 0.45);
-        const pushDist = 72;
+        const pushDist = 64;
         const nx = dist > 1 ? dx / dist : Math.cos(pw.headingRad);
         const ny = dist > 1 ? dy / dist : Math.sin(pw.headingRad);
         u.x += nx * pushDist;
@@ -957,7 +1042,7 @@ export class ArenaCombatSystem {
     if ((this.dashHitImmunity.get(ENEMY_WAGON_TARGET_ID) ?? 0) <= 0) {
       const dx = ew.x - pw.x;
       const dy = ew.y - pw.y;
-      if (Math.hypot(dx, dy) <= 68) {
+      if (Math.hypot(dx, dy) <= 56) {
         this.dashHitImmunity.set(ENEMY_WAGON_TARGET_ID, 0.45);
         const dmg = 45 * (suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0);
         this.damageWagon(enemyWagon, dmg, false, 'ENEMY', ctx);
@@ -1531,10 +1616,23 @@ export class ArenaCombatSystem {
         return;
       }
 
+      const prevX = p.x;
+      const prevY = p.y;
+      for (let t = Math.min(3, p.trailCount); t >= 1; t--) {
+        p.trailX[t] = p.trailX[t - 1];
+        p.trailY[t] = p.trailY[t - 1];
+      }
+      p.trailX[0] = prevX;
+      p.trailY[0] = prevY;
+      p.trailCount = Math.min(4, p.trailCount + 1);
+
       p.x += p.vx * dtSec;
       p.y += p.vy * dtSec;
+      const midX = (prevX + p.x) * 0.5;
+      const midY = (prevY + p.y) * 0.5;
 
       if (p.blocksOnObstacle && ctx.mapSystem.isPointInsideObstacle(p.x, p.y)) {
+        this.pushImpactEvent(p.x, p.y, p.colorHex, 0.7, false);
         this.projectilePool.release(p);
         return;
       }
@@ -1548,13 +1646,16 @@ export class ArenaCombatSystem {
       const seraPenVal =
         p.team === 'PLAYER' && synMods ? synMods.seraMarkedArmorPen : WEAK_MARK_SERA_PEN;
 
-      // Check opposing wagon AABB hit
-      const halfW = WAGON_HITBOX_W * 0.5 + p.radius;
-      const halfH = WAGON_HITBOX_H * 0.5 + p.radius;
-      if (
-        Math.abs(p.x - targetWagon.x) <= halfW &&
-        Math.abs(p.y - targetWagon.y) <= halfH
-      ) {
+      // Check opposing wagon AABB hit (including swept midpoint + symmetric combat hit envelope for 40x40 chassis)
+      const halfW = WAGON_HITBOX_W * 0.5 + p.radius + 16;
+      const halfH = WAGON_HITBOX_H * 0.5 + p.radius + 10;
+      const hitWagonEnd =
+        Math.abs(p.x - targetWagon.x) <= halfW && Math.abs(p.y - targetWagon.y) <= halfH;
+      const hitWagonMid =
+        !hitWagonEnd &&
+        Math.abs(midX - targetWagon.x) <= halfW &&
+        Math.abs(midY - targetWagon.y) <= halfH;
+      if (hitWagonEnd || hitWagonMid) {
         if (targetTeam === 'PLAYER' && this.isPointCoveredBySteamSmoke(targetWagon.x, targetWagon.y) && Math.random() < 0.55) {
           this.spawnFloatingText(targetWagon.x, targetWagon.y - 38, '연막 회피!', '#e2e8f0', false);
           this.projectilePool.release(p);
@@ -1563,6 +1664,7 @@ export class ArenaCombatSystem {
         if (p.splashRadius > 0) {
           this.triggerSplash(p, ctx, suddenDeathActive);
         } else {
+          this.pushImpactEvent(p.x, p.y, p.colorHex, 1.0, p.kind === 'LASER' || p.cadenceKind !== null);
           if (p.team === 'PLAYER' && p.cadenceKind === 'MOLTEN_SHELL') {
             this.enemyMoltenDefShredRemainSec = Math.max(this.enemyMoltenDefShredRemainSec, 5.0);
           }
@@ -1640,11 +1742,11 @@ export class ArenaCombatSystem {
         return;
       }
 
-      // Check opposing alive support units
+      // Check opposing alive support units (symmetric +4px combat hit padding)
       for (let i = 0; i < units.length; i++) {
         const u = units[i];
         if (!u.alive || u.team !== targetTeam) continue;
-        const hitR = u.radius + p.radius;
+        const hitR = u.radius + p.radius + 4;
         if ((p.x - u.x) ** 2 + (p.y - u.y) ** 2 <= hitR * hitR) {
           if (targetTeam === 'PLAYER' && this.isPointCoveredBySteamSmoke(u.x, u.y) && Math.random() < 0.55) {
             this.spawnFloatingText(u.x, u.y - 22, '회피!', '#e2e8f0', false);
@@ -1654,6 +1756,7 @@ export class ArenaCombatSystem {
           if (p.splashRadius > 0) {
             this.triggerSplash(p, ctx, suddenDeathActive);
           } else {
+            this.pushImpactEvent(p.x, p.y, p.colorHex, 0.85, p.kind === 'LASER' || p.cadenceKind !== null);
             if (p.team === 'PLAYER' && p.kind === 'LASER' && ctx.mapSystem.getTerrainZoneAt(u.x, u.y) === 'WATER_STREAM') {
               this.tryTriggerTerrainReaction('STEAM_SMOKE', u.x, u.y, ctx);
             }
@@ -1742,11 +1845,22 @@ export class ArenaCombatSystem {
       0,
       p.kind === 'ZARA_ORB' ? '#9333ea' : '#f97316'
     );
+    this.pushImpactEvent(
+      p.x,
+      p.y,
+      p.kind === 'ZARA_ORB' ? '#c084fc' : '#f97316',
+      1.35,
+      p.kind === 'MORTAR'
+    );
     if (p.team === 'PLAYER' && p.cadenceKind === 'MOLTEN_SHELL') {
       this.enemyMoltenDefShredRemainSec = Math.max(this.enemyMoltenDefShredRemainSec, 5.0);
     }
-    if (p.team === 'PLAYER' && p.kind === 'MORTAR' && ctx.mapSystem.getTerrainZoneAt(p.x, p.y) === 'QUICKSAND') {
-      this.tryTriggerTerrainReaction('GLASSIFIED_TRAP', p.x, p.y, ctx);
+    const inQuicksand =
+      ctx.mapSystem.getTerrainZoneAt(p.x, p.y) === 'QUICKSAND' ||
+      ((p.x - targetWagon.x) ** 2 + (p.y - targetWagon.y) ** 2 <= (p.splashRadius + 30) ** 2 &&
+        ctx.mapSystem.getTerrainZoneAt(targetWagon.x, targetWagon.y) === 'QUICKSAND');
+    if (p.team === 'PLAYER' && p.kind === 'MORTAR' && inQuicksand) {
+      this.tryTriggerTerrainReaction('GLASSIFIED_TRAP', targetWagon.x, targetWagon.y, ctx);
     }
 
     const rSq = p.splashRadius * p.splashRadius;
@@ -2686,6 +2800,7 @@ export class ArenaCombatSystem {
       0,
       '#ef4444'
     );
+    this.pushImpactEvent(ew.x, ew.y, '#ef4444', 1.6, true);
     this.spawnFloatingText(ew.x, ew.y - 60, '모래폭풍 충격파!', '#f87171', true);
 
     if (Math.hypot(pw.x - ew.x, pw.y - ew.y) <= BOSS_SHOCKWAVE_RADIUS_PX + 28) {

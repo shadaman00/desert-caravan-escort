@@ -63,6 +63,9 @@
     "assets/maps/desert_tileset.png",
     "assets/maps/arena_oasis.json",
     "assets/maps/arena_canyon.json",
-    "assets/maps/arena_temple.json"
+    "assets/maps/arena_temple.json",
+    "assets/props/prop_canyon_rock.png",
+    "assets/props/prop_temple_pillar.png",
+    "assets/props/prop_palm_cluster.png"
   ]
 }

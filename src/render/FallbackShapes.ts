@@ -315,31 +315,32 @@ export function drawFootRing(
   ctx.save();
   ctx.translate(x, y);
 
-  ctx.fillStyle = team === 'PLAYER' ? 'rgba(37, 99, 235, 0.16)' : 'rgba(220, 38, 38, 0.16)';
+  // Subtle ground tint; thin 1.5px single ring for units, double gold/crimson ring for captain wagons
+  ctx.fillStyle = team === 'PLAYER' ? 'rgba(37, 99, 235, 0.10)' : 'rgba(220, 38, 38, 0.10)';
   ctx.beginPath();
-  ctx.ellipse(0, 0, radius, radius * 0.72, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, radius, radius * 0.68, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.strokeStyle = teamColor;
-  ctx.lineWidth = isCaptain ? 3.5 : 2.5;
+  ctx.lineWidth = isCaptain ? 2.0 : 1.5;
   ctx.beginPath();
-  ctx.ellipse(0, 0, radius, radius * 0.72, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, radius, radius * 0.68, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   if (isCaptain) {
-    ctx.strokeStyle = '#F59E0B';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = team === 'PLAYER' ? '#F59E0B' : '#FCA5A5';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.ellipse(0, 0, radius + 5, (radius + 5) * 0.72, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, radius + 3.5, (radius + 3.5) * 0.68, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Directional heading arrow on ring perimeter
+    // Compact directional heading arrow on ring perimeter
     ctx.rotate(headingRad);
-    ctx.fillStyle = '#F59E0B';
+    ctx.fillStyle = team === 'PLAYER' ? '#F59E0B' : '#F87171';
     ctx.beginPath();
-    ctx.moveTo(radius + 13, 0);
-    ctx.lineTo(radius + 4, -5);
-    ctx.lineTo(radius + 4, 5);
+    ctx.moveTo(radius + 8.5, 0);
+    ctx.lineTo(radius + 2.5, -3.5);
+    ctx.lineTo(radius + 2.5, 3.5);
     ctx.closePath();
     ctx.fill();
   }
@@ -355,41 +356,43 @@ export function drawTopDownWagonFallback(
   team: TeamAffiliation,
   turretId: TurretId,
   dashActive: boolean,
-  hitFlash: boolean
+  hitFlash: boolean,
+  scale = 1
 ): void {
   ctx.save();
   ctx.translate(x, y);
+  ctx.scale(scale, scale);
   ctx.rotate(headingRad);
 
   if (dashActive) {
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.32)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(-26, 0, 26, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(-16, 0, 15, 11, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Chassis base (76x52 aesthetic inside 76x56 hitbox)
+  // Compact 38x28 chassis inside 40x40 footprint
   ctx.fillStyle = hitFlash ? '#ffffff' : team === 'PLAYER' ? '#5c4128' : '#532525';
   ctx.strokeStyle = team === 'PLAYER' ? '#93c5fd' : '#fca5a5';
-  ctx.lineWidth = 2;
-  ctx.fillRect(-34, -22, 68, 44);
-  ctx.strokeRect(-34, -22, 68, 44);
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(-19, -13, 38, 26);
+  ctx.strokeRect(-19, -13, 38, 26);
 
   // Wheels
   ctx.fillStyle = '#1f2937';
-  ctx.fillRect(-28, -26, 16, 6);
-  ctx.fillRect(12, -26, 16, 6);
-  ctx.fillRect(-28, 20, 16, 6);
-  ctx.fillRect(12, 20, 16, 6);
+  ctx.fillRect(-15, -16, 9, 4);
+  ctx.fillRect(6, -16, 9, 4);
+  ctx.fillRect(-15, 12, 9, 4);
+  ctx.fillRect(6, 12, 9, 4);
 
   // Turret mount
   const turretColor =
     turretId === 'TUR_02' ? '#38bdf8' : turretId === 'TUR_03' ? '#f97316' : '#eab308';
   ctx.fillStyle = hitFlash ? '#ffffff' : turretColor;
   ctx.beginPath();
-  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.arc(0, 0, 7, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillRect(6, -4, 24, 8);
+  ctx.fillRect(4, -2.5, 14, 5);
 
   ctx.restore();
 }
@@ -399,13 +402,13 @@ export function drawTopDownUnitFallback(
   x: number,
   y: number,
   colorHex: string,
-  radius = 18
+  radius = 14
 ): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.fillStyle = colorHex;
   ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
   ctx.fill();
