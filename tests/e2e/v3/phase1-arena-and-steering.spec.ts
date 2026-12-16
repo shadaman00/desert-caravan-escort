@@ -120,18 +120,19 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
 
     // Cycle Turret (HARPOON -> LASER -> MORTAR)
     const turretBtn = page.getByTestId('btn-turret-cycle');
-    await expect(turretBtn).toContainText('고대 작살포');
+    await expect(turretBtn).toContainText('작살');
     await turretBtn.click();
-    await expect(turretBtn).toContainText('열선 레이저');
+    await expect(turretBtn).toContainText('레이저');
     await turretBtn.click();
-    await expect(turretBtn).toContainText('화염 박격포');
+    await expect(turretBtn).toContainText('박격');
 
     // Trigger Captain Ultimate
     await page.getByTestId('btn-captain-ult').click();
     await page.waitForTimeout(80);
     const ultSnap = await readDebugSnapshot(page);
     expect(ultSnap.ultActive).toBe(true);
-    await expect(page.getByTestId('btn-captain-ult')).toContainText('집중 포화');
+    await expect(page.getByTestId('btn-captain-ult')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('btn-captain-ult')).toContainText('s');
 
     // Open Pause Modal and test Audio controls + Resume
     await page.getByTestId('btn-pause').click();

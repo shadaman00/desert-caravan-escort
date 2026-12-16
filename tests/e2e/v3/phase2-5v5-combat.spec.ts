@@ -79,14 +79,15 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
 
     // Switch to LASER turret
     await page.getByTestId('btn-turret-cycle').click();
-    await expect(page.getByTestId('btn-turret-cycle')).toContainText('열선 레이저');
+    await expect(page.getByTestId('btn-turret-cycle')).toContainText('레이저');
 
     // Trigger Captain Ultimate
     const ultBtn = page.getByTestId('btn-captain-ult');
     await expect(ultBtn).toContainText('준비');
     await ultBtn.click();
 
-    await expect(ultBtn).toContainText('집중 포화');
+    await expect(ultBtn).toHaveClass(/is-active/);
+    await expect(ultBtn).toContainText('s');
     const activeSnap = await readSnapshot(page);
     expect(activeSnap.ultActive).toBe(true);
     expect(activeSnap.ultGauge).toBe(0);

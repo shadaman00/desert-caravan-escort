@@ -3,13 +3,6 @@ import type { ArenaMapId } from './arenaMapData';
 import type { TurretId } from './masterData';
 import type { MiniGameType } from './miniGameData';
 import {
-  CARGO_GAMBIT_ORDER,
-  WAGON_TROPHY_ORDER,
-  WAGON_TROPHY_SPECS,
-  type CargoGambitId,
-  type WagonTrophyId,
-} from './tacticalDifferentiatorsData';
-import {
   ALL_MERCENARY_ORDER,
   DECK_PRESETS,
   SUPPORT_ORDER,
@@ -124,9 +117,6 @@ export interface ArenaSaveStateV3 {
     bestEndlessStage: number;
   };
   selectedMapId: ArenaMapId | 'AUTO';
-  selectedCargo?: CargoGambitId;
-  unlockedTrophies?: WagonTrophyId[];
-  equippedTrophy?: WagonTrophyId;
   monetization: AdMonetizationState;
   audioSettings: AudioSettingsState;
 }
@@ -165,6 +155,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       harun: { level: 1, unlocked: true },
       nadia: { level: 1, unlocked: true },
       aziz: { level: 1, unlocked: true },
+      bark: { level: 1, unlocked: true },
     },
     activeSquadIds: [...SUPPORT_ORDER],
     starTiers: {
@@ -176,6 +167,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       harun: 1,
       nadia: 1,
       aziz: 1,
+      bark: 1,
     },
     squadGear: {
       kasim: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
@@ -186,6 +178,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       harun: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
       nadia: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
       aziz: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
+      bark: { level: 1, weaponRarity: 'COMMON', trinketRarity: 'COMMON' },
     },
     matchStats: {
       currentStage: 1,
@@ -202,9 +195,6 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       bestEndlessStage: 0,
     },
     selectedMapId: 'AUTO',
-    selectedCargo: 'NONE',
-    unlockedTrophies: [],
-    equippedTrophy: 'NONE',
     monetization: {
       adTier: 0,
       playTimeSecWithoutAd: 0,
@@ -386,18 +376,6 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
       bestEndlessStage: migratedEndless,
     },
     selectedMapId: sanitizeMapSelection(obj.selectedMapId),
-    selectedCargo: CARGO_GAMBIT_ORDER.includes(obj.selectedCargo as CargoGambitId)
-      ? (obj.selectedCargo as CargoGambitId)
-      : 'NONE',
-    unlockedTrophies: Array.isArray(obj.unlockedTrophies)
-      ? obj.unlockedTrophies.filter(
-          (id): id is WagonTrophyId =>
-            typeof id === 'string' && id !== 'NONE' && WAGON_TROPHY_ORDER.includes(id as WagonTrophyId)
-        )
-      : [],
-    equippedTrophy: WAGON_TROPHY_ORDER.includes(obj.equippedTrophy as WagonTrophyId)
-      ? (obj.equippedTrophy as WagonTrophyId)
-      : 'NONE',
     monetization: {
       adTier,
       playTimeSecWithoutAd: Math.max(0, Number(mon.playTimeSecWithoutAd) || 0),
@@ -467,9 +445,6 @@ export interface ArenaStoreActions {
   swapActiveSquadMember: (slotIndex: number, nextMerc: SupportCharacterId) => boolean;
   applyDeckPreset: (presetId: DeckPresetSpec['id']) => void;
   setSelectedMapId: (mapId: ArenaMapId | 'AUTO') => void;
-  setSelectedCargo: (cargo: CargoGambitId) => void;
-  equipWagonTrophy: (trophy: WagonTrophyId) => boolean;
-  unlockTrophiesForStage: (stageCleared: number) => WagonTrophyId[];
   setStageTier: (stage: number) => void;
   setCharacterStarTier: (id: CharacterId, star: number) => void;
   setAudioSettings: (next: Partial<AudioSettingsState>) => void;
@@ -477,8 +452,7 @@ export interface ArenaStoreActions {
   settleMatchReward: (
     won: boolean,
     bonusMult?: number,
-    stagePlayedOverride?: number,
-    rewardOptions?: { cargo?: CargoGambitId; playerHpRatio?: number }
+    stagePlayedOverride?: number
   ) => MatchRewardSettlement;
   upgradeWagonArmor: () => boolean;
   upgradeWagonEngine: () => boolean;
@@ -599,47 +573,6 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
         }));
       },
 
-      setSelectedCargo: (cargo) => {
-        commit((s) => ({
-          ...s,
-          selectedCargo: cargo,
-        }));
-      },
-
-      equipWagonTrophy: (trophy) => {
-        const cur = get();
-        const unlocked = cur.unlockedTrophies ?? [];
-        if (trophy !== 'NONE' && !unlocked.includes(trophy)) {
-          return false;
-        }
-        commit((s) => ({
-          ...s,
-          equippedTrophy: trophy,
-        }));
-        return true;
-      },
-
-      unlockTrophiesForStage: (stageCleared) => {
-        const cur = get();
-        const unlocked = new Set<WagonTrophyId>(cur.unlockedTrophies ?? []);
-        const newlyUnlocked: WagonTrophyId[] = [];
-        for (const tid of WAGON_TROPHY_ORDER) {
-          if (tid === 'NONE') continue;
-          const spec = WAGON_TROPHY_SPECS[tid];
-          if (stageCleared >= spec.unlockStage && !unlocked.has(tid)) {
-            unlocked.add(tid);
-            newlyUnlocked.push(tid);
-          }
-        }
-        if (newlyUnlocked.length > 0) {
-          commit((s) => ({
-            ...s,
-            unlockedTrophies: Array.from(unlocked),
-          }));
-        }
-        return newlyUnlocked;
-      },
-
       setStageTier: (stage) => {
         const clamped = Math.max(1, Math.floor(stage));
         commit((s) => ({
@@ -680,15 +613,14 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
         }));
       },
 
-      settleMatchReward: (won, bonusMult = 1.0, stagePlayedOverride, rewardOptions) => {
+      settleMatchReward: (won, bonusMult = 1.0, stagePlayedOverride) => {
         const cur = get();
         const playedStage = stagePlayedOverride ?? cur.matchStats.currentStage;
         const reward = computeMatchReward(
           playedStage,
           cur.matchStats.winStreak,
           won,
-          bonusMult,
-          rewardOptions ?? { cargo: cur.selectedCargo }
+          bonusMult
         );
         commit((s) => {
           const nextChests = { ...s.currencies.unopenedChests };

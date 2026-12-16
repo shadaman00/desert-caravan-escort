@@ -33,14 +33,12 @@ import {
 } from '@/data/rosterSynergyData';
 import type { WagonTurretType } from '@/data/saveStore';
 import {
-  CARGO_GAMBIT_SPECS,
   TERRAIN_REACTION_SPECS,
   TURRET_CADENCE_COOLDOWN_SEC,
   TURRET_CADENCE_SPECS,
   TURRET_CADENCE_WINDOW_SEC,
   computeMatchMvpHeadline,
   evaluateTurretCadence,
-  type CargoGambitId,
   type MatchMvpEvent,
   type TerrainReactionKind,
   type TurretCadenceKind,
@@ -190,7 +188,6 @@ export interface CombatFrameEvents {
   cadenceShotFired: boolean;
   bossPartDropped: boolean;
   bossPartHijacked: boolean;
-  shieldShatteredByPowder: boolean;
 }
 
 export interface BossDropPartState {
@@ -372,7 +369,6 @@ export interface CombatStepContext {
   kasimAtkMult?: number;
   playerSynergyMult?: number;
   playerFireRateMult?: number;
-  selectedCargo?: CargoGambitId;
 }
 
 /**
@@ -418,12 +414,13 @@ export class ArenaCombatSystem {
     cadenceShotFired: false,
     bossPartDropped: false,
     bossPartHijacked: false,
-    shieldShatteredByPowder: false,
   };
 
   private playerTurretCdSec = 0.2;
   private enemyTurretCdSec = 0.35;
   private manualLockTargetId: string | null = null;
+  private ultFocusTargetId: string | null = null;
+  private ultPulseRemainSec = 0;
   private readonly dashHitImmunity = new Map<string, number>();
   private gimmickTimerSec = 0;
   private secondaryGimmickTimerSec = 0;
@@ -465,7 +462,6 @@ export class ArenaCombatSystem {
   private mvpLastTerrainLabel: string | null = null;
   private mvpCadenceShotCount = 0;
   private mvpBossPartHijackCount = 0;
-  private mvpShieldShatteredByPowder = false;
   private readonly mvpHeroDamage = new Map<string, number>();
 
   private readonly vfxMuzzles: CombatMuzzleVfxEvent[] = Array.from({ length: 8 }, () => ({
@@ -493,6 +489,8 @@ export class ArenaCombatSystem {
     this.playerTurretCdSec = 0.15;
     this.enemyTurretCdSec = 0.4;
     this.manualLockTargetId = null;
+    this.ultFocusTargetId = null;
+    this.ultPulseRemainSec = 0;
     this.dashHitImmunity.clear();
     this.gimmickTimerSec = 0;
     this.secondaryGimmickTimerSec = 0;
@@ -527,7 +525,6 @@ export class ArenaCombatSystem {
     this.mvpLastTerrainLabel = null;
     this.mvpCadenceShotCount = 0;
     this.mvpBossPartHijackCount = 0;
-    this.mvpShieldShatteredByPowder = false;
     this.mvpHeroDamage.clear();
     this.vfxMuzzleCount = 0;
     this.vfxImpactCount = 0;
@@ -636,7 +633,6 @@ export class ArenaCombatSystem {
       lastTerrainLabel: this.mvpLastTerrainLabel,
       cadenceShotCount: this.mvpCadenceShotCount,
       bossPartHijackCount: this.mvpBossPartHijackCount,
-      shieldShatteredByPowder: this.mvpShieldShatteredByPowder,
       topDamagerName,
       topDamageAmount,
     });
@@ -648,6 +644,45 @@ export class ArenaCombatSystem {
 
   public clearManualLockTarget(): void {
     this.manualLockTargetId = null;
+  }
+
+  public triggerCaptainUltFocus(
+    enemyWagon: Readonly<WagonState>,
+    units: readonly SupportUnitState[],
+    playerWagon?: Readonly<WagonState>
+  ): string {
+    let targetId = ENEMY_WAGON_TARGET_ID;
+    if (this.manualLockTargetId) {
+      if (this.manualLockTargetId === ENEMY_WAGON_TARGET_ID && enemyWagon.hp > 0) {
+        targetId = ENEMY_WAGON_TARGET_ID;
+      } else {
+        const locked = units.find((u) => u.id === this.manualLockTargetId && u.alive && u.team === 'ENEMY');
+        if (locked) targetId = locked.id;
+      }
+    }
+    if (targetId === ENEMY_WAGON_TARGET_ID && playerWagon) {
+      let bestDistSq = 280 * 280;
+      for (let i = 0; i < units.length; i++) {
+        const foe = units[i];
+        if (!foe.alive || foe.team !== 'ENEMY') continue;
+        const dSq = (foe.x - playerWagon.x) ** 2 + (foe.y - playerWagon.y) ** 2;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          targetId = foe.id;
+        }
+      }
+    }
+    this.ultFocusTargetId = targetId;
+    this.ultPulseRemainSec = 0.45;
+    return targetId;
+  }
+
+  public getUltFocusTargetId(): string | null {
+    return this.ultFocusTargetId;
+  }
+
+  public getUltPulseRemainSec(): number {
+    return this.ultPulseRemainSec;
   }
 
   public getFrameEvents(): Readonly<CombatFrameEvents> {
@@ -671,7 +706,6 @@ export class ArenaCombatSystem {
     this.events.cadenceShotFired = false;
     this.events.bossPartDropped = false;
     this.events.bossPartHijacked = false;
-    this.events.shieldShatteredByPowder = false;
     this.vfxMuzzleCount = 0;
     this.vfxImpactCount = 0;
   }
@@ -718,6 +752,23 @@ export class ArenaCombatSystem {
     const playerWState = ctx.playerWagon.getState();
     const enemyWState = ctx.enemyWagon.getState();
     const units = ctx.squadAI.getMutableUnits();
+
+    // Track Captain Ult focus target & converge pulse timer
+    if (this.ultPulseRemainSec > 0) {
+      this.ultPulseRemainSec = Math.max(0, this.ultPulseRemainSec - dtSec);
+    }
+    if (playerWState.ultActiveSec <= 0) {
+      this.ultFocusTargetId = null;
+      this.ultPulseRemainSec = 0;
+    } else if (this.ultFocusTargetId && this.ultFocusTargetId !== ENEMY_WAGON_TARGET_ID) {
+      const focusedUnit = ctx.squadAI.getUnitById(this.ultFocusTargetId);
+      if (!focusedUnit || !focusedUnit.alive) {
+        this.ultFocusTargetId = ENEMY_WAGON_TARGET_ID;
+        this.ultPulseRemainSec = 0.45;
+      }
+    } else if (!this.ultFocusTargetId) {
+      this.ultFocusTargetId = this.manualLockTargetId ?? ENEMY_WAGON_TARGET_ID;
+    }
 
     // Clear manual lock-on if target died
     if (this.manualLockTargetId && this.manualLockTargetId !== ENEMY_WAGON_TARGET_ID) {
@@ -924,13 +975,12 @@ export class ArenaCombatSystem {
         enemyShieldAtkMult *
         (1 + (scenarioSpec.difficultyMult - 1) * 0.16)
       : 1.0;
-    const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'] ?? CARGO_GAMBIT_SPECS.NONE;
     const enemyScale = !isPlayer
       ? Math.max(ENDGAME_BASE_TURRET_SCALE, getEnemyTurretAtkScale(Math.min(10, ctx.stage)))
       : 1.0;
     let atkScaled = isPlayer
       ? atkRaw * kasimMult * soloKasimMult
-      : atkRaw * enemyScale * enemyLinkAtkMult * cargoSpec.enemyAtkMult;
+      : atkRaw * enemyScale * enemyLinkAtkMult;
 
     let activeCadence: TurretCadenceKind | null = null;
     if (isPlayer) {
@@ -1047,20 +1097,6 @@ export class ArenaCombatSystem {
         const dmg = 45 * (suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0);
         this.damageWagon(enemyWagon, dmg, false, 'ENEMY', ctx);
         this.events.dashKnockback = true;
-        const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'];
-        if (cargoSpec?.dashShattersBossShield) {
-          const brokenShield = enemyWagon.shatterShield();
-          const brokeLink = ctx.synergySystem?.forceBreakEnemyLink() ?? false;
-          if (brokenShield > 0 || brokeLink) {
-            this.events.shieldShatteredByPowder = true;
-            this.mvpShieldShatteredByPowder = true;
-            this.spawnFloatingText(ew.x, ew.y - 64, '💣 화약통 실드 분쇄!', '#f97316', true);
-            if (brokeLink) {
-              this.events.enemyLinkBroken = true;
-              this.spawnBossDropPart(ctx);
-            }
-          }
-        }
       }
     }
   }
@@ -1476,6 +1512,83 @@ export class ArenaCombatSystem {
           proj.appliesWeakMark = false;
           proj.lifeSec = (effectiveRange + 50) / bombSpd;
           proj.colorHex = '#facc15';
+        }
+      }
+      return;
+    }
+
+    if (u.archetype === 'BREAKER') {
+      const soloBark = isPlayer && Boolean(synMods?.soloResonanceActive.bark);
+      const atkMult = soloBark ? 1.12 : 1.0;
+      const armorPen = 0.2 + (soloBark ? 0.25 : 0);
+
+      if (u.skillTimerSec <= 0 && (dist <= 98 || this.hasNearbyEnemy(u, units, 98))) {
+        u.skillTimerSec = u.skillCooldownSec;
+        u.skillFlashRemainSec = 0.5;
+        this.spawnAoeEffect('TAREK_SHOCKWAVE', u.team, u.element, u.x, u.y, 72, 0.35, 0, '#94a3b8');
+        this.spawnBlockWave(u.x, u.y, Math.atan2(dy, dx), 36, '#cbd5e1');
+        for (let j = 0; j < units.length; j++) {
+          const foe = units[j];
+          if (!foe.alive || foe.team === u.team) continue;
+          if ((foe.x - u.x) ** 2 + (foe.y - u.y) ** 2 <= 76 * 76) {
+            foe.weakMarkRemainSec = Math.max(foe.weakMarkRemainSec, 4.0);
+            foe.slowRemainSec = Math.max(foe.slowRemainSec, 2.2);
+            const dmg = computeArenaDamage({
+              atk: u.atk * 1.45 * atkMult,
+              synergyMult,
+              targetDef: foe.def * enemyDefMult,
+              armorPen: 0.25 + (soloBark ? 0.25 : 0),
+            });
+            this.damageUnit(foe, dmg, false, ctx);
+          }
+        }
+        if ((foeWagon.x - u.x) ** 2 + (foeWagon.y - u.y) ** 2 <= 96 * 96) {
+          const wDmg = computeArenaDamage({
+            atk: u.atk * 1.45 * atkMult,
+            synergyMult,
+            targetDef: foeWagon.def * enemyDefMult,
+            armorPen: 0.25 + (soloBark ? 0.25 : 0),
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+          });
+          this.damageWagon(foeWagonCtrl, wDmg, false, isPlayer ? 'ENEMY' : 'PLAYER', ctx);
+        }
+      }
+
+      if (u.attackTimerSec <= 0 && dist <= effectiveRange) {
+        u.attackTimerSec = u.attackCooldownSec;
+        u.facingRad = Math.atan2(dy, dx);
+        if (targetUnit) {
+          const dmg = computeArenaDamage({
+            atk: u.atk * atkMult,
+            synergyMult,
+            targetDef: targetUnit.def * enemyDefMult,
+            armorPen,
+          });
+          this.damageUnit(targetUnit, dmg, false, ctx);
+        } else {
+          const counterMult = isPlayer
+            ? computeMultiCoreCounterMult(u.element, synMods?.enemyCoreElements ?? [enemyCoreEl])
+            : 1.0;
+          const dmg = computeArenaDamage({
+            atk: u.atk * atkMult,
+            synergyMult,
+            targetDef: foeWagon.def * enemyDefMult,
+            armorPen,
+            suddenDeathMult: suddenDeathActive ? SUDDEN_DEATH_DAMAGE_MULT : 1.0,
+            counterMult,
+          });
+          this.damageWagon(
+            foeWagonCtrl,
+            dmg,
+            false,
+            isPlayer ? 'ENEMY' : 'PLAYER',
+            ctx,
+            counterMult > 1.0,
+            u.x,
+            u.y,
+            u.element,
+            u
+          );
         }
       }
       return;
@@ -2159,10 +2272,6 @@ export class ArenaCombatSystem {
     if (ctx.synergySystem) {
       const mods = ctx.synergySystem.getModifiers();
       if (targetTeam === 'PLAYER') {
-        const cargoSpec = CARGO_GAMBIT_SPECS[ctx.selectedCargo ?? 'NONE'];
-        if (cargoSpec && cargoSpec.playerDamageTakenMult !== 1.0) {
-          effectiveDamage = Math.max(1, Math.round(effectiveDamage * cargoSpec.playerDamageTakenMult));
-        }
         const totalDr = Math.min(0.25, mods.wuXingDmgReduction);
         if (totalDr > 0) {
           effectiveDamage = Math.max(1, Math.floor(effectiveDamage * (1 - totalDr)));

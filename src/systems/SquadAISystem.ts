@@ -641,7 +641,7 @@ export class SquadAISystem {
     if (u.team !== 'PLAYER') return;
     const stance = tacticalOpts?.playerStance ?? 'ESCORT';
 
-    if (stance === 'CHARGE' && (u.archetype === 'TANK' || u.archetype === 'ASSASSIN')) {
+    if (stance === 'CHARGE' && (u.archetype === 'TANK' || u.archetype === 'ASSASSIN' || u.archetype === 'BREAKER')) {
       u.desiredX = Math.max(48, Math.min(ARENA_WORLD_WIDTH - 48, u.desiredX * 0.4 + enemyWagonState.x * 0.6));
       return;
     }
@@ -698,7 +698,7 @@ export class SquadAISystem {
     }
 
     // 1. Frontline TANK (Tarek): screen 70..110px ahead of own wagon, intercept <140px, heal retreat <25% HP
-    if (u.archetype === 'TANK') {
+    if (u.archetype === 'TANK' || u.archetype === 'BREAKER') {
       let threat: SupportUnitState | null = null;
       let threatDistSq = 140 * 140;
       let nearestEnemy: SupportUnitState | null = null;

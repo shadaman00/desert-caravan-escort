@@ -56,18 +56,23 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-promote-tarek').click();
     await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
 
-    await page.getByTestId('btn-open-chest-common').click();
+    await page.getByTestId('btn-open-supply-chest').click();
     await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
-    await expect(page.getByTestId('btn-open-chest-common')).toContainText('(0)');
+    await expect(page.getByTestId('btn-open-supply-chest')).toContainText('(0)');
 
-    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify preset & spoiler strip removal + Codex Popover
+    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify radar chart & clean layout
     await page.getByTestId('camp-tab-formation').click();
     await expect(page.locator('[data-testid^="btn-preset-"]')).toHaveCount(0);
     await expect(page.getByTestId('camp-active-synergy-strip')).toHaveCount(0);
-    await page.getByTestId('btn-open-codex-popover').click();
+    await expect(page.getByTestId('camp-squad-radar')).toBeVisible();
+
+    // Verify migrated Wu Xing Codex in Lobby Game Manual (Tab 3)
+    await page.getByTestId('btn-camp-close').click();
+    await page.getByTestId('btn-open-manual').click();
+    await page.getByTestId('manual-tab-strategy').click();
     await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');
-    await page.getByTestId('btn-close-codex-popover').click();
+    await page.getByTestId('btn-close-manual').click();
 
     // 4. Reload browser page and verify persistence
     await page.reload();

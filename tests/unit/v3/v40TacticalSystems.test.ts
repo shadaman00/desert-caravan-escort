@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { ARENA_MAP_SPECS } from '@/data/arenaMapData';
-import { createInitialArenaSaveStateV3, createArenaSaveStore } from '@/data/saveStore';
+import { createInitialArenaSaveStateV3, sanitizeArenaSaveStateV3 } from '@/data/saveStore';
 import {
-  CARGO_GAMBIT_SPECS,
+  attachSubjectParticle,
   computeMatchMvpHeadline,
   evaluateTurretCadence,
 } from '@/data/tacticalDifferentiatorsData';
@@ -10,7 +10,6 @@ import { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
 import { ArenaMapSystem } from '@/systems/ArenaMapSystem';
 import { SquadAISystem } from '@/systems/SquadAISystem';
 import { SynergySystem } from '@/systems/SynergySystem';
-import { computeMatchReward } from '@/systems/UpgradeEconomy';
 import { WagonController } from '@/systems/WagonController';
 
 function setupCombatHarness(stage = 4, mapId: keyof typeof ARENA_MAP_SPECS = 'ARENA_OASIS') {
@@ -143,30 +142,40 @@ describe('v4.0 Phase 2 — 5 Core Tactical Differentiator Systems', () => {
     expect(sawRoot).toBe(true);
   });
 
-  it('3) drops boss part on core link break, grants 10s hijack pulse on pickup, and shatters shield with UNSTABLE_POWDER', () => {
+  it('3) drops boss part on core link break and grants 10s hijack pulse on pickup', () => {
     const h = setupCombatHarness(7, 'ARENA_OASIS');
-    h.enemyWagon.applyShield(500, 8);
-    // Position player wagon right next to enemy wagon and dash with UNSTABLE_POWDER
-    h.playerWagon.reset({ spawnX: 600, spawnY: 360, engineLv: 3, armorLv: 3, equippedTurret: 'HARPOON' });
+    const enemyUnits = h.squadAI.getMutableUnits().filter((u) => u.team === 'ENEMY');
+    for (const eu of enemyUnits) {
+      eu.hp = 1;
+    }
+    h.playerWagon.reset({ spawnX: 600, spawnY: 360, engineLv: 3, armorLv: 3, equippedTurret: 'MORTAR' });
     expect(h.playerWagon.tryDash(1, 0)).toBe(true);
 
-    h.combat.update(0.05, {
-      playerWagon: h.playerWagon,
-      enemyWagon: h.enemyWagon,
-      squadAI: h.squadAI,
-      mapSystem: h.mapSystem,
-      playerTurretLevels: h.save.wagon.turretLevels,
-      stage: 7,
-      matchElapsedSec: 12,
-      synergySystem: h.synergySystem,
-      selectedCargo: 'UNSTABLE_POWDER',
-    });
-
-    const ev = h.combat.getFrameEvents();
-    expect(ev.shieldShatteredByPowder).toBe(true);
-    expect(ev.enemyLinkBroken).toBe(true);
-    expect(h.enemyWagon.getState().shieldHp).toBe(0);
-    expect(h.combat.getBossDropPart().active).toBe(true);
+    // Step combat while player wagon is overlapping low-HP enemy escorts -> breaks link & spawns boss part
+    let partDropped = false;
+    for (let i = 0; i < 6; i++) {
+      const target = enemyUnits.find((eu) => eu.alive);
+      if (target) {
+        h.playerWagon.reset({ spawnX: target.x - 10, spawnY: target.y, engineLv: 3, armorLv: 3, equippedTurret: 'MORTAR' });
+        h.playerWagon.tryDash(1, 0);
+      }
+      h.combat.update(0.05, {
+        playerWagon: h.playerWagon,
+        enemyWagon: h.enemyWagon,
+        squadAI: h.squadAI,
+        mapSystem: h.mapSystem,
+        playerTurretLevels: h.save.wagon.turretLevels,
+        stage: 7,
+        matchElapsedSec: 12 + i * 0.1,
+        synergySystem: h.synergySystem,
+      });
+      h.synergySystem.update(0.05, h.playerWagon.getState(), h.squadAI.getUnits(), 1.0, h.mapSystem, h.enemyWagon.getState());
+      if (h.combat.getBossDropPart().active) {
+        partDropped = true;
+        break;
+      }
+    }
+    expect(partDropped).toBe(true);
 
     // Move player wagon onto the dropped part coordinate to hijack it
     const part = h.combat.getBossDropPart();
@@ -178,37 +187,33 @@ describe('v4.0 Phase 2 — 5 Core Tactical Differentiator Systems', () => {
       mapSystem: h.mapSystem,
       playerTurretLevels: h.save.wagon.turretLevels,
       stage: 7,
-      matchElapsedSec: 12.1,
+      matchElapsedSec: 12.8,
       synergySystem: h.synergySystem,
-      selectedCargo: 'UNSTABLE_POWDER',
     });
 
     expect(h.combat.getBossDropPart().active).toBe(false);
     expect(h.combat.getHijackRemainSec()).toBeGreaterThan(9.0);
   });
 
-  it('4) settles Cargo Gambit economy bonuses & unlocks/equips boss trophies', () => {
-    expect(CARGO_GAMBIT_SPECS.GOLDEN_SPICE.moveSpeedMult).toBeCloseTo(0.92, 4);
-
-    const baseWin = computeMatchReward(4, 0, true, 1.0, { cargo: 'NONE', playerHpRatio: 0.8 });
-    const spiceWin = computeMatchReward(4, 0, true, 1.0, { cargo: 'GOLDEN_SPICE', playerHpRatio: 0.8 });
-    expect(spiceWin.gold).toBe(Math.floor(baseWin.gold * 1.4));
-
-    const clockHigh = computeMatchReward(4, 0, true, 1.0, { cargo: 'SEALED_CLOCKWORK', playerHpRatio: 0.65 });
-    const clockLow = computeMatchReward(4, 0, true, 1.0, { cargo: 'SEALED_CLOCKWORK', playerHpRatio: 0.45 });
-    expect(clockHigh.gears).toBe(baseWin.gears * 2);
-    expect(clockHigh.steelPlates).toBe(baseWin.steelPlates * 2);
-    expect(clockLow.gears).toBe(baseWin.gears);
-
-    const store = createArenaSaveStore(createInitialArenaSaveStateV3());
-    expect(store.getState().equipWagonTrophy('SCORPION_BUMPER')).toBe(false);
-    const unlocked = store.getState().unlockTrophiesForStage(6);
-    expect(unlocked).toEqual(['SCORPION_BUMPER', 'SOLAR_TEMPLE_BANNER']);
-    expect(store.getState().equipWagonTrophy('SCORPION_BUMPER')).toBe(true);
-    expect(store.getState().equippedTrophy).toBe('SCORPION_BUMPER');
+  it('4) ignores legacy cargo & trophy fields safely during save sanitization (v4.2)', () => {
+    const legacy = {
+      ...createInitialArenaSaveStateV3(),
+      selectedCargo: 'GOLDEN_SPICE',
+      equippedTrophy: 'SCORPION_BUMPER',
+      unlockedTrophies: ['SCORPION_BUMPER'],
+    };
+    const sanitized = sanitizeArenaSaveStateV3(legacy);
+    expect(sanitized).not.toBeNull();
+    expect(sanitized?.mercenaries.bark.unlocked).toBe(true);
+    expect((sanitized as unknown as Record<string, unknown>).selectedCargo).toBeUndefined();
+    expect((sanitized as unknown as Record<string, unknown>).equippedTrophy).toBeUndefined();
   });
 
-  it('5) prioritizes MVP headline by tactical impact', () => {
+  it('5) prioritizes MVP headline by tactical impact with natural Korean subject particles', () => {
+    expect(attachSubjectParticle('나디아')).toBe('나디아가');
+    expect(attachSubjectParticle('카심')).toBe('카심이');
+    expect(attachSubjectParticle('바르크')).toBe('바르크가');
+
     const hijackMvp = computeMatchMvpHeadline({
       linkBreakerName: '나디아',
       linkBreakSec: 14,
@@ -216,7 +221,6 @@ describe('v4.0 Phase 2 — 5 Core Tactical Differentiator Systems', () => {
       lastTerrainLabel: '증기 연막',
       cadenceShotCount: 1,
       bossPartHijackCount: 1,
-      shieldShatteredByPowder: true,
       topDamagerName: '카심',
       topDamageAmount: 1800,
     });
@@ -229,12 +233,12 @@ describe('v4.0 Phase 2 — 5 Core Tactical Differentiator Systems', () => {
       lastTerrainLabel: '증기 연막',
       cadenceShotCount: 2,
       bossPartHijackCount: 0,
-      shieldShatteredByPowder: false,
       topDamagerName: '카심',
       topDamageAmount: 1200,
     });
     expect(linkMvp.category).toBe('LINK_BREAK');
-    expect(linkMvp.headline).toContain('나디아');
+    expect(linkMvp.headline).toContain('나디아가');
+    expect(linkMvp.headline).not.toContain('이(가)');
     expect(linkMvp.headline).toContain('14초');
   });
 });

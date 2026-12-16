@@ -54,10 +54,11 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     }
     await page.getByTestId('btn-stage-picker').click();
 
-    // Default Lv.1 check (icon-centric discovery scout without spoiler hint)
+    // Default Lv.1 check (icon-centric discovery scout without spoiler hint or redundant core-link pill)
     await expect(page.getByTestId('title-progress-badge')).toContainText('Stage 1/10 도전');
     await expect(page.getByTestId('lobby-enemy-scout')).toContainText('Lv.1 아포피스 잔재 마차 (1.00×)');
-    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('코어 링크');
+    await expect(page.getByTestId('lobby-enemy-scout')).not.toContainText('코어 링크');
+    await expect(page.getByTestId('lobby-enemy-scout')).toContainText('호위');
 
     // Pick Stage 6 via quick-jump popover -> Dual core Twin Storm Fortress
     await page.getByTestId('btn-stage-picker').click();
@@ -150,7 +151,7 @@ test.describe('Phase 8 — 10-Stage Enemy Wagon Scenarios & Boss Verification', 
     expect(s10.enemyCoreElements).toHaveLength(5);
     expect(s10.enemyLinkRequiredKills).toBe(2);
     expect(s10.enemyPhase).toBe(1);
-    await expect(page.getByTestId('hud-hook-banner')).toContainText('태초의 아포피스 오행 패왕차');
+    await expect(page.getByTestId('hud-tactical-briefing')).toContainText('아포피스 오행 패왕차');
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

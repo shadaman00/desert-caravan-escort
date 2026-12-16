@@ -34,10 +34,7 @@ import {
   type WagonTurretType,
 } from '@/data/saveStore';
 import {
-  CARGO_GAMBIT_SPECS,
   TURRET_CADENCE_SPECS,
-  WAGON_TROPHY_SPECS,
-  type CargoGambitId,
   type MatchMvpEvent,
 } from '@/data/tacticalDifferentiatorsData';
 import { AssetLoader } from './AssetLoader';
@@ -63,7 +60,11 @@ import {
   getGearStatMultiplier,
   type MatchRewardSettlement,
 } from '@/systems/UpgradeEconomy';
-import { WagonController, type WagonTacticalStance } from '@/systems/WagonController';
+import {
+  CAPTAIN_ULT_DURATION_SEC,
+  WagonController,
+  type WagonTacticalStance,
+} from '@/systems/WagonController';
 import { ArenaRenderer } from '@/render/ArenaRenderer';
 import type { ArenaRenderFrame, IBattleRenderer } from '@/render/IBattleRenderer';
 import {
@@ -149,7 +150,8 @@ export interface ArenaDebugApi {
     enemyLinkBreakVulnRemainSec: number;
     highestUnlockedStage: number;
     growthLevelCap: number;
-    selectedCargo: CargoGambitId;
+    ultFocusTargetId: string | null;
+    ultPulseRemainSec: number;
     primedCadence: string | null;
     cadenceWindowOpen: boolean;
     cadenceShotCount: number;
@@ -248,7 +250,6 @@ export class GameEngine {
   private stanceRingRemainSec = 0;
   private showMinimap = false;
   private lastMatchMvp: MatchMvpEvent | null = null;
-  private lastUnlockedTrophyName: string | null = null;
   private cadenceFlashRemainSec = 0;
   private linkBreakFlashRemainSec = 0;
   private hitstopRemainSec = 0;
@@ -304,11 +305,6 @@ export class GameEngine {
           this.saveStore.getState().setSelectedMapId(mapId);
           this.syncActiveMapFromSelection();
           this.audioManager.playSfx('sfx_manual_lockon');
-        },
-        onSelectCargo: (cargo) => {
-          this.saveStore.getState().setSelectedCargo(cargo);
-          this.audioManager.playSfx('sfx_manual_lockon');
-          this.syncHudSnapshot();
         },
         onSelectStage: (stage) => {
           this.saveStore.getState().setStageTier(stage);
@@ -392,8 +388,6 @@ export class GameEngine {
             this.audioManager.playSfx('sfx_manual_lockon');
             this.syncHudSnapshot();
           },
-          onEquipTrophy: (trophy) =>
-            this.handleUpgradeAction(() => this.saveStore.getState().equipWagonTrophy(trophy)),
         },
         miniGame: {
           onClockworkStop: () => {
@@ -526,6 +520,8 @@ export class GameEngine {
       ultGauge: 100,
       ultCooldownSec: 0,
       ultActive: false,
+      ultActiveSec: 0,
+      ultDurationSec: CAPTAIN_ULT_DURATION_SEC,
       objectiveLabel: mapSpec.centralObjective.label,
       hookBannerText: null,
       hookBannerVariant: null,
@@ -745,7 +741,8 @@ export class GameEngine {
           stanceRingRemainSec: Number(this.stanceRingRemainSec.toFixed(2)),
           showMinimap: this.showMinimap,
           combatTempoScale: COMBAT_TEMPO_SCALE,
-          selectedCargo: save.selectedCargo ?? 'NONE',
+          ultFocusTargetId: this.combatSystem.getUltFocusTargetId(),
+          ultPulseRemainSec: Number(this.combatSystem.getUltPulseRemainSec().toFixed(3)),
           primedCadence: this.combatSystem.getPrimedCadenceKind(),
           cadenceWindowOpen: this.combatSystem.getCadenceWindowRemainSec() > 0,
           cadenceShotCount: this.combatSystem.getCadenceShotCount(),
@@ -859,7 +856,6 @@ export class GameEngine {
     this.lastPlayedStage = stage;
     this.lastMatchReward = null;
     this.lastMatchMvp = null;
-    this.lastUnlockedTrophyName = null;
     this.cadenceFlashRemainSec = 0;
     this.linkBreakFlashRemainSec = 0;
     this.hitstopRemainSec = 0;
@@ -931,25 +927,17 @@ export class GameEngine {
     this.stanceRingRemainSec = 0;
     const enemySpec = getEnemyStageSynergySpec(mapSpec.id, stage);
     const coreMeta = ELEMENT_META[enemySpec.coreElement];
-    this.tacticalBriefingRemainSec = 2.2;
-    this.tacticalBriefingText = `전술 브리핑: ${coreMeta.icon} Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · 코어 [${coreMeta.name}] · [${enemySpec.linkName}]`;
+    this.tacticalBriefingRemainSec = stage === 1 && save.matchStats.winsCount === 0 ? 4.0 : 2.2;
+    this.openingOverchargeSec = stage === 1 && save.matchStats.winsCount === 0 ? 10.0 : 0;
+    this.hookBannerRemainSec = 0;
+    this.hookBannerVariant = null;
+    this.hookBannerText = null;
     if (stage === 1 && save.matchStats.winsCount === 0) {
-      this.openingOverchargeSec = 10.0;
-      this.hookBannerRemainSec = 6.0;
-      this.hookBannerVariant = 'OVERCHARGE';
-      this.hookBannerText =
-        '☀ 태양 과충전 발동! (10초간 포탑 연사 +20%) · 적 클릭 시 집중 포화(+25%)';
+      this.tacticalBriefingText = `☀ 태양 과충전(10s) · Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} · 코어 [${coreMeta.icon}${coreMeta.name}]`;
     } else if (stage === FINAL_CAMPAIGN_STAGE) {
-      this.openingOverchargeSec = 0;
-      this.hookBannerRemainSec = 5.0;
-      this.hookBannerVariant = 'BOSS';
-      this.hookBannerText =
-        '⚠ 최종 결전: 태초의 아포피스 오행 패왕차 출현! 제단 점령 + 태양 오행진으로 파훼하세요!';
+      this.tacticalBriefingText = `⚠ 최종 결전: 아포피스 오행 패왕차 · 코어 [${coreMeta.icon}${coreMeta.name}] · 제단 점령 후 오행진 발동`;
     } else {
-      this.openingOverchargeSec = 0;
-      this.hookBannerRemainSec = 0;
-      this.hookBannerVariant = null;
-      this.hookBannerText = null;
+      this.tacticalBriefingText = `Lv.${scenarioSpec.level} ${scenarioSpec.wagonName} (${scenarioSpec.difficultyMult.toFixed(2)}×) · 코어 [${coreMeta.icon}${coreMeta.name}] · [${enemySpec.linkName}]`;
     }
     const matchView = this.renderer.getLogicalSize();
     ArenaMapSystem.clampCamera(
@@ -1107,6 +1095,11 @@ export class GameEngine {
     }
     if (this.input.consumeAction('CAPTAIN_ULTIMATE')) {
       if (this.playerWagon.tryCaptainUltimate()) {
+        this.combatSystem.triggerCaptainUltFocus(
+          this.enemyWagon.getState(),
+          this.squadAI.getUnits(),
+          this.playerWagon.getState()
+        );
         this.audioManager.playSfx('sfx_solar_shield');
       }
     }
@@ -1137,14 +1130,10 @@ export class GameEngine {
     }
 
     // 1. Update Player & Enemy Wagons (Auto-Pilot default + instant manual override, capped speed mult)
-    const saveBeforeWagon = this.saveStore.getState();
-    const cargoMoveMult =
-      CARGO_GAMBIT_SPECS[saveBeforeWagon.selectedCargo ?? 'NONE']?.moveSpeedMult ?? 1.0;
-    const effTeamSpeedMult =
-      Math.min(
-        MAX_MOVE_SPEED_MULT,
-        Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult)
-      ) * cargoMoveMult;
+    const effTeamSpeedMult = Math.min(
+      MAX_MOVE_SPEED_MULT,
+      Math.max(synMods.teamSpeedMult, synMods.wuXingSpeedBonusMult)
+    );
     const hasManualInput = Math.hypot(mv.x, mv.y) > 0.08;
     if (this.manualControlLocked) {
       this.playerWagon.update(dt, mv.x, mv.y, this.mapSystem, effTeamSpeedMult);
@@ -1229,7 +1218,6 @@ export class GameEngine {
       synergySystem: this.synergySystem,
       kasimAtkMult,
       playerFireRateMult: this.openingOverchargeSec > 0 ? 1.2 : 1.0,
-      selectedCargo: save.selectedCargo ?? 'NONE',
     };
     this.combatSystem.update(dt, combatCtx);
     const frameEv = this.combatSystem.getFrameEvents();
@@ -1241,11 +1229,6 @@ export class GameEngine {
       this.renderer.triggerCameraShake(9.5, 0.28);
       this.renderer.triggerZoomPunch(1.03, 0.18);
       this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.052);
-    }
-    if (frameEv.shieldShatteredByPowder) {
-      this.renderer.triggerCameraShake(8.0, 0.24);
-      this.renderer.triggerZoomPunch(1.025, 0.16);
-      this.hitstopRemainSec = Math.max(this.hitstopRemainSec, 0.045);
     }
     if (frameEv.comboActivated) {
       this.renderer.triggerCameraShake(7.5, 0.25);
@@ -1357,22 +1340,14 @@ export class GameEngine {
     if (outcome !== 'ONGOING') {
       const won = outcome === 'MATCH_VICTORY';
       const saveNow = this.saveStore.getState();
-      const pwEnd = this.playerWagon.getState();
-      const playerHpRatio = pwEnd.maxHp > 0 ? pwEnd.hp / pwEnd.maxHp : 0;
       const harunBonusMult = won && saveNow.activeSquadIds.includes('harun') ? 1.15 : 1.0;
-      const reward = saveNow.settleMatchReward(won, harunBonusMult, this.lastPlayedStage, {
-        cargo: saveNow.selectedCargo ?? 'NONE',
-        playerHpRatio,
-      });
+      const reward = saveNow.settleMatchReward(won, harunBonusMult, this.lastPlayedStage);
       this.lastMatchReward = reward;
       this.lastMatchMvp = this.combatSystem.getMvpEvent();
       this.totalGoldEarned = reward.gold;
       this.totalGearsEarned = reward.gears;
 
       if (won) {
-        const unlockedNow = saveNow.unlockTrophiesForStage(this.lastPlayedStage);
-        this.lastUnlockedTrophyName =
-          unlockedNow.length > 0 ? WAGON_TROPHY_SPECS[unlockedNow[0]].name : null;
         const postSave = this.saveStore.getState();
         if (this.lastPlayedStage >= FINAL_CAMPAIGN_STAGE) {
           const clearRes = postSave.recordCampaignClear(this.lastPlayedStage);
@@ -1519,6 +1494,8 @@ export class GameEngine {
     this.hudSnapshot.ultGauge = w.ultGauge;
     this.hudSnapshot.ultCooldownSec = w.ultCooldownSec;
     this.hudSnapshot.ultActive = w.ultActiveSec > 0;
+    this.hudSnapshot.ultActiveSec = w.ultActiveSec;
+    this.hudSnapshot.ultDurationSec = CAPTAIN_ULT_DURATION_SEC;
     this.hudSnapshot.objectiveLabel = mapSpec.centralObjective.label;
     this.hudSnapshot.hookBannerText = this.hookBannerText;
     this.hudSnapshot.hookBannerVariant = this.hookBannerVariant;
@@ -1526,7 +1503,6 @@ export class GameEngine {
     this.hudSnapshot.tacticalStance = this.tacticalStance;
     this.hudSnapshot.controlMode = this.manualControlLocked ? 'MANUAL' : 'AUTO';
     this.hudSnapshot.controlToggleRemainSec = this.controlToggleRemainSec;
-    this.hudSnapshot.selectedCargo = save.selectedCargo ?? 'NONE';
     const primedKind = this.combatSystem.getPrimedCadenceKind();
     this.hudSnapshot.primedCadenceLabel = primedKind ? TURRET_CADENCE_SPECS[primedKind].name : null;
     this.hudSnapshot.hijackRemainSec = this.combatSystem.getHijackRemainSec();
@@ -1573,7 +1549,6 @@ export class GameEngine {
           tier: 'STRATEGY_MISSING',
           headline: '1차 단서: 오행 상생·상극 조합 탐색',
           detail: detailText,
-          actionLabel: '출전 편성 바로가기',
         };
       } else {
         const enemyRemainPct = Math.max(
@@ -1584,7 +1559,6 @@ export class GameEngine {
           tier: 'POWER_GAP',
           headline: '2차 진단: 전략 충족 · 기본 스펙 부족',
           detail: `상생 조합 완벽! 적 마차 잔여 HP ${enemyRemainPct}% — 장갑/포탑 강화 시 클리어 유력`,
-          actionLabel: '정비소 강화 바로가기',
         };
       }
     }
@@ -1607,7 +1581,6 @@ export class GameEngine {
       endingCelebration: this.endingCelebration,
       defeatDiagnosis,
       mvpBriefing: this.lastMatchMvp,
-      unlockedTrophyName: this.lastUnlockedTrophyName,
     };
     this.hudSnapshot.miniGameState = this.miniGameManager.getState();
     this.hudSnapshot.saveState = save;
@@ -1676,13 +1649,12 @@ export class GameEngine {
     this.renderFrame.stage = this.lastPlayedStage;
     this.renderFrame.isBossStage = this.isBossStage;
     this.renderFrame.showMinimap = this.showMinimap;
-    const save = this.saveStore.getState();
     this.renderFrame.tacticalStance = this.tacticalStance;
     this.renderFrame.stanceRingRemainSec = this.stanceRingRemainSec;
-    this.renderFrame.selectedCargo = save.selectedCargo ?? 'NONE';
-    this.renderFrame.equippedTrophy = save.equippedTrophy ?? 'NONE';
     this.renderFrame.cadenceFlashRemainSec = this.cadenceFlashRemainSec;
     this.renderFrame.linkBreakFlashRemainSec = this.linkBreakFlashRemainSec;
+    this.renderFrame.ultFocusTargetId = this.combatSystem.getUltFocusTargetId();
+    this.renderFrame.ultPulseRemainSec = this.combatSystem.getUltPulseRemainSec();
 
     this.renderer.render(this.renderFrame);
   }

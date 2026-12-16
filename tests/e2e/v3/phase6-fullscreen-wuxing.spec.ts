@@ -43,10 +43,10 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     await page.reload();
     await expect(page.getByTestId('lobby-hero-strip')).toContainText('하룬');
 
-    // Launch Battle & verify compact top Wu Xing summary + 5-hero portrait strip + Pause menu cleanup
+    // Launch Battle & verify compact top Wu Xing summary + 4:4 symmetric HUD (Kasim leader badge on HP bar + Harun escort card) + Pause menu
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('btn-fullscreen')).toHaveCount(0);
-    await expect(page.getByTestId('ally-card-kasim')).toBeVisible();
+    await expect(page.getByTestId('hud-player-leader-badge')).toBeVisible();
     await expect(page.getByTestId('ally-card-harun')).toBeVisible();
     await expect(page.getByTestId('hud-wuxing-mini-badge')).toContainText('5/5');
 

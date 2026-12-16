@@ -39,7 +39,8 @@ export type CharacterId =
   | 'lili'
   | 'harun'
   | 'nadia'
-  | 'aziz';
+  | 'aziz'
+  | 'bark';
 
 export type SupportCharacterId =
   | 'tarek'
@@ -48,7 +49,8 @@ export type SupportCharacterId =
   | 'lili'
   | 'harun'
   | 'nadia'
-  | 'aziz';
+  | 'aziz'
+  | 'bark';
 
 export type TeamSide = 'PLAYER' | 'ENEMY';
 export type RoleArchetype =
@@ -58,12 +60,13 @@ export type RoleArchetype =
   | 'HEALER'
   | 'UTILITY'
   | 'ASSASSIN'
-  | 'CONTROLLER';
+  | 'CONTROLLER'
+  | 'BREAKER';
 
 /** Default starter 4-mercenary squad order (preserved for Phase 2 unit tests). */
 export const SUPPORT_ORDER: readonly SupportCharacterId[] = ['tarek', 'sera', 'zara', 'lili'];
 
-/** Full 7-mercenary recruitable pool order. */
+/** Full 8-mercenary recruitable pool order (total 9 heroes incl. captain kasim). */
 export const ALL_MERCENARY_ORDER: readonly SupportCharacterId[] = [
   'tarek',
   'sera',
@@ -72,6 +75,7 @@ export const ALL_MERCENARY_ORDER: readonly SupportCharacterId[] = [
   'harun',
   'nadia',
   'aziz',
+  'bark',
 ];
 
 export const ELEMENT_ORDER: readonly ElementType[] = ['SUN', 'SAND', 'STEEL', 'OASIS', 'WIND'];
@@ -205,6 +209,7 @@ export const CHARACTER_ELEMENT_MAP: Record<CharacterId, ElementType> = {
   harun: 'SAND',
   nadia: 'WIND',
   aziz: 'OASIS',
+  bark: 'STEEL',
 };
 
 export interface DeckPresetSpec {
@@ -432,6 +437,28 @@ export const SUPPORT_UNIT_SPECS: Record<SupportCharacterId, SupportUnitSpec> = {
     skillCooldownSec: 7.2,
     spawnOffset: { dx: -32, dy: -36 },
   },
+  bark: {
+    id: 'bark',
+    name: '바르크',
+    role: '철갑·공병',
+    archetype: 'BREAKER',
+    element: 'STEEL',
+    assetKey: 'CHAR_TAREK',
+    colorHex: '#64748b',
+    radiusPx: 14,
+    baseHp: 390,
+    hpPerLv: 48,
+    baseAtk: 26,
+    atkPerLv: 4.4,
+    baseDef: 14,
+    defPerLv: 1.3,
+    moveSpeed: 128,
+    attackRangePx: 88,
+    attackCooldownSec: 0.9,
+    skillName: '철갑 파쇄 해머',
+    skillCooldownSec: 6.5,
+    spawnOffset: { dx: 38, dy: 24 },
+  },
 };
 
 export interface EnemyUnitDisplaySpec {
@@ -448,6 +475,7 @@ export const ENEMY_UNIT_DISPLAY_SPECS: Record<SupportCharacterId, EnemyUnitDispl
   harun: { name: '암시장 밀수꾼', role: '약탈·화약', assetKey: 'ENEMY_RAIDER' },
   nadia: { name: '사막 그림자단', role: '약탈·기습', assetKey: 'ENEMY_RAIDER' },
   aziz: { name: '저주 결계사', role: '신기루·제어', assetKey: 'BOSS_MIRAGE' },
+  bark: { name: '강철 공병', role: '약탈·파쇄', assetKey: 'ENEMY_RAIDER' },
 };
 
 export interface StageEnemyScoutInfo {
@@ -824,6 +852,17 @@ export const SOLO_RESONANCE_SPECS: Record<CharacterId, SoloResonanceSpec> = {
     effectDesc: '결계 지속시간 +25%',
     atkBonusMult: 1.15,
   },
+  bark: {
+    id: 'SOLO_BARK_STEEL',
+    charId: 'bark',
+    element: 'STEEL',
+    name: '[철갑 파쇄 공명]',
+    conditionType: 'TURRET_MATCH',
+    requiredTurret: 'HARPOON',
+    conditionDesc: '고대 작살포 장착 시',
+    effectDesc: '파쇄 해머 방어 관통 +25% · 공격력 +12%',
+    atkBonusMult: 1.12,
+  },
 };
 
 export interface PairLinkSkillSpec {
@@ -1058,4 +1097,78 @@ export function getHeroSynergyCodexDetail(
     strongAgainst,
     weakAgainst,
   };
+}
+
+export interface SquadRadarMetrics {
+  readonly atk: number;
+  readonly def: number;
+  readonly spd: number;
+  readonly sup: number;
+  readonly syn: number;
+}
+
+/**
+ * Single Source of Truth 5-axis radar telemetry for Formation & Hero swap preview.
+ */
+export function computeSquadRadarMetrics(
+  activeSquadIds: readonly SupportCharacterId[],
+  options?: {
+    readonly squadGear?: Partial<Record<CharacterId, { readonly level: number }>>;
+    readonly armorLv?: number;
+    readonly engineLv?: number;
+    readonly turretLv?: number;
+    readonly equippedTurret?: WagonTurretType;
+  }
+): SquadRadarMetrics {
+  const present = new Set<ElementType>(['SUN']);
+  let atkSum = 0;
+  let defSum = 0;
+  let spdSum = 0;
+  let supScore = 24;
+  let soloMatches = 0;
+  const turret = options?.equippedTurret ?? 'HARPOON';
+  const turretLv = Math.max(1, options?.turretLv ?? 1);
+  const armorLv = Math.max(1, options?.armorLv ?? 1);
+  const engineLv = Math.max(1, options?.engineLv ?? 1);
+
+  if (SOLO_RESONANCE_SPECS.kasim.requiredTurret === turret) {
+    soloMatches += 1;
+  }
+
+  for (let i = 0; i < activeSquadIds.length; i++) {
+    const id = activeSquadIds[i];
+    const spec = SUPPORT_UNIT_SPECS[id];
+    const lv = Math.max(1, options?.squadGear?.[id]?.level ?? 1);
+    const stats = computeSupportStats(id, lv, 'PLAYER', 1);
+    present.add(spec.element);
+
+    atkSum += stats.atk * (spec.archetype === 'ASSASSIN' || spec.archetype === 'SNIPER' ? 1.12 : 1.0);
+    defSum += stats.hp * 0.085 + stats.def * 1.45;
+    spdSum += spec.moveSpeed;
+
+    if (spec.archetype === 'HEALER') supScore += 28;
+    else if (spec.archetype === 'CONTROLLER') supScore += 22;
+    else if (spec.archetype === 'UTILITY') supScore += 18;
+    else if (spec.archetype === 'TANK') supScore += 12;
+    else if (spec.archetype === 'BREAKER') supScore += 10;
+    else supScore += 4;
+
+    if (SOLO_RESONANCE_SPECS[id]?.requiredTurret === turret) {
+      soloMatches += 1;
+    } else if (SOLO_RESONANCE_SPECS[id]?.conditionType === 'TERRAIN_WATER') {
+      soloMatches += 0.5;
+    }
+  }
+
+  const count = Math.max(1, activeSquadIds.length);
+  const avgSpd = spdSum / count;
+  const clampMetric = (v: number): number => Math.max(14, Math.min(100, Math.round(v)));
+
+  const atk = clampMetric(((atkSum + turretLv * 7) / 145) * 100);
+  const def = clampMetric(((defSum + armorLv * 8) / 215) * 100);
+  const spd = clampMetric(((avgSpd - 112 + engineLv * 1.6) / 38) * 100);
+  const sup = clampMetric(supScore);
+  const syn = clampMetric(present.size * 17 + soloMatches * 7);
+
+  return { atk, def, spd, sup, syn };
 }

@@ -12,6 +12,7 @@ export type DirectionalUnitId =
   | 'sera'
   | 'zara'
   | 'lili'
+  | 'bark'
   | 'sand_raider';
 
 export const FACING_DIRS: readonly FacingDir4[] = ['se', 'sw', 'ne', 'nw'];
@@ -23,6 +24,7 @@ export const DIRECTIONAL_UNIT_IDS: readonly DirectionalUnitId[] = [
   'sera',
   'zara',
   'lili',
+  'bark',
   'sand_raider',
 ];
 
@@ -101,6 +103,7 @@ function loadImageUrl(src: string): Promise<HTMLImageElement | null> {
 export class AssetLoader {
   private readonly images = new Map<AssetKey, HTMLImageElement>();
   private readonly statuses = new Map<AssetKey, AssetLoadStatus>();
+  private readonly extraCharacterImages = new Map<string, HTMLImageElement>();
   private readonly directionalImages = new Map<string, HTMLImageElement>();
   private readonly turretModuleImages = new Map<TurretId, HTMLImageElement>();
   private readonly optionalVfxImages = new Map<string, HTMLImageElement>();
@@ -121,6 +124,11 @@ export class AssetLoader {
   public getImage(key: AssetKey): HTMLImageElement | null {
     if (this.statuses.get(key) !== 'loaded') return null;
     const img = this.images.get(key);
+    return isValidLoadedImage(img) ? img : null;
+  }
+
+  public getExtraCharacterImage(charId: string): HTMLImageElement | null {
+    const img = this.extraCharacterImages.get(charId);
     return isValidLoadedImage(img) ? img : null;
   }
 
@@ -176,6 +184,7 @@ export class AssetLoader {
   public getExtendedSummary(): ExtendedAssetLoadSummary {
     const directionalUnitsTotal = DIRECTIONAL_UNIT_IDS.length * FACING_DIRS.length;
     let directionalUnitsLoaded = 0;
+
     for (let i = 0; i < DIRECTIONAL_UNIT_IDS.length; i++) {
       const unitId = DIRECTIONAL_UNIT_IDS[i];
       for (let d = 0; d < FACING_DIRS.length; d++) {
@@ -256,6 +265,16 @@ export class AssetLoader {
 
     const tasks: Promise<void>[] = [];
 
+    if (isAvailable('assets/characters/bark.png')) {
+      tasks.push(
+        loadImageUrl(`${cleanBase}assets/characters/bark.png`).then((img) => {
+          if (img) {
+            this.extraCharacterImages.set('bark', img);
+          }
+        })
+      );
+    }
+
     for (let i = 0; i < ASSET_MANIFEST.length; i++) {
       const entry = ASSET_MANIFEST[i];
       if (!isAvailable(entry.path)) {
@@ -270,6 +289,16 @@ export class AssetLoader {
             this.statuses.set(entry.key, 'loaded');
           } else {
             this.statuses.set(entry.key, 'missing');
+          }
+        })
+      );
+    }
+
+    if (isAvailable('assets/characters/bark.png')) {
+      tasks.push(
+        loadImageUrl(`${cleanBase}assets/characters/bark.png`).then((img) => {
+          if (img) {
+            this.extraCharacterImages.set('bark', img);
           }
         })
       );

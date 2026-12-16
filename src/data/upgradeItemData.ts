@@ -29,6 +29,7 @@ export const CHARACTER_ORDER: readonly CharacterId[] = [
   'harun',
   'nadia',
   'aziz',
+  'bark',
 ];
 
 export const CHARACTER_DISPLAY_META: Record<
@@ -43,6 +44,7 @@ export const CHARACTER_DISPLAY_META: Record<
   harun: { name: '하룬', role: '대상인·보급', element: 'SAND' },
   nadia: { name: '나디아', role: '암살자·기습', element: 'WIND' },
   aziz: { name: '아지즈', role: '결계술사·제어', element: 'OASIS' },
+  bark: { name: '바르크', role: '철갑·공병', element: 'STEEL' },
 };
 
 export const MAX_UPGRADE_LEVEL = 50;

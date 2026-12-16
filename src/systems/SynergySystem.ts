@@ -216,6 +216,7 @@ const DEFAULT_STARS: Record<CharacterId, number> = {
   harun: 1,
   nadia: 1,
   aziz: 1,
+  bark: 1,
 };
 
 function makeFalseSoloMap(): Record<CharacterId, boolean> {
@@ -228,6 +229,7 @@ function makeFalseSoloMap(): Record<CharacterId, boolean> {
     harun: false,
     nadia: false,
     aziz: false,
+    bark: false,
   };
 }
 
@@ -382,6 +384,7 @@ export class SynergySystem {
     this.starTiers.harun = Math.max(1, Math.min(5, Math.floor(starTiers?.harun ?? 1)));
     this.starTiers.nadia = Math.max(1, Math.min(5, Math.floor(starTiers?.nadia ?? 1)));
     this.starTiers.aziz = Math.max(1, Math.min(5, Math.floor(starTiers?.aziz ?? 1)));
+    this.starTiers.bark = Math.max(1, Math.min(5, Math.floor(starTiers?.bark ?? 1)));
 
     this.deckElements = makeFalseElements();
     this.deckElements.SUN = true;
@@ -849,6 +852,7 @@ export class SynergySystem {
     soloMap.harun = false;
     soloMap.nadia = false;
     soloMap.aziz = false;
+    soloMap.bark = false;
 
     const playerOwnsObjective = mapSystem?.getObjectiveState().owner === 'PLAYER';
 

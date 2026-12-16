@@ -896,6 +896,7 @@ export class ArenaRenderer implements IBattleRenderer {
 
     // 4. Foreground Combat Overlays & Additive VFX
     this.drawManualLockReticle(ctx, frame);
+    this.drawCaptainUltVfx(ctx, frame);
     this.drawLinkBreakVfx(ctx, frame);
     if (frame.synergy) {
       this.drawSynergyBeams(ctx, frame.synergy);
@@ -1238,10 +1239,6 @@ export class ArenaRenderer implements IBattleRenderer {
       ctx.rotate(-elapsedSec * 4.5);
     }
 
-    ctx.fillStyle = '#fefce8';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(obj.label, 0, 4);
     ctx.restore();
   }
 
@@ -2104,7 +2101,8 @@ export class ArenaRenderer implements IBattleRenderer {
     const enemyDisplaySpec = ENEMY_UNIT_DISPLAY_SPECS[u.charId];
     const dirImg =
       u.team === 'PLAYER'
-        ? this.assets.getDirectionalImage(u.charId, facingDir)
+        ? this.assets.getDirectionalImage(u.charId, facingDir) ??
+          (u.charId === 'bark' ? this.assets.getExtraCharacterImage('bark') : null)
         : enemyDisplaySpec.assetKey === 'ENEMY_RAIDER'
           ? this.assets.getDirectionalImage('sand_raider', facingDir)
           : null;
@@ -2258,6 +2256,102 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.restore();
   }
 
+  private drawCaptainUltVfx(ctx: CanvasRenderingContext2D, frame: ArenaRenderFrame): void {
+    const ultSec = frame.playerWagon.ultActiveSec;
+    if (ultSec <= 0) return;
+
+    const targetId = frame.ultFocusTargetId ?? frame.manualLockTargetId ?? ENEMY_WAGON_TARGET_ID;
+    let tx = frame.enemyWagon.x;
+    let ty = frame.enemyWagon.y;
+    let targetRadius = Math.round(28 * this.entityScale);
+
+    if (targetId !== ENEMY_WAGON_TARGET_ID) {
+      let found: SupportUnitState | null = null;
+      for (let i = 0; i < frame.units.length; i++) {
+        const u = frame.units[i];
+        if (u.id === targetId && u.alive && u.team === 'ENEMY') {
+          found = u;
+          break;
+        }
+      }
+      if (found) {
+        tx = found.x;
+        ty = found.y;
+        targetRadius = Math.round(20 * this.entityScale);
+      }
+    }
+
+    const rtx = Math.round(tx);
+    const rty = Math.round(ty);
+    const pulseRem = frame.ultPulseRemainSec ?? 0;
+
+    // 2) Converging beam pulses (0.45s burst from player wagon + alive allies to target)
+    if (pulseRem > 0) {
+      const pAlpha = Math.max(0, Math.min(1, pulseRem / 0.45));
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(239, 68, 68, ${(0.85 * pAlpha).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 6]);
+      ctx.lineDashOffset = -frame.elapsedSec * 80;
+      ctx.beginPath();
+      ctx.moveTo(Math.round(frame.playerWagon.x), Math.round(frame.playerWagon.y - 8));
+      ctx.lineTo(rtx, rty);
+      for (let i = 0; i < frame.units.length; i++) {
+        const u = frame.units[i];
+        if (!u.alive || u.team !== 'PLAYER') continue;
+        ctx.moveTo(Math.round(u.x), Math.round(u.y - 6));
+        ctx.lineTo(rtx, rty);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 1) Rotating red high-contrast pixel crosshair + 3) Compact 일점사! micro-badge
+    const contract = 1 + 0.12 * Math.sin(frame.elapsedSec * 9);
+    const r = Math.round(targetRadius * contract);
+    const arm = 7;
+
+    ctx.save();
+    ctx.translate(rtx, rty);
+    ctx.save();
+    ctx.rotate(frame.elapsedSec * 2.8);
+    ctx.strokeStyle = '#1c1412';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fecaca';
+    ctx.lineWidth = 2.2;
+    for (let q = 0; q < 4; q++) {
+      ctx.rotate(Math.PI * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(r + 2, 0);
+      ctx.lineTo(r + arm, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const badgeY = -r - 12;
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
+    ctx.strokeStyle = '#fecaca';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(-20, badgeY - 9, 40, 14);
+    ctx.strokeRect(-20, badgeY - 9, 40, 14);
+    ctx.fillStyle = '#fef2f2';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('일점사!', 0, badgeY + 1);
+    ctx.restore();
+  }
+
   private drawBossDropPart(
     ctx: CanvasRenderingContext2D,
     combat: ArenaCombatSystem,
@@ -2307,41 +2401,6 @@ export class ArenaRenderer implements IBattleRenderer {
       ctx.arc(0, 0, Math.round(28 * this.entityScale), 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-    }
-
-    // Equipped Cargo overlay sprite / geometric badge near rear rack
-    if (frame.selectedCargo && frame.selectedCargo !== 'NONE') {
-      const cColor =
-        frame.selectedCargo === 'GOLDEN_SPICE'
-          ? '#facc15'
-          : frame.selectedCargo === 'SEALED_CLOCKWORK'
-            ? '#38bdf8'
-            : '#f97316';
-      ctx.fillStyle = cColor;
-      ctx.strokeStyle = '#1c1412';
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(-20, 4, 10, 8);
-      ctx.strokeRect(-20, 4, 10, 8);
-    }
-
-    // Equipped Boss Trophy ornament on front/top chassis
-    if (frame.equippedTrophy && frame.equippedTrophy !== 'NONE') {
-      const tColor =
-        frame.equippedTrophy === 'SCORPION_BUMPER'
-          ? '#38bdf8'
-          : frame.equippedTrophy === 'SOLAR_TEMPLE_BANNER'
-            ? '#f59e0b'
-            : '#c084fc';
-      ctx.fillStyle = tColor;
-      ctx.strokeStyle = '#1c1412';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(15, -14);
-      ctx.lineTo(23, -9);
-      ctx.lineTo(15, -4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
     }
 
     ctx.restore();
@@ -2544,20 +2603,20 @@ export class ArenaRenderer implements IBattleRenderer {
     elapsedSec: number,
     remainSec: number
   ): void {
-    const pulse = Math.min(1, remainSec / 0.5) * (0.28 + 0.06 * Math.sin(elapsedSec * 5));
+    const pulse = Math.min(1, remainSec / 0.5) * (0.18 + 0.04 * Math.sin(elapsedSec * 5));
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.globalAlpha = pulse;
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
     ctx.beginPath();
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.46;
     ctx.rotate(elapsedSec * 0.45);
     ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.setLineDash([14, 8]);
     ctx.beginPath();
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
@@ -2573,8 +2632,8 @@ export class ArenaRenderer implements IBattleRenderer {
       else ctx.lineTo(x1, y1);
     }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.36)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
   }
@@ -2616,8 +2675,8 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(elapsedSec * 1.1);
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.22)';
+    ctx.lineWidth = 1.8;
     ctx.setLineDash([12, 8]);
     ctx.beginPath();
     ctx.arc(0, 0, 56, 0, Math.PI * 2);
@@ -2625,7 +2684,7 @@ export class ArenaRenderer implements IBattleRenderer {
 
     // 5 cardinal solar diamond nodes
     ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(253, 224, 71, 0.65)';
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.42)';
     for (let i = 0; i < 5; i++) {
       const a = (i * Math.PI * 2) / 5;
       ctx.beginPath();

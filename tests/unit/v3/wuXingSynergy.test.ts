@@ -147,10 +147,11 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     expect(safeMigrated.starTiers.aziz).toBe(1);
 
     const store = createArenaSaveStore();
-    expect(ALL_MERCENARY_ORDER).toHaveLength(7);
+    expect(ALL_MERCENARY_ORDER).toHaveLength(8);
     expect(CHARACTER_ELEMENT_MAP.harun).toBe('SAND');
     expect(CHARACTER_ELEMENT_MAP.nadia).toBe('WIND');
     expect(CHARACTER_ELEMENT_MAP.aziz).toBe('OASIS');
+    expect(CHARACTER_ELEMENT_MAP.bark).toBe('STEEL');
 
     // Swap slot 0 (tarek) with harun
     expect(store.getState().swapActiveSquadMember(0, 'harun')).toBe(true);

@@ -30,16 +30,12 @@ import {
   type ArenaSaveStateV3,
   type WagonTurretType,
 } from '@/data/saveStore';
-import {
-  CARGO_GAMBIT_ORDER,
-  CARGO_GAMBIT_SPECS,
-  type CargoGambitId,
-} from '@/data/tacticalDifferentiatorsData';
 import type { MiniGameRuntimeState } from '@/systems/MiniGameManager';
 import { computeWuXingDeckPreview } from '@/systems/SynergySystem';
 import { computeSquadCombatPower } from '@/systems/UpgradeEconomy';
 import type { WagonTacticalStance } from '@/systems/WagonController';
 import { CampUpgradeModal, type CampTabId, type CampUpgradeCallbacks } from './CampUpgradeModal';
+import { GameManualModal } from './GameManualModal';
 import { MiniGameModal, type MiniGameModalCallbacks } from './MiniGameModal';
 import { PauseAudioControls } from './PauseAudioControls';
 import { VictoryRewardModal, type VictoryRewardState } from './VictoryRewardModal';
@@ -97,6 +93,8 @@ export interface HudSnapshot {
   ultGauge: number;
   ultCooldownSec: number;
   ultActive: boolean;
+  ultActiveSec: number;
+  ultDurationSec: number;
   objectiveLabel: string;
   hookBannerText: string | null;
   hookBannerVariant: 'OVERCHARGE' | 'BOSS' | null;
@@ -104,7 +102,6 @@ export interface HudSnapshot {
   tacticalStance: WagonTacticalStance;
   controlMode: 'AUTO' | 'MANUAL';
   controlToggleRemainSec: number;
-  selectedCargo?: CargoGambitId;
   primedCadenceLabel?: string | null;
   hijackRemainSec?: number;
   comboGauge: number;
@@ -140,7 +137,6 @@ export interface ArenaHudCallbacks {
   onLaunchMiniGame: () => void;
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
-  onSelectCargo?: (cargo: CargoGambitId) => void;
   onSelectStage: (stage: number) => void;
   onCycleTurret: () => void;
   onEquipTurret: (turret: WagonTurretType) => void;
@@ -255,8 +251,10 @@ export class ArenaHudOverlay {
 
   private readonly playerHpFill: HTMLElement;
   private readonly playerHpText: HTMLElement;
+  private readonly playerLeaderBadgeEl: HTMLElement;
   private readonly enemyHpFill: HTMLElement;
   private readonly enemyHpText: HTMLElement;
+  private readonly enemyCoreBadgeEl: HTMLElement;
   private readonly mapBadgeEl: HTMLElement;
   private readonly matchTimerEl: HTMLElement;
   private readonly wuXingMiniBadgeEl: HTMLButtonElement;
@@ -267,7 +265,6 @@ export class ArenaHudOverlay {
   private readonly lobbyCpBadgeEl: HTMLElement;
   private readonly lobbyWuXingBadgeEl: HTMLElement;
   private readonly lobbyAvatarsRow: HTMLElement;
-  private readonly lobbyPairsRow: HTMLElement;
   private readonly lobbyScoutEl: HTMLElement;
   private readonly openCampBtn: HTMLButtonElement;
   private readonly campSupplyBadgeEl: HTMLElement;
@@ -280,8 +277,6 @@ export class ArenaHudOverlay {
   private readonly stagePopoverEl: HTMLElement;
   private stagePopoverOpen = false;
   private currentLobbyStage = 1;
-  private readonly cargoButtons = new Map<CargoGambitId, HTMLButtonElement>();
-  private lastSelectedCargo: CargoGambitId | null = null;
   private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
   private readonly mapGuideBtn: HTMLButtonElement;
   private readonly mapGuidePopoverEl: HTMLElement;
@@ -296,8 +291,6 @@ export class ArenaHudOverlay {
   private readonly btnToggleMinimap: HTMLButtonElement;
 
   private readonly allyStatusBar: HTMLElement;
-  private readonly kasimCardEl: HTMLElement;
-  private readonly kasimHpFill: HTMLElement;
   private readonly allySlotCards: Array<{
     card: HTMLElement;
     avatarImg: HTMLImageElement;
@@ -319,6 +312,8 @@ export class ArenaHudOverlay {
   private readonly victoryModal: VictoryRewardModal;
   private readonly miniGameModal: MiniGameModal;
   private readonly campModal: CampUpgradeModal;
+  private readonly manualModal: GameManualModal;
+  private lastSaveState: ArenaSaveStateV3 | null = null;
 
   private readonly stanceButtons = new Map<WagonTacticalStance, HTMLButtonElement>();
   private readonly controlModeToggleBtn: HTMLButtonElement;
@@ -329,6 +324,7 @@ export class ArenaHudOverlay {
   private readonly comboRingProgressEl: SVGCircleElement;
   private readonly btnCaptainUlt: HTMLButtonElement;
   private readonly ultSubEl: HTMLElement;
+  private readonly ultRingProgressEl: SVGCircleElement;
 
   private lastSelectedMap: ArenaMapId | 'AUTO' | null = null;
   private lastScene: EngineScene | null = null;
@@ -351,13 +347,15 @@ export class ArenaHudOverlay {
     layer1.dataset.testid = 'layer-1-hud';
     this.layer1El = layer1;
 
-    // Player Wagon HP (West / Cobalt Blue)
+    // Player Wagon HP (West / Cobalt Blue + Integrated Kasim Leader Badge)
     const pHpGroup = document.createElement('div');
     pHpGroup.className = 'arena-hp-group arena-hp-player';
     pHpGroup.dataset.testid = 'hud-player-hp-bar';
-    const pLabel = document.createElement('span');
-    pLabel.className = 'arena-team-tag arena-team-player';
-    pLabel.textContent = '아군';
+    const playerLeaderBadge = document.createElement('div');
+    playerLeaderBadge.className = 'hud-leader-badge is-player';
+    playerLeaderBadge.dataset.testid = 'hud-player-leader-badge';
+    playerLeaderBadge.title = '대장 카심 (☀ 태양)';
+    playerLeaderBadge.innerHTML = `<img src="./assets/characters/kasim.png" alt="카심" /><span>☀</span>`;
     const pTrack = document.createElement('div');
     pTrack.className = 'arena-hp-track';
     const pFill = document.createElement('div');
@@ -365,7 +363,7 @@ export class ArenaHudOverlay {
     const pText = document.createElement('span');
     pText.className = 'arena-hp-text';
     pTrack.appendChild(pFill);
-    pHpGroup.append(pLabel, pTrack, pText);
+    pHpGroup.append(playerLeaderBadge, pTrack, pText);
 
     // Center Timer, Map Badge & 1-Pill Wu Xing Summary
     const centerGroup = document.createElement('div');
@@ -387,15 +385,16 @@ export class ArenaHudOverlay {
     this.cleanups.push(() => wuXingMiniBadge.removeEventListener('click', onMiniBadgeClick));
     centerGroup.append(mapBadge, timerEl, wuXingMiniBadge);
 
-    // Enemy Wagon HP (East / Crimson Red) + Utility buttons
+    // Enemy Wagon HP (East / Crimson Red + Integrated Enemy Core Badge) + Utility buttons
     const rightGroup = document.createElement('div');
     rightGroup.className = 'arena-hud-right';
     const eHpGroup = document.createElement('div');
     eHpGroup.className = 'arena-hp-group arena-hp-enemy';
     eHpGroup.dataset.testid = 'hud-enemy-hp-bar';
-    const eLabel = document.createElement('span');
-    eLabel.className = 'arena-team-tag arena-team-enemy';
-    eLabel.textContent = '적군';
+    const enemyCoreBadge = document.createElement('div');
+    enemyCoreBadge.className = 'hud-leader-badge is-enemy';
+    enemyCoreBadge.dataset.testid = 'hud-enemy-core-badge';
+    enemyCoreBadge.innerHTML = `<span>⛰</span>`;
     const eTrack = document.createElement('div');
     eTrack.className = 'arena-hp-track';
     const eFill = document.createElement('div');
@@ -403,7 +402,7 @@ export class ArenaHudOverlay {
     const eText = document.createElement('span');
     eText.className = 'arena-hp-text';
     eTrack.appendChild(eFill);
-    eHpGroup.append(eText, eTrack, eLabel);
+    eHpGroup.append(eText, eTrack, enemyCoreBadge);
 
     const btnPause = document.createElement('button');
     btnPause.type = 'button';
@@ -427,7 +426,7 @@ export class ArenaHudOverlay {
     canvas.dataset.testid = 'battlefield-canvas';
     layer2.appendChild(canvas);
 
-    // Top-Left 5-Hero Circular Portrait Bar (Kasim + 4 dynamic merc slots; visible during MATCH/PAUSED)
+    // Top-Left 4-Ally Escort Portrait Bar (Symmetric 4:4 with Enemy Escort Bar; Kasim integrated on top HP bar)
     const allyBar = document.createElement('div');
     allyBar.className = 'arena-ally-bar hidden';
     allyBar.dataset.testid = 'ally-status-bar';
@@ -436,11 +435,10 @@ export class ArenaHudOverlay {
       testId: string,
       imgSrc: string,
       name: string,
-      el: ElementType,
-      isLeader = false
+      el: ElementType
     ) => {
       const card = document.createElement('div');
-      card.className = isLeader ? 'arena-ally-card is-leader' : 'arena-ally-card';
+      card.className = 'arena-ally-card';
       card.dataset.testid = testId;
       card.title = name;
       const elMeta = ELEMENT_META[el];
@@ -467,24 +465,13 @@ export class ArenaHudOverlay {
       return { card, avatarImg, elBadge, hpFill: fill };
     };
 
-    const kasimSlot = makePortraitSlot(
-      'ally-card-kasim',
-      './assets/characters/kasim.png',
-      '카심',
-      'SUN',
-      true
-    );
-    this.kasimCardEl = kasimSlot.card;
-    this.kasimHpFill = kasimSlot.hpFill;
-
     for (const id of SUPPORT_ORDER) {
       const spec = SUPPORT_UNIT_SPECS[id];
       const slot = makePortraitSlot(
         `ally-card-${id}`,
         `./assets/characters/${id}.png`,
         spec.name,
-        spec.element,
-        false
+        spec.element
       );
       this.allySlotCards.push({ ...slot, lastCharId: id });
     }
@@ -556,9 +543,9 @@ export class ArenaHudOverlay {
     const lobbyLeft = document.createElement('div');
     lobbyLeft.className = 'arena-lobby-left';
     lobbyLeft.innerHTML = `
-      <div class="arena-title-eyebrow">5v5 DESERT WU XING WAGON RPG · v4.0</div>
+      <div class="arena-title-eyebrow">DESERT WU XING WAGON RPG</div>
       <h1 class="arena-title-heading">사막 캐러밴 호위대: 오행 마차 대전</h1>
-      <p class="arena-title-sub">오행 상생·상극 조합과 지형·포탑 연쇄로 사막의 패권을 쟁취하라!</p>
+      <p class="arena-title-sub">오행 상생·상극 조합과 포탑 연쇄로 적 마차를 격파하라!</p>
     `;
 
     const heroStrip = document.createElement('div');
@@ -592,11 +579,8 @@ export class ArenaHudOverlay {
     this.lobbyWuXingBadgeEl = wxBadgeEl;
 
     lobbyStatsRow.append(progressEl, cpBadgeEl, wxBadgeEl);
-    const pairsRow = document.createElement('div');
-    pairsRow.className = 'arena-lobby-pairs';
-    this.lobbyPairsRow = pairsRow;
 
-    heroStrip.append(stripHeader, avatarsRow, lobbyStatsRow, pairsRow);
+    heroStrip.append(stripHeader, avatarsRow, lobbyStatsRow);
     lobbyLeft.appendChild(heroStrip);
 
     const lobbyRight = document.createElement('div');
@@ -758,6 +742,18 @@ export class ArenaHudOverlay {
     openCampBtn.addEventListener('click', onOpenCampClick);
     this.cleanups.push(() => openCampBtn.removeEventListener('click', onOpenCampClick));
 
+    const titleCornerActions = document.createElement('div');
+    titleCornerActions.className = 'arena-lobby-corner-actions';
+
+    const openManualLobbyBtn = document.createElement('button');
+    openManualLobbyBtn.type = 'button';
+    openManualLobbyBtn.className = 'arena-help-corner-btn';
+    openManualLobbyBtn.dataset.testid = 'btn-open-manual';
+    openManualLobbyBtn.textContent = '? 도움말';
+    const onOpenManualLobby = () => this.manualModal.setVisible(true, this.lastSaveState ?? undefined);
+    openManualLobbyBtn.addEventListener('click', onOpenManualLobby);
+    this.cleanups.push(() => openManualLobbyBtn.removeEventListener('click', onOpenManualLobby));
+
     const titleFsBtn = document.createElement('button');
     titleFsBtn.type = 'button';
     titleFsBtn.className = 'arena-fullscreen-corner-btn';
@@ -769,6 +765,7 @@ export class ArenaHudOverlay {
     const onTitleFsClick = () => this.callbacks.onFullscreenToggle();
     titleFsBtn.addEventListener('click', onTitleFsClick);
     this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
+    titleCornerActions.append(openManualLobbyBtn, titleFsBtn);
 
     const mapGuidePopoverEl = document.createElement('div');
     mapGuidePopoverEl.className = 'lobby-map-guide-backdrop hidden';
@@ -819,28 +816,13 @@ export class ArenaHudOverlay {
     titleOverlay.addEventListener('click', onCloseStageOutside);
     this.cleanups.push(() => titleOverlay.removeEventListener('click', onCloseStageOutside));
 
-    // Compact Cargo Gambit Selector (Pre-battle trade cargo trade-off)
-    const cargoRow = document.createElement('div');
-    cargoRow.className = 'lobby-cargo-selector';
-    cargoRow.dataset.testid = 'lobby-cargo-selector';
-    for (const cId of CARGO_GAMBIT_ORDER) {
-      const cSpec = CARGO_GAMBIT_SPECS[cId];
-      const cBtn = document.createElement('button');
-      cBtn.type = 'button';
-      cBtn.className = 'lobby-cargo-btn';
-      cBtn.dataset.testid = `btn-cargo-${cId}`;
-      cBtn.title = cSpec.shortDesc;
-      cBtn.innerHTML = `<span>${cSpec.icon} ${cSpec.name}</span>`;
-      const onCargoClick = () => this.callbacks.onSelectCargo?.(cId);
-      cBtn.addEventListener('click', onCargoClick);
-      this.cleanups.push(() => cBtn.removeEventListener('click', onCargoClick));
-      this.cargoButtons.set(cId, cBtn);
-      cargoRow.appendChild(cBtn);
-    }
+    const lobbyTopBar = document.createElement('div');
+    lobbyTopBar.className = 'lobby-top-bar';
+    lobbyTopBar.append(stageRow, titleCornerActions);
 
     titleActions.append(startBtn, openCampBtn);
-    lobbyRight.append(stageRow, scoutCard, mapBarRow, cargoRow, titleActions);
-    titleCard.append(titleFsBtn, lobbyLeft, lobbyRight);
+    lobbyRight.append(lobbyTopBar, scoutCard, mapBarRow, titleActions);
+    titleCard.append(lobbyLeft, lobbyRight);
     titleOverlay.append(titleCard, mapGuidePopoverEl);
     layer2.appendChild(titleOverlay);
 
@@ -893,7 +875,16 @@ export class ArenaHudOverlay {
       quitBtn.removeEventListener('click', onQuitClick);
     });
 
-    pauseActions.append(minimapToggleBtn, resumeBtn, quitBtn);
+    const pauseManualBtn = document.createElement('button');
+    pauseManualBtn.type = 'button';
+    pauseManualBtn.className = 'arena-secondary-btn';
+    pauseManualBtn.dataset.testid = 'btn-pause-manual';
+    pauseManualBtn.textContent = '? 게임 설명서';
+    const onPauseManualClick = () => this.manualModal.setVisible(true, this.lastSaveState ?? undefined);
+    pauseManualBtn.addEventListener('click', onPauseManualClick);
+    this.cleanups.push(() => pauseManualBtn.removeEventListener('click', onPauseManualClick));
+
+    pauseActions.append(minimapToggleBtn, pauseManualBtn, resumeBtn, quitBtn);
     pauseCard.append(pauseTitle, audioSlot, pauseActions);
     pauseOverlay.appendChild(pauseCard);
     layer2.appendChild(pauseOverlay);
@@ -902,16 +893,12 @@ export class ArenaHudOverlay {
       onLaunchMiniGame: () => this.callbacks.onLaunchMiniGame(),
       onAmplifyViaAd: () => this.callbacks.onAmplifyViaAd(),
       onOpenCamp: () => this.callbacks.onOpenCamp(),
-      onOpenFormation: () => this.callbacks.onOpenFormation(),
-      onOpenUpgrade: () =>
-        this.callbacks.onOpenUpgrade
-          ? this.callbacks.onOpenUpgrade()
-          : this.callbacks.onOpenCamp(),
       onRematch: () => this.callbacks.onRematch(),
       onQuitToTitle: () => this.callbacks.onQuitToTitle(),
     });
     this.miniGameModal = new MiniGameModal(layer2, this.callbacks.miniGame);
     this.campModal = new CampUpgradeModal(layer2, this.callbacks.camp);
+    this.manualModal = new GameManualModal(layer2);
 
     // ------------------------------------------------------------------
     // Minimal Single-Row Bottom Commander Dock (Left: Stances | Right: 3 Action Buttons)
@@ -992,22 +979,31 @@ export class ArenaHudOverlay {
     const ultCtl = makeActionBtn('btn-captain-ult', '일점사', 'E', 'arena-btn-ult');
     const comboCtl = makeActionBtn('btn-synergy-combo', '오행진', 'R', 'arena-btn-combo');
 
-    const svgNs = 'http://www.w3.org/2000/svg';
-    const ringSvg = document.createElementNS(svgNs, 'svg');
-    ringSvg.setAttribute('viewBox', '0 0 56 56');
-    ringSvg.setAttribute('class', 'combo-ring-svg');
-    const ringTrack = document.createElementNS(svgNs, 'circle');
-    ringTrack.setAttribute('cx', '28');
-    ringTrack.setAttribute('cy', '28');
-    ringTrack.setAttribute('r', '25');
-    ringTrack.setAttribute('class', 'combo-ring-track');
-    const ringProgress = document.createElementNS(svgNs, 'circle');
-    ringProgress.setAttribute('cx', '28');
-    ringProgress.setAttribute('cy', '28');
-    ringProgress.setAttribute('r', '25');
-    ringProgress.setAttribute('class', 'combo-ring-progress');
-    ringSvg.append(ringTrack, ringProgress);
-    comboCtl.btn.prepend(ringSvg);
+    const buildSvgRing = (progressClass: string): { svg: SVGSVGElement; progress: SVGCircleElement } => {
+      const svgNs = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNs, 'svg');
+      svg.setAttribute('viewBox', '0 0 56 56');
+      svg.setAttribute('class', 'combo-ring-svg');
+      const track = document.createElementNS(svgNs, 'circle');
+      track.setAttribute('cx', '28');
+      track.setAttribute('cy', '28');
+      track.setAttribute('r', '25');
+      track.setAttribute('class', 'combo-ring-track');
+      const progress = document.createElementNS(svgNs, 'circle');
+      progress.setAttribute('cx', '28');
+      progress.setAttribute('cy', '28');
+      progress.setAttribute('r', '25');
+      progress.setAttribute('class', progressClass);
+      svg.append(track, progress);
+      return { svg, progress };
+    };
+
+    const ultRing = buildSvgRing('combo-ring-progress is-ult');
+    ultCtl.btn.prepend(ultRing.svg);
+    const comboRing = buildSvgRing('combo-ring-progress');
+    comboCtl.btn.prepend(comboRing.svg);
+    const ringProgress = comboRing.progress;
+    const ultRingProgress = ultRing.progress;
 
     const onTurretClick = () => this.callbacks.onCycleTurret();
     const onUltClick = () => this.callbacks.onCaptainUltimate();
@@ -1038,8 +1034,10 @@ export class ArenaHudOverlay {
 
     this.playerHpFill = pFill;
     this.playerHpText = pText;
+    this.playerLeaderBadgeEl = playerLeaderBadge;
     this.enemyHpFill = eFill;
     this.enemyHpText = eText;
+    this.enemyCoreBadgeEl = enemyCoreBadge;
     this.mapBadgeEl = mapBadge;
     this.matchTimerEl = timerEl;
     this.wuXingMiniBadgeEl = wuXingMiniBadge;
@@ -1057,6 +1055,7 @@ export class ArenaHudOverlay {
     this.comboRingProgressEl = ringProgress;
     this.btnCaptainUlt = ultCtl.btn;
     this.ultSubEl = ultCtl.sub;
+    this.ultRingProgressEl = ultRingProgress;
 
     this.updateViewportScale();
     if (typeof window !== 'undefined') {
@@ -1083,6 +1082,7 @@ export class ArenaHudOverlay {
   }
 
   public update(snap: HudSnapshot): void {
+    this.lastSaveState = snap.saveState;
     // Scene overlays & battle-only floating HUD visibility
     const isBattleScene = snap.scene === 'MATCH' || snap.scene === 'PAUSED';
     if (snap.scene !== this.lastScene) {
@@ -1114,12 +1114,16 @@ export class ArenaHudOverlay {
       return false;
     };
 
-    const kasimPct = snap.playerMaxHp > 0 ? Math.max(0, Math.min(100, (snap.playerHp / snap.playerMaxHp) * 100)) : 0;
-    this.kasimHpFill.style.width = `${kasimPct.toFixed(1)}%`;
-    this.kasimCardEl.classList.toggle('is-synergy', isElSynergyActive('SUN'));
-    this.kasimCardEl.classList.toggle('is-solo-resonance', Boolean(snap.soloResonanceActive.kasim));
-    this.kasimCardEl.classList.toggle('is-skill-flash', snap.ultActive || snap.dashActive);
-    this.kasimCardEl.classList.toggle('is-dead', snap.playerHp <= 0);
+    // Leader & Core Integrated Badges on Top HP Bars (Case A 4:4 Symmetry)
+    this.playerLeaderBadgeEl.classList.toggle('is-synergy', isElSynergyActive('SUN'));
+    this.playerLeaderBadgeEl.classList.toggle('is-solo-resonance', Boolean(snap.soloResonanceActive.kasim));
+    this.playerLeaderBadgeEl.classList.toggle('is-skill-flash', snap.ultActive || snap.dashActive);
+    this.playerLeaderBadgeEl.classList.toggle('is-dead', snap.playerHp <= 0);
+
+    const eCoreMeta = ELEMENT_META[snap.enemyCoreElement];
+    this.enemyCoreBadgeEl.innerHTML = `<span style="color:${eCoreMeta.colorHex}">${eCoreMeta.icon}</span>`;
+    this.enemyCoreBadgeEl.title = `적 코어: ${eCoreMeta.name}${snap.enemyLinkBroken ? ' (링크 파괴)' : ''}`;
+    this.enemyCoreBadgeEl.classList.toggle('is-broken', snap.enemyLinkBroken);
 
     for (let i = 0; i < this.allySlotCards.length; i++) {
       const slot = this.allySlotCards[i];
@@ -1188,7 +1192,12 @@ export class ArenaHudOverlay {
     const showControlToggle = isBattleScene && (isManualMode || snap.controlToggleRemainSec > 0);
     this.controlModeToggleBtn.classList.toggle('is-visible', showControlToggle);
     this.controlModeToggleBtn.classList.toggle('is-manual', isManualMode);
-    this.controlModeToggleBtn.textContent = isManualMode ? '🕹 수동' : '🤖 자동';
+    this.controlModeToggleBtn.classList.toggle('is-touch-cta', !isManualMode && snap.controlToggleRemainSec > 0);
+    this.controlModeToggleBtn.textContent = isManualMode
+      ? '🕹 수동 중'
+      : snap.controlToggleRemainSec > 0
+        ? '🕹 수동 전환'
+        : '🤖 자동';
     if (isBattleScene && isManualMode) {
       this.joystickBase.classList.add('is-manual-pinned', 'is-visible');
       this.joystickBase.style.left = '';
@@ -1205,14 +1214,6 @@ export class ArenaHudOverlay {
       this.lastSelectedMap = snap.selectedMapId;
       this.mapButtons.forEach((btn, id) => {
         btn.classList.toggle('is-active', id === snap.selectedMapId);
-      });
-    }
-
-    const activeCargo = snap.saveState.selectedCargo ?? snap.selectedCargo ?? 'NONE';
-    if (activeCargo !== this.lastSelectedCargo) {
-      this.lastSelectedCargo = activeCargo;
-      this.cargoButtons.forEach((btn, id) => {
-        btn.classList.toggle('is-active', id === activeCargo);
       });
     }
 
@@ -1258,15 +1259,6 @@ export class ArenaHudOverlay {
       const atkPct = Math.round((preview.atkBonusMult - 1) * 100);
       this.lobbyWuXingBadgeEl.textContent = `오행 ${preview.uniqueElementCount}/5 (ATK +${atkPct}%)`;
 
-      this.lobbyPairsRow.innerHTML = '';
-      for (const pair of ELEMENT_SYNERGY_PAIRS) {
-        const pill = document.createElement('span');
-        pill.className = preview.activePairs[pair.id] ? 'arena-lobby-pair-pill is-active' : 'arena-lobby-pair-pill';
-        pill.style.setProperty('--pair-color', pair.colorHex);
-        pill.textContent = `${ELEMENT_META[pair.a].icon}↔${ELEMENT_META[pair.b].icon}`;
-        this.lobbyPairsRow.appendChild(pill);
-      }
-
       const leaderMeta = ELEMENT_META[scout.leaderElement];
       const coreBadgesHtml = scout.coreElements
         .map((el) => {
@@ -1281,14 +1273,17 @@ export class ArenaHudOverlay {
           return `<span class="arena-scout-mini-chip" title="${label}" style="border-color:${m.colorHex};color:${m.colorHex}">${m.icon}</span>`;
         })
         .join('');
-      const traitIcon = scout.stage >= 10 ? '☠ 5원소 보스' : '🛡 코어 링크';
+      const bossTraitHtml =
+        scout.stage >= 10
+          ? `<span class="arena-scout-trait-pill is-boss">☠ 5원소 보스</span>`
+          : '';
       this.lobbyScoutEl.innerHTML = `
         <div class="arena-scout-header">
           <span class="arena-scout-title">🔭 Lv.${scout.stage} ${scout.leaderName} (${scout.difficultyMult.toFixed(2)}×)</span>
           <span class="arena-scout-leader" style="border-color:${leaderMeta.colorHex};color:${leaderMeta.colorHex}">${coreBadgesHtml}</span>
         </div>
         <div class="arena-scout-clue-strip">
-          <span class="arena-scout-trait-pill">${traitIcon}</span>
+          ${bossTraitHtml}
           <span class="arena-scout-escort-icons">호위 ${escortChipsHtml}</span>
         </div>
       `;
@@ -1340,6 +1335,15 @@ export class ArenaHudOverlay {
       (1 - comboPct / 100)
     ).toFixed(1);
 
+    const ultRingPct = snap.ultActive && snap.ultDurationSec > 0
+      ? Math.max(0, Math.min(100, (snap.ultActiveSec / snap.ultDurationSec) * 100))
+      : Math.max(0, Math.min(100, snap.ultGauge));
+    this.ultRingProgressEl.style.strokeDasharray = `${ringCircumference}`;
+    this.ultRingProgressEl.style.strokeDashoffset = (
+      ringCircumference *
+      (1 - ultRingPct / 100)
+    ).toFixed(1);
+
     // Zone 1 HP & Timer & Mini Wu Xing Summary
     const pRatio = snap.playerMaxHp > 0 ? Math.max(0, Math.min(1, snap.playerHp / snap.playerMaxHp)) : 0;
     const eRatio = snap.enemyMaxHp > 0 ? Math.max(0, Math.min(1, snap.enemyHp / snap.enemyMaxHp)) : 0;
@@ -1366,13 +1370,17 @@ export class ArenaHudOverlay {
       btn.classList.toggle('is-active', stance === snap.tacticalStance);
     });
 
-    const turretId = turretTypeToId(snap.equippedTurret);
-    const turretName = TURRET_TABLE[turretId].name;
+    const SHORT_TURRET_LABELS: Record<WagonTurretType, string> = {
+      HARPOON: '작살',
+      LASER: '레이저',
+      MORTAR: '박격',
+    };
     const turretEl = TURRET_ELEMENT_MAP[snap.equippedTurret];
     this.turretBtnEl.classList.toggle('is-cadence-primed', Boolean(snap.primedCadenceLabel));
     this.turretSubEl.textContent = snap.primedCadenceLabel
-      ? `⚡ ${snap.primedCadenceLabel}`
-      : `${ELEMENT_META[turretEl].icon} ${turretName}`;
+      ? `⚡${snap.primedCadenceLabel}`
+      : `${ELEMENT_META[turretEl].icon} ${SHORT_TURRET_LABELS[snap.equippedTurret]}`;
+    this.turretBtnEl.title = `${TURRET_TABLE[turretTypeToId(snap.equippedTurret)].name} 순환 교체 (Q)`;
 
     if (snap.comboActiveRemainSec > 0) {
       this.btnSynergyCombo.disabled = true;
@@ -1390,12 +1398,15 @@ export class ArenaHudOverlay {
 
     if (snap.ultActive) {
       this.btnCaptainUlt.disabled = true;
-      this.ultSubEl.textContent = '집중 포화';
+      this.btnCaptainUlt.classList.add('is-active');
+      this.ultSubEl.textContent = `${snap.ultActiveSec.toFixed(1)}s`;
     } else if (snap.ultGauge >= 100) {
       this.btnCaptainUlt.disabled = false;
+      this.btnCaptainUlt.classList.remove('is-active');
       this.ultSubEl.textContent = '준비';
     } else {
       this.btnCaptainUlt.disabled = true;
+      this.btnCaptainUlt.classList.remove('is-active');
       this.ultSubEl.textContent = `${Math.floor(snap.ultGauge)}%`;
     }
   }
@@ -1481,6 +1492,7 @@ export class ArenaHudOverlay {
     this.victoryModal.destroy();
     this.miniGameModal.destroy();
     this.campModal.destroy();
+    this.manualModal.destroy();
     while (this.cleanups.length > 0) {
       const fn = this.cleanups.pop();
       fn?.();

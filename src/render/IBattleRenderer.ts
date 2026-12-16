@@ -1,5 +1,4 @@
 import type { ArenaMapSpec } from '@/data/arenaMapData';
-import type { CargoGambitId, WagonTrophyId } from '@/data/tacticalDifferentiatorsData';
 import type { ArenaCombatSystem } from '@/systems/ArenaCombatSystem';
 import type { ObjectiveRuntimeState } from '@/systems/ArenaMapSystem';
 import type { SupportUnitState } from '@/systems/SquadAISystem';
@@ -24,10 +23,10 @@ export interface ArenaRenderFrame {
   showMinimap?: boolean;
   tacticalStance?: WagonTacticalStance;
   stanceRingRemainSec?: number;
-  selectedCargo?: CargoGambitId;
-  equippedTrophy?: WagonTrophyId;
   cadenceFlashRemainSec?: number;
   linkBreakFlashRemainSec?: number;
+  ultFocusTargetId?: string | null;
+  ultPulseRemainSec?: number;
 }
 
 export interface RendererVisualMetrics {

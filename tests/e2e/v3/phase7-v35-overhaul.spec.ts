@@ -42,13 +42,13 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await expect(page.getByTestId('hud-synergy-panel')).toHaveCount(0);
     await expect(page.getByTestId('btn-wagon-dash')).toHaveCount(0);
 
-    // 2s non-blocking tactical briefing appears immediately on start, then auto-dismisses
+    // Opening non-blocking tactical briefing appears immediately on start, then auto-dismisses
     const briefing = page.getByTestId('hud-tactical-briefing');
     await expect(briefing).toBeVisible();
-    await expect(briefing).toContainText('전술 브리핑');
+    await expect(briefing).toContainText('Lv.1');
     await expect(page.getByTestId('btn-synergy-combo')).toBeVisible();
 
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(4300);
     await expect(briefing).toBeHidden();
 
     // Hands-off Auto-Pilot moves player wagon smoothly after match start
@@ -71,17 +71,17 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
 
     // Consolidated single-button Turret Cycle (HARPOON -> LASER -> MORTAR -> HARPOON)
     const turretBtn = page.getByTestId('btn-turret-cycle');
-    await expect(turretBtn).toContainText('고대 작살포');
+    await expect(turretBtn).toContainText('작살');
     await turretBtn.click();
-    await expect(turretBtn).toContainText('열선 레이저');
+    await expect(turretBtn).toContainText('레이저');
     expect((await readSnapshot(page)).equippedTurret).toBe('LASER');
 
     await turretBtn.click();
-    await expect(turretBtn).toContainText('화염 박격포');
+    await expect(turretBtn).toContainText('박격');
     expect((await readSnapshot(page)).equippedTurret).toBe('MORTAR');
 
     await turretBtn.click();
-    await expect(turretBtn).toContainText('고대 작살포');
+    await expect(turretBtn).toContainText('작살');
 
     // 48x48px+ touch target checks on single-row 6-button commander dock
     const targetIds = [
@@ -124,37 +124,25 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await expect(page.getByTestId('camp-tab-synergy')).toHaveCount(0);
     await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
 
-    // Step 1: 1-line wheel resonance summary + Step 2: 1-line selected hero summary bar
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('활성 상생');
-    await expect(page.getByTestId('camp-synergy-summary-bar')).toBeVisible();
-    await expect(page.getByTestId('camp-synergy-detail')).toHaveCount(0);
+    // Step 1: 1-line wheel resonance summary + 5-Axis Radar Chart + Compact Active Pair Strip
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('오행 5/5');
+    await expect(page.getByTestId('camp-squad-radar')).toBeVisible();
+    await expect(page.getByTestId('camp-active-pair-strip')).toBeVisible();
 
-    // Clicking STEEL Pentagon node selects Sera & expands 3-tier detail drawer cleanly
+    // Clicking STEEL Pentagon node updates summary cleanly
     const campWheel = page.getByTestId('camp-wuxing-wheel');
     await campWheel.getByTestId('wuxing-node-STEEL').click();
-    const detail = page.getByTestId('camp-synergy-detail');
-    await expect(detail).toBeVisible();
-    await expect(detail).toContainText('세라');
-    await expect(detail).toContainText('강철 관통 공명');
-    await expect(detail).toContainText('태양 오행진');
-    await expect(detail).toContainText('[충족]');
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('강철');
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('+38%');
 
-    // Clicking SAND node updates drawer to Tarek
-    await campWheel.getByTestId('wuxing-node-SAND').click();
-    await expect(detail).toContainText('타리크');
-    await expect(detail).toContainText('대지 요새 공명');
-
-    // Toggle detail closed
-    await page.getByTestId('btn-toggle-synergy-detail').click();
-    await expect(page.getByTestId('camp-synergy-detail')).toHaveCount(0);
-
-    // Step 3: Full Codex Popover opens over Formation tab without losing context
-    await page.getByTestId('btn-open-codex-popover').click();
-    await expect(page.getByTestId('camp-codex-popover')).toBeVisible();
+    // Close camp & check Migrated Wu Xing Codex in Lobby Game Manual (Tab 3)
+    await page.getByTestId('btn-camp-close').click();
+    await page.getByTestId('btn-open-manual').click();
+    await page.getByTestId('manual-tab-strategy').click();
     await expect(page.getByTestId('camp-synergy-codex')).toBeVisible();
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toBeVisible();
-    await page.getByTestId('btn-close-codex-popover').click();
-    await expect(page.getByTestId('camp-codex-popover')).toBeHidden();
+    await page.getByTestId('btn-close-manual').click();
+    await expect(page.getByTestId('game-manual-modal')).toBeHidden();
 
     expect(pageErrors).toEqual([]);
   });
@@ -219,15 +207,15 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(formationScrollOverflow).toBeLessThanOrEqual(2);
 
-    // Discovery UI (v4.0): spoiler counter badges are removed; players deduce counters via Wu Xing wheel
+    // Discovery UI: spoiler counter badges remain removed; players deduce counters via Wu Xing wheel
     const campWheel = page.getByTestId('camp-wuxing-wheel');
     await campWheel.getByTestId('wuxing-node-OASIS').click();
     await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
     await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
-    await expect(page.getByTestId('camp-synergy-detail')).toContainText('아지즈');
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('오아시스');
 
     await campWheel.getByTestId('wuxing-node-STEEL').click();
-    await expect(page.getByTestId('camp-synergy-summary-bar')).toContainText('세라');
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('강철');
     await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
     await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
 

@@ -5,7 +5,6 @@ interface V40Snapshot {
   playerX: number;
   controlMode: 'AUTO' | 'MANUAL';
   controlToggleVisible: boolean;
-  selectedCargo: string;
   equippedTurret: string;
   primedCadence: string | null;
   cadenceShotCount: number;
@@ -67,7 +66,7 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('wagon-group-chassis')).toBeVisible();
     await expect(page.getByTestId('wagon-group-turrets')).toBeVisible();
-    await expect(page.getByTestId('wagon-trophy-selector')).toBeVisible();
+    await expect(page.getByTestId('wagon-trophy-selector')).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);
   });
@@ -115,7 +114,7 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     expect(pageErrors).toEqual([]);
   });
 
-  test('TC-V40-03: Cargo Gambit selection & manual turret switch cadence in live battle', async ({
+  test('TC-V40-03: Cargo Gambit removed & manual turret switch cadence in live battle', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -126,8 +125,7 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     });
 
     await page.goto('/');
-    await page.getByTestId('btn-cargo-GOLDEN_SPICE').click();
-    await expect(page.getByTestId('btn-cargo-GOLDEN_SPICE')).toHaveClass(/is-active/);
+    await expect(page.getByTestId('lobby-cargo-selector')).toHaveCount(0);
 
     await page.getByTestId('btn-start-match').click();
     await page.getByTestId('btn-stance-CHARGE').click();
@@ -151,7 +149,6 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     await page.waitForTimeout(450);
 
     const snap = await readV40Snapshot(page);
-    expect(snap.selectedCargo).toBe('GOLDEN_SPICE');
     expect(snap.equippedTurret).toBe('LASER');
     expect(snap.cadenceShotCount + (snap.primedCadence ? 1 : 0)).toBeGreaterThanOrEqual(1);
 
