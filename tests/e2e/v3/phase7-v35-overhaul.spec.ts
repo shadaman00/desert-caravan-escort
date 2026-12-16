@@ -219,12 +219,13 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
     await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
 
-    // Tab 2 (SQUAD): Master-Detail layout, deployed heroes sorted first with "출전 중", zero vertical/horizontal overflow
+    // Tab 2 (SQUAD): 3-Zone Command Deck, deployed heroes pinned first with data-deployed="true", zero vertical/horizontal overflow
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
     await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
-    await expect(page.getByTestId('camp-hero-kasim')).toContainText('출전 중');
-    await expect(page.getByTestId('camp-hero-aziz')).toContainText('출전 중');
+    await expect(page.getByTestId('camp-hero-kasim')).toHaveAttribute('data-deployed', 'true');
+    await expect(page.getByTestId('camp-hero-aziz')).toHaveAttribute('data-deployed', 'true');
+    await expect(page.getByTestId('camp-hero-detail-panel')).toContainText('출전 중');
     const firstCardTestId = await page.evaluate(() => {
       const first = document.querySelector('.camp-hero-grid .camp-hero-card') as HTMLElement | null;
       return first?.dataset.testid ?? null;
@@ -236,12 +237,13 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(squadScrollOverflow).toBeLessThanOrEqual(2);
 
-    // Tab 3 (WAGON): Discovery UI (no recommended-turret spoiler ribbon), grouped Chassis/Turrets, zero vertical scroll
+    // Tab 3 (WAGON): Discovery UI (no recommended-turret spoiler ribbon), 3-pin interactive cockpit, zero vertical scroll
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
     await expect(page.getByTestId('wagon-recommended-turret')).toHaveCount(0);
-    await expect(page.getByTestId('wagon-group-chassis')).toBeVisible();
-    await expect(page.getByTestId('wagon-group-turrets')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-armor')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-engine')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-turret')).toBeVisible();
     const wagonScrollOverflow = await page.evaluate(() => {
       const body = document.querySelector('[data-testid="camp-body"]') as HTMLElement | null;
       return body ? body.scrollHeight - body.clientHeight : 999;

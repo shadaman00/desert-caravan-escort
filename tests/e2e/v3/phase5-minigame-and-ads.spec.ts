@@ -36,19 +36,21 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.getByTestId('btn-open-camp').click();
     await page.getByTestId('camp-tab-wagon').click();
 
-    // Activate 30% discount ad & upgrade Armor (85G -> 59G, leaving 241G from 300G)
+    // Activate 30% discount ad & upgrade Armor (85G -> 59G, leaving 241G from 300G) via integrated ActionCostButton
     await page.getByTestId('btn-ad-discount').click();
-    await expect(page.getByTestId('btn-upgrade-armor')).toContainText('59G');
+    await expect(page.getByTestId('acb-cost-btn-upgrade-armor')).toContainText('(-59)');
     await page.getByTestId('btn-upgrade-armor').click();
-    await expect(page.getByTestId('camp-gold')).toContainText('241');
+    expect((await readSnapshot(page)).gold).toBe(241);
 
-    // Switch to Squad tab -> Investment promote starter common chest to rare (241G -> 121G, 5 -> 3 gears) -> Open unified supply chest
+    // Switch to Squad tab -> Open Supply Drawer -> Investment promote starter common chest (241G -> 121G) -> Open chest
     await page.getByTestId('camp-tab-squad').click();
+    await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('241');
+    await page.getByTestId('btn-toggle-supply-drawer').click();
     await page.getByTestId('btn-ad-promote-chest').click();
+    expect((await readSnapshot(page)).gold).toBe(121);
     await expect(page.getByTestId('btn-open-supply-chest')).toContainText('(1)');
-    await expect(page.getByTestId('camp-gold')).toContainText('121');
     await page.getByTestId('btn-open-supply-chest').click();
-    await expect(page.getByTestId('btn-open-supply-chest')).toContainText('(0)');
+    await expect(page.getByTestId('btn-open-supply-chest')).toHaveCount(0);
 
     const snap = await readSnapshot(page);
     expect(snap.rewardedAdWatchedCount).toBe(2);

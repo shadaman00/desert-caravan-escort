@@ -64,8 +64,9 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     expect(overflow.vert).toBeLessThanOrEqual(2);
 
     await page.getByTestId('camp-tab-wagon').click();
-    await expect(page.getByTestId('wagon-group-chassis')).toBeVisible();
-    await expect(page.getByTestId('wagon-group-turrets')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-armor')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-engine')).toBeVisible();
+    await expect(page.getByTestId('wagon-pin-turret')).toBeVisible();
     await expect(page.getByTestId('wagon-trophy-selector')).toHaveCount(0);
 
     expect(pageErrors).toEqual([]);

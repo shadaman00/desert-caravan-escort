@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR =
-  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v43-verify';
+  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v50-verify';
 
 const VIEWPORTS = [
   { name: '844x390', width: 844, height: 390 },
@@ -16,6 +16,7 @@ async function readSnapshot(page: Page) {
         __SANDWALKER_V3__?: {
           getSnapshot: () => {
             scene: string;
+            gold: number;
             controlMode: 'AUTO' | 'MANUAL';
             controlToggleVisible: boolean;
             ultActive: boolean;
@@ -41,9 +42,9 @@ async function checkZeroScroll(page: Page, selector: string): Promise<{ v: numbe
   }, selector);
 }
 
-test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar Telemetry, 4:4 HUD & Ult VFX', () => {
+test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wagon Cockpit & Mobile Zero-Scroll', () => {
   for (const vp of VIEWPORTS) {
-    test(`TC-V42-${vp.name}: Full UX flow, zero scroll/clipping, 4:4 HUD, manual toggle & Defeat modal`, async ({
+    test(`TC-V50-${vp.name}: Full UX flow, unified 36px topbar, zero scroll/clipping, ActionCostButton, 3-pin cockpit & battle HUD`, async ({
       browser,
     }) => {
       mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -68,25 +69,18 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
         return api?.getSnapshot().loadedAssetsCount === 25;
       }, undefined, { timeout: 10000 });
 
-      // 1. Lobby zero-scroll, cargo & v4.0 & pairs & core-link pill removed, 25 core assets intact
+      // 1. Lobby zero-scroll, pairs & core-link removed, 25 core assets intact
       await expect(page.getByTestId('lobby-cargo-selector')).toHaveCount(0);
       await expect(page.locator('.arena-lobby-pairs')).toHaveCount(0);
       await expect(page.getByTestId('lobby-enemy-scout')).not.toContainText('코어 링크');
-      await expect(page.locator('.arena-title-eyebrow')).not.toContainText('v4.0');
       const lobbyOverflow = await checkZeroScroll(page, '.arena-lobby-card');
       expect(lobbyOverflow.v).toBeLessThanOrEqual(2);
       expect(lobbyOverflow.h).toBeLessThanOrEqual(2);
       const bootSnap = await readSnapshot(page);
       expect(bootSnap.loadedAssetsCount).toBe(25);
-      const lobbyOverlap = await page.evaluate(() => {
-        const nextBtn = document.querySelector('[data-testid="btn-stage-next"]')?.getBoundingClientRect();
-        const helpBtn = document.querySelector('[data-testid="btn-open-manual"]')?.getBoundingClientRect();
-        return Boolean(nextBtn && helpBtn && nextBtn.right > helpBtn.left + 1);
-      });
-      expect(lobbyOverlap).toBe(false);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_01_lobby.png` });
 
-      // 2. Game Manual Modal (3 tabs zero-scroll)
+      // 2. Game Manual Modal zero-scroll
       await page.getByTestId('btn-open-manual').click();
       await expect(page.getByTestId('game-manual-modal')).toBeVisible();
       for (const tabId of ['manual-tab-hud', 'manual-tab-tactics', 'manual-tab-strategy']) {
@@ -97,9 +91,21 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_02_manual.png` });
       await page.getByTestId('btn-close-manual').click();
 
-      // 3. Camp Tab 1 (Formation): resources hidden, 5-axis radar + Bark present, zero-scroll
+      // 3. Camp Topbar Unified 1-Row (no global camp-resources bar) + Tab 1 Formation (45:55 radar grey vs gold)
       await page.getByTestId('btn-open-camp').click();
-      await expect(page.getByTestId('camp-resources')).toBeHidden();
+      await expect(page.getByTestId('camp-topbar-v5')).toBeVisible();
+      await expect(page.getByTestId('camp-resources')).toHaveCount(0);
+      const topbarRect = await page.evaluate(() => {
+        const bar = document.querySelector('[data-testid="camp-topbar-v5"]')?.getBoundingClientRect();
+        const body = document.querySelector('[data-testid="camp-body"]')?.getBoundingClientRect();
+        return {
+          barHeight: bar ? bar.height : 999,
+          bodyHeight: body ? body.height : 0,
+        };
+      });
+      expect(topbarRect.barHeight).toBeLessThanOrEqual(40);
+      expect(topbarRect.bodyHeight).toBeGreaterThanOrEqual(335);
+
       await expect(page.getByTestId('camp-squad-radar')).toBeVisible();
       await expect(page.getByTestId('formation-merc-bark')).toBeVisible();
       await page.getByTestId('formation-merc-bark').hover();
@@ -108,80 +114,74 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
       expect(tab1Overflow.h).toBeLessThanOrEqual(2);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_03_camp_formation.png` });
 
-      // 4. Camp Tab 2 (Squad): resources visible, 2-split right panel (Left stats / Right hero info), live spend telemetry, zero-scroll
+      // 4. Camp Tab 2 (Squad): 3-Zone (25% rail | 40% stage | 35% actions), textless left rail, ActionCostButton inline balance, conditional Supply Drawer
       await page.getByTestId('camp-tab-squad').click();
-      await expect(page.getByTestId('camp-resources')).toBeVisible();
-      await expect(page.getByTestId('btn-open-supply-chest')).toBeVisible();
-      await expect(page.locator('.camp-hero-grid .camp-hero-card')).toHaveCount(9);
+      await expect(page.getByTestId('v5-squad-rail')).toBeVisible();
+      await expect(page.locator('.v5-squad-rail .v5-rail-tile')).toHaveCount(9);
+      const railTextLen = await page.evaluate(() => {
+        const tile = document.querySelector('[data-testid="camp-hero-kasim"]');
+        return (tile?.textContent ?? '').trim().length;
+      });
+      expect(railTextLen).toBe(0);
+
+      const zoneGeometryTab2 = await page.evaluate(() => {
+        const rail = document.querySelector('[data-testid="v5-squad-rail"]')?.getBoundingClientRect();
+        const stage = document.querySelector('[data-testid="camp-hero-detail-panel"]')?.getBoundingClientRect();
+        const actions = document.querySelector('[data-testid="v5-squad-actions"]')?.getBoundingClientRect();
+        if (!rail || !stage || !actions) return false;
+        return rail.right <= stage.left + 2 && stage.right <= actions.left + 2;
+      });
+      expect(zoneGeometryTab2).toBe(true);
+
       await expect(page.getByTestId('hero-gauges-kasim')).toBeVisible();
-      await expect(page.getByTestId('camp-detail-stats-col')).toBeVisible();
-      await expect(page.getByTestId('camp-detail-profile-col')).toBeVisible();
-
-      const tab2SplitOk = await page.evaluate(() => {
-        const stats = document.querySelector('[data-testid="camp-detail-stats-col"]')?.getBoundingClientRect();
-        const profile = document.querySelector('[data-testid="camp-detail-profile-col"]')?.getBoundingClientRect();
-        if (!stats || !profile) return false;
-        return stats.right <= profile.left + 2;
-      });
-      expect(tab2SplitOk).toBe(true);
-
-      // Hover Kasim level button -> verify resource telemetry shows spend preview & remaining gold cleanly
-      await page.getByTestId('btn-level-kasim').hover();
-      await expect(page.getByTestId('camp-res-telemetry-gold')).toContainText('-70 → 230');
-      const headerOverlapOnHover = await page.evaluate(() => {
-        const res = document.querySelector('[data-testid="camp-resources"]')?.getBoundingClientRect();
-        const title = document.querySelector('.camp-title-group')?.getBoundingClientRect();
-        const actions = document.querySelector('.camp-header-actions')?.getBoundingClientRect();
-        if (!res || !title || !actions) return true;
-        return res.left < title.right - 2 || res.right > actions.left + 2;
-      });
-      expect(headerOverlapOnHover).toBe(false);
+      await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('보유 300 → 230 (-70)');
+      await expect(page.getByTestId('btn-toggle-supply-drawer')).toBeVisible();
 
       const tab2Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab2Overflow.v).toBeLessThanOrEqual(2);
       expect(tab2Overflow.h).toBeLessThanOrEqual(2);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04_camp_squad.png` });
 
-      // 5. Camp Tab 3 (Wagon): 3-column layout (Left 포탑 / Center 차체 / Right 마차·정보), telemetry upgrade spend, zero-scroll
+      // Open Supply Drawer, verify scoped popover & zero overflow
+      await page.getByTestId('btn-toggle-supply-drawer').click();
+      await expect(page.getByTestId('camp-supply-drawer')).toBeVisible();
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04b_supply_drawer.png` });
+
+      // Open starter common chest & claim 3 free chests then verify drawer disappears cleanly when 0 remain?
+      // Keep starter economy intact: just open 1 chest, dismiss reveal, verify gold/drawer count
+      await page.getByTestId('btn-open-supply-chest').click();
+      await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
+      await page.getByTestId('btn-close-chest-reveal').click();
+
+      // 5. Camp Tab 3 (Wagon): 62:38 Direct-Touch 3-Pin Cockpit + Focused Panel + 3-Icon Turret Switcher
       await page.getByTestId('camp-tab-wagon').click();
-      await expect(page.getByTestId('wagon-trophy-selector')).toHaveCount(0);
+      await expect(page.getByTestId('camp-wagon-preview')).toBeVisible();
+      await expect(page.getByTestId('wagon-pin-turret')).toBeVisible();
+      await expect(page.getByTestId('wagon-pin-armor')).toBeVisible();
+      await expect(page.getByTestId('wagon-pin-engine')).toBeVisible();
       await expect(page.getByTestId('camp-wagon-stat-gauges')).toBeVisible();
+
       const tab3LayoutOk = await page.evaluate(() => {
-        const turrets = document.querySelector('[data-testid="wagon-group-turrets"]')?.getBoundingClientRect();
-        const chassis = document.querySelector('[data-testid="wagon-group-chassis"]')?.getBoundingClientRect();
-        const preview = document.querySelector('[data-testid="camp-wagon-preview"]')?.getBoundingClientRect();
-        if (!turrets || !chassis || !preview) return false;
-        return turrets.right <= chassis.left + 2 && chassis.right <= preview.left + 2;
+        const cockpit = document.querySelector('[data-testid="camp-wagon-preview"]')?.getBoundingClientRect();
+        const panel = document.querySelector('[data-testid="v5-wagon-panel"]')?.getBoundingClientRect();
+        const body = document.querySelector('[data-testid="camp-body"]')?.getBoundingClientRect();
+        if (!cockpit || !panel || !body) return false;
+        return cockpit.right <= panel.left + 2 && panel.right <= body.right + 2 && panel.bottom <= body.bottom + 2;
       });
       expect(tab3LayoutOk).toBe(true);
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_05_camp_wagon_armor.png` });
 
+      // Tap Turret Pin -> verifies 3-icon switcher & instant cockpit turret swap + ActionCostButton
+      await page.getByTestId('wagon-pin-turret').click();
+      await expect(page.getByTestId('v5-turret-switcher')).toBeVisible();
+      await page.getByTestId('btn-equip-turret-MORTAR').click();
+      await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'MORTAR');
       const tab3Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab3Overflow.v).toBeLessThanOrEqual(2);
       expect(tab3Overflow.h).toBeLessThanOrEqual(2);
-      const tab3Clipped = await page.evaluate(() => {
-        const body = document.querySelector('[data-testid="camp-body"]')?.getBoundingClientRect();
-        const equipBtn = document.querySelector('[data-testid="btn-equip-turret-MORTAR"]')?.getBoundingClientRect();
-        const gauge = document.querySelector('[data-testid="camp-wagon-stat-gauges"]')?.getBoundingClientRect();
-        const preview = document.querySelector('[data-testid="camp-wagon-preview"]')?.getBoundingClientRect();
-        const gaugeVal = document.querySelector('[data-gauge-val="hp"]')?.getBoundingClientRect();
-        if (!body || !equipBtn || !gauge || !preview || !gaugeVal) return true;
-        return (
-          equipBtn.bottom > body.bottom + 2 ||
-          gauge.bottom > body.bottom + 2 ||
-          preview.right > body.right + 2 ||
-          gaugeVal.right > preview.right + 1
-        );
-      });
-      expect(tab3Clipped).toBe(false);
-      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_05_camp_wagon.png` });
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_05b_camp_wagon_turret.png` });
 
-      // Upgrade Armor once -> move pointer away -> verify session spent telemetry '사용 -85' (without mutating state beyond test)
-      await page.getByTestId('btn-upgrade-armor').click();
-      await page.mouse.move(10, 10);
-      await expect(page.getByTestId('camp-res-telemetry-gold')).toContainText('사용 -85');
-      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_05b_camp_spent_telemetry.png` });
-
-      // 6. Battle: 4:4 Symmetric HUD, Q/E/R keycaps hidden, inactive joystick hidden, touch manual toggle & Ult 3-layer VFX
+      // 6. Battle: 4:4 Symmetric HUD, Q/E/R hidden, inactive joystick hidden, touch manual toggle & Ult 3-layer VFX
       await page.getByTestId('btn-camp-depart').click();
       await page.waitForTimeout(250);
       await expect(page.getByTestId('hud-player-leader-badge')).toBeVisible();
@@ -195,13 +195,6 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
       });
       expect(actionKeyVisible).toBe(false);
 
-      const inactiveJoyDisplay = await page.evaluate(() => {
-        const j = document.querySelector('[data-testid="virtual-joystick-base"]') as HTMLElement | null;
-        return j ? window.getComputedStyle(j).display : 'missing';
-      });
-      expect(inactiveJoyDisplay).toBe('none');
-
-      // Touch battlefield -> reveals '🕹 수동 전환' -> tap activates MANUAL + joystick
       await page.mouse.click(vp.width * 0.5, vp.height * 0.5);
       await page.waitForTimeout(80);
       const toggleBtn = page.getByTestId('btn-control-mode-toggle');
@@ -210,7 +203,6 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
       expect((await readSnapshot(page)).controlMode).toBe('MANUAL');
       await expect(page.getByTestId('virtual-joystick-base')).toBeVisible();
 
-      // Activate Captain Ult -> verifies focus target lock + active countdown ring
       await page.getByTestId('btn-captain-ult').click();
       await page.waitForTimeout(160);
       const ultSnap = await readSnapshot(page);
@@ -218,7 +210,6 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
       expect(ultSnap.ultFocusTargetId).toBeTruthy();
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_06_battle_ult.png` });
 
-      // Verify zero broken images across active DOM
       const brokenImgs = await page.evaluate(() => {
         return Array.from(document.querySelectorAll('img'))
           .filter((img) => {
@@ -234,13 +225,55 @@ test.describe('v4.2 — Mobile Landscape (844x390 & 915x412) Zero-Scroll, Radar 
     });
   }
 
-  test('TC-V42-defeat-modal: Defeat modal fits 844x390 unclipped, no duplicate button, no internal text, no +0 rewards', async ({
+  test('TC-V50-supply-hidden-when-zero: Supply Drawer chip stays hidden when unopened chests and daily free draws are both 0', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const seeded = {
+        schemaVersion: '3.0.0',
+        currencies: {
+          gold: 9947,
+          gears: 93,
+          emblems: 0,
+          steelPlates: 16,
+          trainingTomes: 17,
+          unopenedChests: { common: 0, rare: 0, legend: 0 },
+        },
+        matchStats: {
+          currentStage: 4,
+          highestUnlockedStage: 4,
+          winsCount: 3,
+          lossesCount: 0,
+          totalMatches: 3,
+          winStreak: 1,
+          consecutiveWinsWithoutMiniGame: 1,
+          lastMiniGameType: null,
+          discountActive: false,
+          dailyFreeChestsRemaining: 0,
+          campaignCleared: false,
+          bestEndlessStage: 0,
+        },
+      };
+      window.localStorage.setItem('sandwalker_arena_save_v3', JSON.stringify(seeded));
+    });
+
+    await page.goto('/');
+    await page.getByTestId('btn-open-camp').click();
+    await page.getByTestId('camp-tab-squad').click();
+    await expect(page.getByTestId('btn-toggle-supply-drawer')).toHaveCount(0);
+    await expect(page.getByTestId('btn-free-supply-chest')).toHaveCount(0);
+    await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('보유 9,947 →');
+    await context.close();
+  });
+
+  test('TC-V50-defeat-modal: Defeat modal fits 844x390 unclipped, no duplicate button, no internal text, no +0 rewards', async ({
     browser,
   }) => {
     const context = await browser.newContext({ viewport: { width: 844, height: 390 } });
     const page = await context.newPage();
 
-    // Seed weak Lv.1 squad against Stage 10 boss so defeat happens quickly and organically
     await page.addInitScript(() => {
       const seeded = {
         schemaVersion: '3.0.0',

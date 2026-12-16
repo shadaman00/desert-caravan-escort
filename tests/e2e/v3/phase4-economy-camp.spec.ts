@@ -36,29 +36,34 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
 
-    // 1. Switch to Wagon Tab -> Verify real-time preview stage, equip turret, and upgrade Wagon Armor Lv.1 -> Lv.2
+    // 1. Switch to Wagon Tab -> Direct-touch 3-pin cockpit: switch turret via turret pin, upgrade Armor via armor pin
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('camp-wagon-preview')).toBeVisible();
     await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'HARPOON');
+    await page.getByTestId('wagon-pin-turret').click();
     await page.getByTestId('btn-equip-turret-LASER').click();
     await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'LASER');
     await page.getByTestId('btn-equip-turret-HARPOON').click();
+    await page.getByTestId('wagon-pin-armor').click();
     await page.getByTestId('btn-upgrade-armor').click();
-    await expect(page.getByTestId('camp-gold')).toContainText('215');
+    expect((await readSnapshot(page)).gold).toBe(215);
 
-    // 2. Switch to Squad Tab -> Select Tarek in Master-Detail left grid -> Level up Tarek + Promote Tarek + Open Common Chest (non-blocking reveal)
+    // 2. Switch to Squad Tab -> Select Tarek in left textless portrait rail -> Level up & Promote via ActionCostButton + open chest in conditional Supply Drawer
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
     await page.getByTestId('camp-hero-tarek').click();
+    await expect(page.getByTestId('acb-cost-btn-level-tarek')).toContainText('215');
     await page.getByTestId('btn-level-tarek').click();
     await expect(page.getByTestId('hero-lv-tarek')).toContainText('Lv.2');
 
     await page.getByTestId('btn-promote-tarek').click();
     await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
 
+    await page.getByTestId('btn-toggle-supply-drawer').click();
+    await expect(page.getByTestId('camp-supply-drawer')).toBeVisible();
     await page.getByTestId('btn-open-supply-chest').click();
     await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
-    await expect(page.getByTestId('btn-open-supply-chest')).toContainText('(0)');
+    await expect(page.getByTestId('btn-open-supply-chest')).toHaveCount(0);
 
     // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify radar chart & clean layout
     await page.getByTestId('camp-tab-formation').click();

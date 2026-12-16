@@ -2298,16 +2298,26 @@ body,
 }
 
 .camp-bench-card {
-  padding: 5px 7px;
+  position: relative;
+  padding: 6px 4px;
   border-radius: 9px;
   border: 1px solid rgba(148, 163, 184, 0.36);
   background: rgba(15, 23, 42, 0.85);
   color: #f8fafc;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  text-align: left;
+  justify-content: center;
+  gap: 3px;
+  text-align: center;
   cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.camp-bench-card .camp-hero-portrait {
+  width: 30px;
+  height: 30px;
 }
 
 .camp-bench-card.is-deployed {
@@ -2373,10 +2383,11 @@ body,
 }
 
 .camp-bench-meta {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 1px;
 }
 
@@ -2384,6 +2395,8 @@ body,
   font-size: 11px;
   font-weight: 800;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .camp-bench-role {
@@ -2395,14 +2408,17 @@ body,
 }
 
 .camp-bench-badge {
-  padding: 2px 5px;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  padding: 1px 4px;
   border-radius: 999px;
   background: rgba(30, 41, 59, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.35);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
   color: #bae6fd;
-  flex-shrink: 0;
+  line-height: 1.2;
 }
 
 /* Progressive Disclosure 1-Line Summary Bar + Popover */
@@ -4622,11 +4638,17 @@ body,
   stroke-width: 1.8;
 }
 
+.radar-poly-current.is-comparing {
+  fill: rgba(148, 163, 184, 0.28);
+  stroke: #94a3b8;
+  stroke-width: 1.6;
+  stroke-dasharray: 3 2;
+}
+
 .radar-poly-preview {
-  fill: rgba(250, 204, 21, 0.2);
+  fill: rgba(250, 204, 21, 0.34);
   stroke: #facc15;
-  stroke-width: 1.8;
-  stroke-dasharray: 4 2;
+  stroke-width: 2.1;
 }
 
 .radar-axis-label {
@@ -4781,10 +4803,590 @@ body,
   transform: none;
 }
 
-/* Wagon Tab: 3-Column Split Zero-Scroll Layout (포탑 / 차체 / 마차·정보) */
-.camp-wagon-layout {
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(0, 1.05fr);
+/* =========================================================================
+   v5.0 Zero-Base Camp UI/UX — 1-Row Unified Topbar, ActionCostButton, 3-Zone Command Deck & Direct-Touch Cockpit
+   ========================================================================= */
+.camp-topbar-v5 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid rgba(250, 204, 21, 0.24);
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.camp-topbar-center {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.camp-close-icon-btn {
+  min-width: 30px;
+  padding: 4px 8px;
+  font-weight: 900;
+}
+
+.camp-formation-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
   gap: 10px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.camp-formation-wheel-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.camp-formation-visual-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.camp-formation-scout-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(127, 29, 29, 0.42);
+  border: 1px solid rgba(248, 113, 113, 0.58);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fecaca;
+  white-space: nowrap;
+}
+
+.camp-radar-svg {
+  max-width: 245px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ActionCostButton Unified Behavior-Cost Card */
+.acb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.acb-card:hover,
+.acb-card:focus-within {
+  border-color: rgba(250, 204, 21, 0.7);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.16);
+}
+
+.acb-card.is-promote {
+  border-color: rgba(192, 132, 252, 0.42);
+}
+
+.acb-card.is-compact {
+  padding: 5px 6px;
+  gap: 3px;
+}
+
+.acb-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+
+.acb-cost-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 20px;
+}
+
+.acb-cost-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acb-cost-chip.is-ok {
+  background: rgba(30, 41, 59, 0.94);
+  border: 1px solid rgba(250, 204, 21, 0.38);
+  color: #fef08a;
+}
+
+.acb-cost-chip.is-short {
+  background: rgba(127, 29, 29, 0.5);
+  border: 1px solid rgba(248, 113, 113, 0.9);
+  color: #fecaca;
+}
+
+.acb-cost-chip.is-maxed {
+  background: rgba(20, 83, 45, 0.45);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #86efac;
+}
+
+.acb-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.acb-res-svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.acb-float-delta {
+  position: absolute;
+  top: -13px;
+  right: 2px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #f87171;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  animation: campDeltaFloat 750ms ease-out forwards;
+}
+
+.acb-btn {
+  width: 100%;
+  min-height: 38px;
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.acb-card.is-compact .acb-btn {
+  min-height: 26px;
+  font-size: 10.5px;
+  padding: 3px 6px;
+}
+
+.acb-lock-badge {
+  width: 100%;
+  text-align: center;
+}
+
+/* Tab 2: 3-Zone Squad Command Deck (25% | 40% | 35%) */
+.v5-squad-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr);
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.v5-squad-rail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.v5-rail-tile {
+  position: relative;
+  padding: 3px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  border: 2px solid color-mix(in srgb, var(--el-color, #60a5fa) 68%, transparent);
+  background: rgba(15, 23, 42, 0.92);
+  cursor: pointer;
+}
+
+.v5-rail-tile.is-active-detail {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+  background: rgba(14, 116, 144, 0.34);
+}
+
+.v5-rail-portrait {
+  width: 100%;
+  height: 100%;
+  max-width: 66px;
+  max-height: 66px;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 7px;
+}
+
+.v5-rail-deployed-pin {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #facc15;
+  box-shadow: 0 0 5px #facc15;
+}
+
+.v5-rail-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+}
+
+.v5-squad-stage {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.v5-stage-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.v5-stage-header .camp-detail-name-row {
+  justify-content: center;
+}
+
+.v5-stage-portrait-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.v5-stage-portrait {
+  height: 100%;
+  max-height: 190px;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 14px;
+  border: 2px solid var(--el-color, #60a5fa);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--el-color, #60a5fa) 36%, transparent);
+}
+
+.v5-stage-gauges {
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.camp-inc-row.is-preview-active .camp-inc-after {
+  opacity: 1;
+  filter: brightness(1.35);
+  box-shadow: 0 0 8px #4ade80;
+}
+
+.camp-inc-row.is-preview-active .camp-inc-head {
+  color: #fef08a;
+}
+
+.v5-squad-actions {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.v5-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.v5-supply-chip-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  background: rgba(180, 83, 9, 0.36);
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.v5-supply-chip-btn.is-open {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.52);
+}
+
+.v5-discount-chip,
+.v5-discount-active-chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.v5-discount-active-chip {
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  background: rgba(20, 83, 45, 0.45);
+  color: #86efac;
+}
+
+.v5-supply-drawer {
+  position: absolute;
+  top: 32px;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.98);
+  border: 1.5px solid #facc15;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.85);
+}
+
+.v5-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 900;
+  color: #fef08a;
+}
+
+.v5-drawer-close {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-weight: 900;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.v5-drawer-btn {
+  width: 100%;
+  min-height: 28px;
+  font-size: 11px;
+}
+
+/* Tab 3: Direct Manipulation Wagon Cockpit (62% | 38%) */
+.v5-wagon-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.v5-wagon-cockpit {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(250, 204, 21, 0.36);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.v5-wagon-stage {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.v5-wagon-stage .camp-wagon-body-sprite {
+  width: 148px;
+  height: 148px;
+  transform: translateY(8px);
+}
+
+.v5-wagon-stage .camp-wagon-turret-sprite {
+  width: 68px;
+  height: 68px;
+  top: calc(50% - 48px);
+  left: calc(50% - 34px);
+}
+
+.v5-wagon-cockpit.is-fx-equip .camp-wagon-turret-sprite {
+  animation: wagonTurretSweep 450ms ease-in-out;
+}
+
+.v5-wagon-cockpit.is-fx-equip .wagon-fx-spark,
+.v5-wagon-cockpit.is-fx-armor .wagon-fx-shield,
+.v5-wagon-cockpit.is-fx-engine .wagon-fx-exhaust,
+.v5-wagon-cockpit.is-fx-turret .wagon-fx-charge {
+  animation: wagonPulseFade 600ms ease-out;
+}
+
+.v5-hotspot-pin {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(250, 204, 21, 0.55);
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  transition: transform 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.v5-hotspot-pin.is-active {
+  border-color: #fde047;
+  background: rgba(180, 83, 9, 0.88);
+  color: #ffffff;
+  transform: scale(1.06);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
+}
+
+.v5-hotspot-pin.is-pin-turret {
+  top: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.v5-hotspot-pin.is-pin-turret.is-active {
+  transform: translateX(-50%) scale(1.06);
+}
+
+.v5-hotspot-pin.is-pin-armor {
+  top: 46%;
+  right: 10%;
+}
+
+.v5-hotspot-pin.is-pin-engine {
+  bottom: 10%;
+  left: 12%;
+}
+
+.v5-wagon-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  min-width: 0;
+  min-height: 0;
+}
+
+.v5-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.v5-panel-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #fef08a;
+  white-space: nowrap;
+}
+
+.v5-panel-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.v5-focus-stat-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.v5-turret-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.v5-turret-switch-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.86);
+  color: #e2e8f0;
+  cursor: pointer;
+}
+
+.v5-turret-switch-btn.is-active {
+  border-color: var(--el-color, #facc15);
+  background: color-mix(in srgb, var(--el-color, #facc15) 24%, rgba(15, 23, 42, 0.95));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--el-color, #facc15) 36%, transparent);
+}
+
+.v5-turret-switch-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.v5-ts-name {
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.v5-ts-lv {
+  font-size: 9px;
+  color: #93c5fd;
 }
 
 /* 3-Tab Illustrated Game Manual Modal */
@@ -5039,47 +5641,21 @@ body,
     padding: 6px 12px;
   }
 
-  /* Camp 1-screen fixed height zero-scroll across all 3 tabs */
+  /* Camp v5.0 1-screen fixed height zero-scroll across all 3 tabs (340px+ body budget) */
   .camp-modal-shell {
     width: min(98vw, calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
-    height: calc(100dvh - 8px);
-    max-height: calc(100dvh - 8px);
-    padding: 6px 10px;
+    height: calc(100dvh - 4px);
+    max-height: calc(100dvh - 4px);
+    padding: 4px 10px;
     gap: 4px;
     overflow: hidden;
   }
 
-  .camp-header {
-    min-height: 32px;
-    padding: 0;
-    flex-wrap: nowrap;
-    gap: 5px;
-  }
-
-  .camp-title-group {
-    gap: 5px;
-    flex-shrink: 0;
-  }
-
-  .camp-heading {
-    font-size: 12.5px;
-  }
-
-  .camp-resources {
-    gap: 4px;
-    flex-wrap: nowrap;
-    min-width: 0;
-  }
-
-  .camp-res-pill {
-    padding: 2px 5px;
-    font-size: 10px;
-    gap: 3px;
-  }
-
-  .camp-res-telemetry {
-    font-size: 9px;
-    padding-left: 3px;
+  .camp-topbar-v5 {
+    height: 34px;
+    min-height: 34px;
+    padding-bottom: 3px;
+    gap: 6px;
   }
 
   .camp-header-actions {
@@ -5088,14 +5664,9 @@ body,
   }
 
   .camp-small-btn {
-    min-height: 30px;
-    padding: 3px 9px;
-    font-size: 10.5px;
-  }
-
-  .camp-nav-bar {
     min-height: 28px;
-    gap: 6px;
+    padding: 3px 10px;
+    font-size: 11px;
   }
 
   .camp-tab-btn {
@@ -5114,9 +5685,9 @@ body,
     overflow: hidden;
   }
 
-  /* Tab 1 Formation compact */
+  /* Tab 1 Formation compact 45:55 */
   .camp-formation-layout {
-    grid-template-columns: 41% 59%;
+    grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
     gap: 8px;
     height: 100%;
   }
@@ -5128,17 +5699,15 @@ body,
   }
 
   .wuxing-svg.is-compact {
-    width: 96px;
-    height: 96px;
+    width: 86px;
+    height: 86px;
   }
 
   .camp-radar-svg {
-    max-width: 145px;
+    max-width: 192px;
   }
 
-  .camp-formation-summary,
-  .camp-formation-scout {
-    padding: 3px 6px;
+  .camp-formation-summary {
     font-size: 10px;
   }
 
@@ -5170,32 +5739,26 @@ body,
   }
 
   .camp-bench-card {
-    padding: 3px 5px;
-    gap: 4px;
+    padding: 4px 3px;
+    gap: 2px;
   }
 
   .camp-bench-card .camp-hero-portrait {
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
   }
 
   .camp-bench-name {
     font-size: 10px;
   }
 
-  .camp-bench-role,
+  .camp-bench-role {
+    display: none;
+  }
+
   .camp-bench-badge {
-    font-size: 9px;
-  }
-
-  /* Tab 2 Squad compact */
-  .camp-panel-squad {
-    gap: 5px;
-  }
-
-  .camp-squad-top-bar {
-    gap: 4px;
-    flex-wrap: nowrap;
+    font-size: 8px;
+    padding: 1px 4px;
   }
 
   .camp-mini-btn {
@@ -5203,207 +5766,98 @@ body,
     font-size: 10px;
   }
 
-  .camp-squad-master-detail {
-    grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
-    gap: 6px;
-    flex: 1;
-    min-height: 0;
-  }
-
-  .camp-hero-grid.camp-hero-grid-compact {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  .camp-hero-card.is-compact-tile {
-    padding: 3px 5px;
-    gap: 2px;
-  }
-
-  .camp-hero-card.is-compact-tile .camp-hero-portrait {
-    width: 22px;
-    height: 22px;
-  }
-
-  .camp-hero-card.is-compact-tile strong {
-    font-size: 10px;
-  }
-
-  .camp-compact-subrow,
-  .camp-deployed-badge.is-compact {
-    font-size: 9px;
-  }
-
-  .camp-hero-detail-panel {
-    padding: 5px 6px;
-    gap: 0;
-  }
-
-  .camp-detail-split {
-    grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
+  /* Tab 2 Squad 3-Zone (25:40:35) compact */
+  .v5-squad-deck {
+    grid-template-columns: minmax(0, 25fr) minmax(0, 40fr) minmax(0, 35fr);
     gap: 6px;
   }
 
-  .camp-detail-actions {
+  .v5-squad-rail {
     gap: 4px;
   }
 
-  .camp-hero-action-col.is-detail-box {
-    padding: 4px 6px;
-    gap: 3px;
+  .v5-rail-portrait {
+    max-width: 48px;
+    max-height: 48px;
   }
 
-  .camp-detail-profile-col {
-    padding: 4px 5px;
+  .v5-squad-stage {
+    padding: 5px 8px;
     gap: 4px;
   }
 
-  .camp-detail-portrait-lg {
-    width: 56px;
-    height: 56px;
+  .v5-stage-portrait {
+    max-height: 118px;
   }
 
-  .camp-detail-name-row {
-    font-size: 12px;
+  .v5-squad-actions {
     gap: 4px;
   }
 
-  .camp-detail-role-row,
-  .camp-detail-sub {
-    font-size: 10px;
+  .acb-card {
+    padding: 5px 7px;
+    gap: 4px;
   }
 
-  /* Tab 3 Wagon 3-Column compact (좌: 포탑 | 중: 차체 | 우: 마차·정보) */
-  .camp-panel-wagon {
-    gap: 3px;
-  }
-
-  .camp-wagon-top-bar {
-    padding: 1px 4px;
-  }
-
-  .camp-wagon-strategy-banner {
-    font-size: 10px;
-  }
-
-  .camp-wagon-layout {
-    grid-template-columns: minmax(0, 36fr) minmax(0, 29fr) minmax(0, 35fr);
-    gap: 5px;
-    flex: 1;
-    min-height: 0;
-  }
-
-  .camp-wagon-preview {
-    padding: 4px 6px;
-    gap: 2px;
-  }
-
-  .camp-wagon-preview-head {
+  .acb-cost-chip {
     font-size: 9.5px;
-    gap: 4px;
-  }
-
-  .camp-wagon-pilot-avatar {
-    width: 18px;
-    height: 18px;
-  }
-
-  .camp-wagon-turret-tag {
-    font-size: 9.5px;
-  }
-
-  .camp-wagon-chassis-summary {
-    font-size: 9px;
-    line-height: 1.1;
-  }
-
-  .camp-wagon-stage-arena {
-    height: 46px;
-  }
-
-  .camp-wagon-body-sprite {
-    width: 42px;
-    height: 42px;
-    transform: translateY(3px);
-  }
-
-  .camp-wagon-turret-sprite {
-    width: 20px;
-    height: 20px;
-    top: 13px;
-    left: calc(50% - 10px);
-  }
-
-  .camp-wagon-stat-gauges {
-    gap: 2px;
-  }
-
-  .camp-wagon-stat-gauges .camp-inc-head {
-    font-size: 9.5px;
-  }
-
-  .camp-wagon-stat-gauges .camp-inc-bar {
-    height: 5px;
-  }
-
-  .camp-wagon-section {
-    padding: 4px 5px;
-    gap: 3px;
-  }
-
-  .camp-wagon-section-head {
-    font-size: 10px;
-    line-height: 1.1;
-  }
-
-  .camp-wagon-subgrid.is-chassis,
-  .camp-wagon-subgrid.is-turrets {
-    grid-template-columns: 1fr;
-    gap: 3px;
-  }
-
-  .camp-item-card {
-    min-height: 0;
-    padding: 3px 5px;
-    gap: 2px;
-  }
-
-  .camp-item-card.is-turret-card {
     padding: 2px 5px;
-    gap: 2px;
   }
 
-  .camp-item-card.is-turret-card .camp-part-progress {
-    height: 4px;
+  .acb-btn {
+    min-height: 33px;
+    font-size: 11px;
   }
 
-  .camp-card-title {
-    font-size: 9.5px;
+  /* Tab 3 Wagon 62:38 Cockpit compact */
+  .v5-wagon-deck {
+    grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+    gap: 6px;
   }
 
-  .camp-lv-tag {
-    font-size: 9px;
+  .v5-wagon-cockpit {
+    padding: 5px 8px;
+    gap: 4px;
   }
 
-  .camp-card-stat {
-    font-size: 9.5px;
-    line-height: 1.1;
+  .v5-wagon-stage .camp-wagon-body-sprite {
+    width: 106px;
+    height: 106px;
+    transform: translateY(6px);
   }
 
-  .camp-card-actions {
-    gap: 3px;
+  .v5-wagon-stage .camp-wagon-turret-sprite {
+    width: 46px;
+    height: 46px;
+    top: calc(50% - 34px);
+    left: calc(50% - 23px);
   }
 
-  .camp-upgrade-btn {
-    min-height: 21px;
-    padding: 1px 5px;
-    font-size: 9px;
+  .v5-hotspot-pin {
+    padding: 3px 8px;
+    font-size: 10px;
   }
 
-  .camp-wagon-subgrid .camp-mini-btn {
-    min-height: 21px;
-    padding: 1px 5px;
-    font-size: 9px;
+  .v5-wagon-panel {
+    padding: 5px 7px;
+    gap: 5px;
+  }
+
+  .v5-panel-title {
+    font-size: 11px;
+  }
+
+  .v5-focus-stat-box {
+    padding: 5px 7px;
+  }
+
+  .v5-turret-switch-btn {
+    padding: 4px 3px;
+  }
+
+  .v5-turret-switch-btn img {
+    width: 24px;
+    height: 24px;
   }
 
   /* Victory/Defeat, Pause & Manual Modals zero-scroll */

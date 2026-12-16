@@ -146,9 +146,11 @@ export function createSquadRadarChartWidget(opts?: {
       );
 
       if (hasPreview && preview) {
+        currentPoly.classList.add('is-comparing');
         previewPoly.classList.remove('hidden');
         previewPoly.setAttribute('points', computePolygonPoints(cx, cy, maxR, preview));
       } else {
+        currentPoly.classList.remove('is-comparing');
         previewPoly.classList.add('hidden');
       }
 
