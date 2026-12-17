@@ -158,7 +158,7 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
 
     const initialSnap = await readDebugSnapshot(page);
 
-    // Floating joystick hidden by default -> drag left empty area of battlefield to steer East + South
+    // Empty battlefield drag immediately activates 1-Step Manual Steering + pinned joystick, then tapping [수동 중] returns to AUTO
     await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
     const startX = 160;
     const startY = 260;
@@ -169,6 +169,8 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     await expect(page.getByTestId('virtual-joystick-base')).toHaveClass(/is-visible/);
     await page.waitForTimeout(650);
     await page.mouse.up();
+    await expect(page.getByTestId('btn-control-mode-toggle')).toHaveClass(/is-manual/);
+    await page.getByTestId('btn-control-mode-toggle').click();
     await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
 
     const joyMovedSnap = await readDebugSnapshot(page);

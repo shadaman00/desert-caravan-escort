@@ -51,6 +51,11 @@ export const MAX_UPGRADE_LEVEL = 50;
 export const MAX_STAR_TIER = 5;
 export const UPGRADE_DISCOUNT_MULT = 0.7;
 export const DUPLICATE_GEAR_GOLD_REFUND = 45;
+export const CHEST_DUPLICATE_GOLD_REFUNDS: Record<ChestTier, number> = {
+  common: 45,
+  rare: 110,
+  legend: 220,
+};
 export const DAILY_FREE_SUPPLY_CHESTS = 3;
 
 export interface ChestDropWeights {
@@ -61,9 +66,19 @@ export interface ChestDropWeights {
 }
 
 export const CHEST_DROP_WEIGHTS: Record<ChestTier, ChestDropWeights> = {
-  common: { common: 0.7, rare: 0.25, epic: 0.05, legend: 0 },
-  rare: { common: 0, rare: 0.55, epic: 0.35, legend: 0.1 },
-  legend: { common: 0, rare: 0, epic: 0.35, legend: 0.65 },
+  common: { common: 0.65, rare: 0.28, epic: 0.06, legend: 0.01 },
+  rare: { common: 0, rare: 0.6, epic: 0.32, legend: 0.08 },
+  legend: { common: 0, rare: 0, epic: 0.65, legend: 0.35 },
+};
+
+export interface ChestPurchaseCostSpec {
+  readonly gold: number;
+  readonly gears: number;
+}
+
+export const CHEST_PURCHASE_COSTS: Record<'common' | 'rare', ChestPurchaseCostSpec> = {
+  common: { gold: 150, gears: 0 },
+  rare: { gold: 380, gears: 2 },
 };
 
 export const CHEST_LABELS: Record<ChestTier, string> = {

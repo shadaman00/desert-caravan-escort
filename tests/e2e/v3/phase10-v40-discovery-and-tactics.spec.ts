@@ -89,27 +89,30 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
       await expect(page.getByTestId(`enemy-card-${i}`)).toBeVisible();
     }
 
-    // Control toggle hidden initially in AUTO mode
+    // Control toggle hidden initially in AUTO mode; clicking HUD stance button must NOT misfire into MANUAL
     const toggleBtn = page.getByTestId('btn-control-mode-toggle');
     await expect(toggleBtn).not.toHaveClass(/is-visible/);
     expect((await readV40Snapshot(page)).controlMode).toBe('AUTO');
+    await page.getByTestId('btn-stance-ESCORT').click();
+    expect((await readV40Snapshot(page)).controlMode).toBe('AUTO');
+    await expect(toggleBtn).not.toHaveClass(/is-visible/);
 
-    // Touching battlefield canvas fades in the Auto/Manual toggle for 3s
+    // 1-Step Instant Manual Steering: touching empty battlefield canvas switches immediately to MANUAL & pins joystick
     await page.mouse.click(640, 300);
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(80);
     await expect(toggleBtn).toHaveClass(/is-visible/);
-
-    // Clicking toggle switches to MANUAL & pins the virtual joystick on bottom-left
-    await toggleBtn.click();
     await expect(toggleBtn).toHaveClass(/is-manual/);
+    await expect(toggleBtn).toContainText('수동 중');
     await expect(page.getByTestId('virtual-joystick-base')).toHaveClass(/is-manual-pinned/);
     await expect(page.getByTestId('virtual-joystick-base')).toHaveClass(/is-visible/);
     expect((await readV40Snapshot(page)).controlMode).toBe('MANUAL');
 
-    // Clicking toggle again returns to AUTO & unpins joystick
+    // Clicking [수동 중] returns cleanly to AUTO & hides toggle + joystick
     await toggleBtn.click();
+    await expect(toggleBtn).not.toHaveClass(/is-visible/);
     await expect(toggleBtn).not.toHaveClass(/is-manual/);
     await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-manual-pinned/);
+    await expect(page.getByTestId('virtual-joystick-base')).not.toHaveClass(/is-visible/);
     expect((await readV40Snapshot(page)).controlMode).toBe('AUTO');
 
     expect(pageErrors).toEqual([]);

@@ -16,7 +16,6 @@ import {
   CHARACTER_ORDER,
   CHEST_MERGE_COUNT,
   DAILY_FREE_SUPPLY_CHESTS,
-  DUPLICATE_GEAR_GOLD_REFUND,
   MAX_STAR_TIER,
   MAX_UPGRADE_LEVEL,
   type ChestTier,
@@ -30,11 +29,13 @@ import {
 } from '@/systems/AdTierManager';
 import {
   computeChestPromoteCost,
+  computeChestPurchaseCost,
   computeGrowthLevelCap,
   computeHeroLevelCost,
   computeHeroPromoteCost,
   computeMatchReward,
   computeWagonUpgradeCost,
+  getChestDuplicateGoldRefund,
   isRarityHigher,
   rollChestGearReward,
   type MatchRewardSettlement,
@@ -463,6 +464,10 @@ export interface ArenaStoreActions {
     tier: ChestTier,
     rolls?: { rarity?: number; char?: number; slot?: number }
   ) => ChestOpenOutcome;
+  purchaseAndOpenChest: (
+    tier: 'common' | 'rare',
+    rolls?: { rarity?: number; char?: number; slot?: number }
+  ) => ChestOpenOutcome;
   claimFreeSupplyChest: () => boolean;
   activateUpgradeDiscount: () => boolean;
   updateMiniGamePity: (nextPity: number, lastType?: MiniGameType | null) => void;
@@ -860,7 +865,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
         const curRarity =
           roll.slot === 'weapon' ? curEntry.weaponRarity : curEntry.trinketRarity;
         const upgraded = isRarityHigher(roll.rarity, curRarity);
-        const refundGold = upgraded ? 0 : DUPLICATE_GEAR_GOLD_REFUND;
+        const refundGold = upgraded ? 0 : getChestDuplicateGoldRefund(tier);
 
         commit((prev) => {
           const prevEntry = prev.squadGear[roll.targetChar];
@@ -878,6 +883,65 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
                 ...prev.currencies.unopenedChests,
                 [tier]: Math.max(0, prev.currencies.unopenedChests[tier] - 1),
               },
+            },
+            squadGear: {
+              ...prev.squadGear,
+              [roll.targetChar]: nextEntry,
+            },
+          };
+        });
+
+        return {
+          opened: true,
+          tier,
+          targetChar: roll.targetChar,
+          slot: roll.slot,
+          rarity: roll.rarity,
+          upgraded,
+          refundGold,
+        };
+      },
+
+      purchaseAndOpenChest: (tier, rolls) => {
+        const s = get();
+        const cost = computeChestPurchaseCost(tier);
+        if (s.currencies.gold < cost.gold || s.currencies.gears < cost.gears) {
+          return {
+            opened: false,
+            tier,
+            targetChar: null,
+            slot: null,
+            rarity: null,
+            upgraded: false,
+            refundGold: 0,
+          };
+        }
+
+        const roll = rollChestGearReward(
+          tier,
+          rolls?.rarity ?? Math.random(),
+          rolls?.char ?? Math.random(),
+          rolls?.slot ?? Math.random()
+        );
+        const curEntry = s.squadGear[roll.targetChar];
+        const curRarity =
+          roll.slot === 'weapon' ? curEntry.weaponRarity : curEntry.trinketRarity;
+        const upgraded = isRarityHigher(roll.rarity, curRarity);
+        const refundGold = upgraded ? 0 : getChestDuplicateGoldRefund(tier);
+
+        commit((prev) => {
+          const prevEntry = prev.squadGear[roll.targetChar];
+          const nextEntry: SquadGearRecord = upgraded
+            ? roll.slot === 'weapon'
+              ? { ...prevEntry, weaponRarity: roll.rarity }
+              : { ...prevEntry, trinketRarity: roll.rarity }
+            : prevEntry;
+          return {
+            ...prev,
+            currencies: {
+              ...prev.currencies,
+              gold: prev.currencies.gold - cost.gold + refundGold,
+              gears: prev.currencies.gears - cost.gears,
             },
             squadGear: {
               ...prev.squadGear,

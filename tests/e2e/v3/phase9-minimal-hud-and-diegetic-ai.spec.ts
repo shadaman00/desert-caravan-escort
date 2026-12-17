@@ -118,7 +118,7 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
     await page.getByTestId('btn-resume-match').click();
     expect((await readSnapshot(page)).showMinimap).toBe(true);
 
-    // 2. Floating joystick hidden initially -> visible only during left-side empty drag -> hidden on release
+    // 2. Joystick hidden initially -> visible immediately during 1-step canvas drag -> tap [수동 중] returns to AUTO & hides joystick
     const joy = page.getByTestId('virtual-joystick-base');
     await expect(joy).not.toHaveClass(/is-visible/);
     await page.mouse.move(150, 250);
@@ -127,6 +127,8 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
     await expect(joy).toHaveClass(/is-visible/);
     await page.waitForTimeout(250);
     await page.mouse.up();
+    await expect(page.getByTestId('btn-control-mode-toggle')).toHaveClass(/is-manual/);
+    await page.getByTestId('btn-control-mode-toggle').click();
     await expect(joy).not.toHaveClass(/is-visible/);
 
     // 3. Stance click updates tactical stance ring & AI desired coordinates within 200ms

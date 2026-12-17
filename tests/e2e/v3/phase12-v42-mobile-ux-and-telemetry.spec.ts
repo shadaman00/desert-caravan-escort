@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR =
-  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v50-verify';
+  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v51-verify';
 
 const VIEWPORTS = [
   { name: '844x390', width: 844, height: 390 },
@@ -134,21 +134,34 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       expect(zoneGeometryTab2).toBe(true);
 
       await expect(page.getByTestId('hero-gauges-kasim')).toBeVisible();
+      await expect(page.getByTestId('hero-gear-badges-kasim')).toBeVisible();
+      await expect(page.getByTestId('hero-weapon-badge-kasim')).toContainText('무기:');
+      await expect(page.getByTestId('hero-trinket-badge-kasim')).toContainText('장신구:');
       await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('보유 300 → 230 (-70)');
       await expect(page.getByTestId('btn-toggle-supply-drawer')).toBeVisible();
+      await expect(page.getByTestId('supply-drawer-alert-dot')).toBeVisible();
+      await expect(page.getByTestId('v5-chest-shop-card')).toBeVisible();
+      await expect(page.getByTestId('acb-cost-btn-purchase-chest')).toContainText('보유 300 → 150 (-150)');
 
       const tab2Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab2Overflow.v).toBeLessThanOrEqual(2);
       expect(tab2Overflow.h).toBeLessThanOrEqual(2);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04_camp_squad.png` });
 
-      // Open Supply Drawer, verify scoped popover & zero overflow
+      // Test Chest Shop Purchase & Immediate Open Reveal (Common 150G) + Rare Shop Tab preview
+      await page.getByTestId('btn-shop-tier-rare').click();
+      await expect(page.getByTestId('acb-cost-btn-purchase-chest')).toContainText('부족 80');
+      await page.getByTestId('btn-shop-tier-common').click();
+      await page.getByTestId('btn-purchase-chest').click();
+      await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04c_chest_reveal.png` });
+      await page.getByTestId('btn-close-chest-reveal').click();
+
+      // Open Supply Drawer, verify scoped popover & zero overflow, open starter chest
       await page.getByTestId('btn-toggle-supply-drawer').click();
       await expect(page.getByTestId('camp-supply-drawer')).toBeVisible();
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04b_supply_drawer.png` });
 
-      // Open starter common chest & claim 3 free chests then verify drawer disappears cleanly when 0 remain?
-      // Keep starter economy intact: just open 1 chest, dismiss reveal, verify gold/drawer count
       await page.getByTestId('btn-open-supply-chest').click();
       await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
       await page.getByTestId('btn-close-chest-reveal').click();
@@ -195,11 +208,15 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       });
       expect(actionKeyVisible).toBe(false);
 
+      // 1-Step Instant Manual Steering: HUD stance click stays AUTO; empty canvas tap immediately activates MANUAL + 수동 중 + joystick
+      await page.getByTestId('btn-stance-ESCORT').click();
+      expect((await readSnapshot(page)).controlMode).toBe('AUTO');
+
       await page.mouse.click(vp.width * 0.5, vp.height * 0.5);
       await page.waitForTimeout(80);
       const toggleBtn = page.getByTestId('btn-control-mode-toggle');
-      await expect(toggleBtn).toContainText('수동 전환');
-      await toggleBtn.click();
+      await expect(toggleBtn).toContainText('수동 중');
+      await expect(toggleBtn).toHaveClass(/is-manual/);
       expect((await readSnapshot(page)).controlMode).toBe('MANUAL');
       await expect(page.getByTestId('virtual-joystick-base')).toBeVisible();
 
@@ -225,7 +242,7 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
     });
   }
 
-  test('TC-V50-supply-hidden-when-zero: Supply Drawer chip stays hidden when unopened chests and daily free draws are both 0', async ({
+  test('TC-V51-supply-alert-hidden-when-zero: 보급함 (0) stays clean without alert dot while Chest Shop remains accessible', async ({
     browser,
   }) => {
     const context = await browser.newContext({ viewport: { width: 844, height: 390 } });
@@ -262,9 +279,11 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
     await page.goto('/');
     await page.getByTestId('btn-open-camp').click();
     await page.getByTestId('camp-tab-squad').click();
-    await expect(page.getByTestId('btn-toggle-supply-drawer')).toHaveCount(0);
-    await expect(page.getByTestId('btn-free-supply-chest')).toHaveCount(0);
+    await expect(page.getByTestId('btn-toggle-supply-drawer')).toContainText('보급함 (0)');
+    await expect(page.getByTestId('supply-drawer-alert-dot')).toHaveCount(0);
+    await expect(page.getByTestId('v5-chest-shop-card')).toBeVisible();
     await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('보유 9,947 →');
+    await expect(page.getByTestId('acb-cost-btn-purchase-chest')).toContainText('보유 9,947 → 9,797 (-150)');
     await context.close();
   });
 

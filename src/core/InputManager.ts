@@ -15,10 +15,17 @@ export interface BufferedTap {
   remainingSec: number;
 }
 
+export interface CanvasTouchPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
 export interface InputCallbacks {
   onPauseToggle?: () => void;
   onFullscreenToggle?: () => void;
-  onCanvasTouch?: () => void;
+  onCanvasTouch?: (pt: CanvasTouchPoint) => boolean | void;
 }
 
 /**
@@ -37,6 +44,7 @@ export class InputManager {
   private joyVecX = 0;
   private joyVecY = 0;
   private activeJoyPointerId: number | null = null;
+  private lastDownTargetLocked = false;
   private logicalW = ARENA_CANVAS_W;
   private logicalH = ARENA_CANVAS_H;
 
@@ -80,12 +88,23 @@ export class InputManager {
       this.pointerX = pt.x;
       this.pointerY = pt.y;
       this.isPointerDown = true;
-      this.callbacks.onCanvasTouch?.();
-      this.pendingTap = {
-        x: pt.x,
-        y: pt.y,
-        remainingSec: INPUT_BUFFER_STANDARD_SEC,
-      };
+      if (this.callbacks.onCanvasTouch) {
+        const res = this.callbacks.onCanvasTouch({
+          x: pt.x,
+          y: pt.y,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
+        this.lastDownTargetLocked = res === false;
+        this.pendingTap = null;
+      } else {
+        this.lastDownTargetLocked = false;
+        this.pendingTap = {
+          x: pt.x,
+          y: pt.y,
+          remainingSec: INPUT_BUFFER_STANDARD_SEC,
+        };
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -293,9 +312,10 @@ export class InputManager {
       if (e.currentTarget === baseEl) {
         e.stopPropagation();
       }
+      if (!touchedBase && this.lastDownTargetLocked) return;
       if (!touchedBase && target?.closest?.('.layer-1-hud, .layer-3-controls, button')) return;
       const rect = zoneEl.getBoundingClientRect();
-      if (!touchedBase && (rect.width <= 0 || e.clientX - rect.left > rect.width * 0.45)) return;
+      if (!touchedBase && rect.width <= 0) return;
 
       this.activeJoyPointerId = e.pointerId;
       if (touchedBase && baseEl.classList.contains('is-manual-pinned')) {
@@ -318,7 +338,7 @@ export class InputManager {
       const dist = Math.hypot(dx, dy);
 
       if (!isDragging) {
-        if (dist < 8) return;
+        if (dist < 6) return;
         isDragging = true;
         this.pendingTap = null;
         if (!baseEl.classList.contains('is-manual-pinned')) {

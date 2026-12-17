@@ -316,7 +316,7 @@ export class GameEngine {
         onSetStance: (stance) => this.setTacticalStance(stance),
         onToggleControlMode: () => {
           this.manualControlLocked = !this.manualControlLocked;
-          this.controlToggleRemainSec = this.manualControlLocked ? 3.0 : 0;
+          this.controlToggleRemainSec = 0;
           if (!this.manualControlLocked) {
             this.input.clearMovement();
             this.manualOverrideHoldSec = 0;
@@ -363,6 +363,12 @@ export class GameEngine {
             this.handleUpgradeAction(() => this.saveStore.getState().promoteCharacterStar(id)),
           onOpenChest: (tier) => {
             const res = this.saveStore.getState().openRelicChest(tier);
+            if (res.opened) this.audioManager.playSfx('sfx_relic_collect');
+            this.syncHudSnapshot();
+            return res;
+          },
+          onPurchaseAndOpenChest: (tier) => {
+            const res = this.saveStore.getState().purchaseAndOpenChest(tier);
             if (res.opened) this.audioManager.playSfx('sfx_relic_collect');
             this.syncHudSnapshot();
             return res;
@@ -439,10 +445,25 @@ export class GameEngine {
     this.input = new InputManager(this.hud.canvas, {
       onPauseToggle: () => this.togglePause(),
       onFullscreenToggle: () => this.handleFullscreenToggle(),
-      onCanvasTouch: () => {
-        if (this.scene === 'MATCH') {
-          this.controlToggleRemainSec = 3.0;
+      onCanvasTouch: (pt) => {
+        if (this.scene !== 'MATCH') return false;
+        const worldX = pt.x + this.camX;
+        const worldY = pt.y + this.camY;
+        const locked = this.combatSystem.selectManualTargetAtWorld(
+          worldX,
+          worldY,
+          this.enemyWagon.getState(),
+          this.squadAI.getUnits()
+        );
+        if (locked) {
+          this.audioManager.playSfx('sfx_manual_lockon');
+          this.syncHudSnapshot();
+          return false;
         }
+        this.manualControlLocked = true;
+        this.controlToggleRemainSec = 0;
+        this.syncHudSnapshot();
+        return true;
       },
     });
     this.input.setLogicalSize(initViewSize.width, initViewSize.height);
@@ -710,8 +731,7 @@ export class GameEngine {
           bestEndlessStage: save.matchStats.bestEndlessStage,
           autoPilotActive: !this.manualControlLocked && this.manualOverrideHoldSec <= 0,
           controlMode: this.manualControlLocked ? 'MANUAL' : 'AUTO',
-          controlToggleVisible:
-            this.scene === 'MATCH' && (this.manualControlLocked || this.controlToggleRemainSec > 0),
+          controlToggleVisible: this.scene === 'MATCH' && this.manualControlLocked,
           tacticalStance: this.tacticalStance,
           tacticalBriefingVisible: this.scene === 'MATCH' && Boolean(this.tacticalBriefingText),
           comboGauge: Number(this.synergySystem.getModifiers().comboGauge.toFixed(1)),

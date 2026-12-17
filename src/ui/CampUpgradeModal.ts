@@ -30,6 +30,7 @@ import {
 import { computeWuXingDeckPreview } from '@/systems/SynergySystem';
 import {
   computeChestPromoteCost,
+  computeChestPurchaseCost,
   computeGrowthLevelCap,
   computeHeroLevelCost,
   computeHeroPromoteCost,
@@ -60,6 +61,7 @@ export interface CampUpgradeCallbacks {
   onUpgradeHeroLevel: (id: CharacterId) => boolean;
   onPromoteHeroStar: (id: CharacterId) => boolean;
   onOpenChest: (tier: ChestTier) => ChestOpenOutcome;
+  onPurchaseAndOpenChest?: (tier: 'common' | 'rare') => ChestOpenOutcome;
   onClaimFreeChest: () => boolean;
   onActivateDiscount: () => boolean;
   onPromoteChestViaAd: (fromTier: 'common' | 'rare') => boolean;
@@ -103,6 +105,7 @@ export class CampUpgradeModal {
   private selectedSlotIdx = 0;
   private selectedUpgradeHeroId: CharacterId = 'kasim';
   private selectedWagonPart: WagonCockpitPart = 'ARMOR';
+  private selectedShopChestTier: 'common' | 'rare' = 'common';
   private supplyDrawerOpen = false;
   private wheelViewMode: WuXingWheelViewMode = 'SYNERGY';
   private selectedWheelElement: ElementType | null = null;
@@ -140,6 +143,7 @@ export class CampUpgradeModal {
   private lastRenderedFeedback: string | null = null;
   private lastRenderedUpgradeHeroId: CharacterId | null = null;
   private lastRenderedWagonPart: WagonCockpitPart | null = null;
+  private lastRenderedShopTier: 'common' | 'rare' = 'common';
   private lastRenderedDrawerOpen = false;
   private lastRenderedHighlight = false;
   private lastRenderedRevealRef: ChestOpenOutcome | null = null;
@@ -413,6 +417,7 @@ export class CampUpgradeModal {
       this.lastRenderedFeedback === this.feedbackText &&
       this.lastRenderedUpgradeHeroId === this.selectedUpgradeHeroId &&
       this.lastRenderedWagonPart === this.selectedWagonPart &&
+      this.lastRenderedShopTier === this.selectedShopChestTier &&
       this.lastRenderedDrawerOpen === this.supplyDrawerOpen &&
       this.lastRenderedHighlight === this.scoutHighlightActive &&
       this.lastRenderedRevealRef === this.pendingChestReveal &&
@@ -433,6 +438,7 @@ export class CampUpgradeModal {
     this.lastRenderedFeedback = this.feedbackText;
     this.lastRenderedUpgradeHeroId = this.selectedUpgradeHeroId;
     this.lastRenderedWagonPart = this.selectedWagonPart;
+    this.lastRenderedShopTier = this.selectedShopChestTier;
     this.lastRenderedDrawerOpen = this.supplyDrawerOpen;
     this.lastRenderedHighlight = this.scoutHighlightActive;
     this.lastRenderedRevealRef = this.pendingChestReveal;
@@ -1405,7 +1411,11 @@ export class CampUpgradeModal {
           ${selDeployed ? '<span class="camp-deployed-badge">출전 중</span>' : ''}
         </div>
         <div class="camp-detail-sub">
-          ${selMeta.role} · <span data-testid="hero-lv-${selId}">Lv.${selGear.level}</span> · <span class="camp-star-badge" data-testid="hero-star-${selId}">${'★'.repeat(selStar)}</span> · <span style="color:${wMeta.colorHex}">무:${wMeta.label}</span>/<span style="color:${tMeta.colorHex}">장:${tMeta.label}</span>
+          ${selMeta.role} · <span data-testid="hero-lv-${selId}">Lv.${selGear.level}</span> · <span class="camp-star-badge" data-testid="hero-star-${selId}">${'★'.repeat(selStar)}</span>
+        </div>
+        <div class="v5-gear-badges" data-testid="hero-gear-badges-${selId}">
+          <span class="v5-gear-badge" data-testid="hero-weapon-badge-${selId}" style="--gear-color:${wMeta.colorHex}">⚔ 무기: ${wMeta.label}</span>
+          <span class="v5-gear-badge" data-testid="hero-trinket-badge-${selId}" style="--gear-color:${tMeta.colorHex}">💍 장신구: ${tMeta.label}</span>
         </div>
       </div>
       <div class="v5-stage-portrait-wrap">
@@ -1454,9 +1464,9 @@ export class CampUpgradeModal {
       synRow?.classList.toggle('is-preview-active', active && kind === 'PROMOTE');
     };
 
-    // RIGHT 35%: Conditional Supply Chip + Discount Badge + Integrated ActionCostButtons
+    // RIGHT 35%: Permanent 보급함(N) + 30% 할인 Utility Bar + 3-Card Compact Action Stack (레벨업 · 보급상자 구매 · 성급 승급)
     const actionsCol = document.createElement('div');
-    actionsCol.className = 'v5-squad-actions';
+    actionsCol.className = 'v5-squad-actions v5-actions-3stack';
     actionsCol.dataset.testid = 'v5-squad-actions';
 
     const utilityRow = document.createElement('div');
@@ -1470,30 +1480,29 @@ export class CampUpgradeModal {
       s.matchStats.dailyFreeChestsRemaining
     );
 
-    if (showSupply) {
-      const supplyChip = document.createElement('button');
-      supplyChip.type = 'button';
-      supplyChip.className = [
-        'v5-supply-chip-btn',
-        this.supplyDrawerOpen ? 'is-open' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      supplyChip.dataset.testid = 'btn-toggle-supply-drawer';
-      supplyChip.textContent = `🎁 보급함 (${totalChestsAvailable})`;
-      supplyChip.addEventListener('click', () => {
-        this.supplyDrawerOpen = !this.supplyDrawerOpen;
-        this.renderSquadTab(s);
-      });
-      utilityRow.appendChild(supplyChip);
-    } else {
-      this.supplyDrawerOpen = false;
-    }
+    const supplyChip = document.createElement('button');
+    supplyChip.type = 'button';
+    supplyChip.className = [
+      'v5-supply-chip-btn',
+      this.supplyDrawerOpen ? 'is-open' : '',
+      !showSupply ? 'is-empty' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    supplyChip.dataset.testid = 'btn-toggle-supply-drawer';
+    supplyChip.innerHTML = showSupply
+      ? `🎁 보급함 (${totalChestsAvailable})<span class="v5-supply-alert-dot" data-testid="supply-drawer-alert-dot" aria-label="수령 가능"></span>`
+      : '🎁 보급함 (0)';
+    supplyChip.addEventListener('click', () => {
+      this.supplyDrawerOpen = !this.supplyDrawerOpen;
+      this.renderSquadTab(s);
+    });
+    utilityRow.appendChild(supplyChip);
 
     utilityRow.appendChild(this.createAdDiscountChip(s));
     actionsCol.appendChild(utilityRow);
 
-    if (showSupply && this.supplyDrawerOpen) {
+    if (this.supplyDrawerOpen) {
       const drawer = document.createElement('div');
       drawer.className = 'v5-supply-drawer';
       drawer.dataset.testid = 'camp-supply-drawer';
@@ -1511,6 +1520,13 @@ export class CampUpgradeModal {
       });
       drawerHead.appendChild(closeDrawerBtn);
       drawer.appendChild(drawerHead);
+
+      if (!showSupply) {
+        const emptyHint = document.createElement('div');
+        emptyHint.className = 'v5-drawer-empty';
+        emptyHint.textContent = '보유 상자가 없습니다 · 아래 상자 카드에서 구매하세요';
+        drawer.appendChild(emptyHint);
+      }
 
       const highestOwnedTier: ChestTier | null =
         legend > 0 ? 'legend' : rare > 0 ? 'rare' : common > 0 ? 'common' : null;
@@ -1609,6 +1625,7 @@ export class CampUpgradeModal {
 
     const levelAcb = createActionCostButton({
       testId: `btn-level-${selId}`,
+      variant: 'compact',
       label: selLvCost.maxed ? '최고 레벨' : '레벨업',
       requirements: [{ key: 'gold', have: s.currencies.gold, cost: selLvCost.gold }],
       maxed: selLvCost.maxed,
@@ -1629,9 +1646,68 @@ export class CampUpgradeModal {
       onHoverChange: (on) => setHeroGaugePreview('LEVEL', on),
     });
 
+    // Equipment Supply Chest Shop Card (Random Hero Gear Drop + Auto Equip Stronger / Refund Duplicate)
+    const chestShopCard = document.createElement('div');
+    chestShopCard.className = 'v5-chest-shop-card';
+    chestShopCard.dataset.testid = 'v5-chest-shop-card';
+
+    const shopTabs = document.createElement('div');
+    shopTabs.className = 'v5-chest-shop-tabs';
+
+    const makeShopTab = (tier: 'common' | 'rare', label: string) => {
+      const tBtn = document.createElement('button');
+      tBtn.type = 'button';
+      tBtn.className =
+        this.selectedShopChestTier === tier ? 'v5-chest-tab-btn is-active' : 'v5-chest-tab-btn';
+      tBtn.dataset.testid = `btn-shop-tier-${tier}`;
+      tBtn.textContent = label;
+      tBtn.addEventListener('click', () => {
+        this.selectedShopChestTier = tier;
+        this.renderSquadTab(s);
+      });
+      return tBtn;
+    };
+
+    shopTabs.append(
+      makeShopTab('common', '📦 일반 상자'),
+      makeShopTab('rare', '💎 희귀 상자')
+    );
+
+    const shopCost = computeChestPurchaseCost(this.selectedShopChestTier);
+    const shopReqs: ActionCostRequirement[] = [
+      { key: 'gold', have: s.currencies.gold, cost: shopCost.gold },
+    ];
+    if (shopCost.gears > 0) {
+      shopReqs.push({ key: 'gears', have: s.currencies.gears, cost: shopCost.gears });
+    }
+
+    const chestShopAcb = createActionCostButton({
+      testId: 'btn-purchase-chest',
+      variant: 'compact',
+      label: '상자 구매 · 즉시 개봉',
+      requirements: shopReqs,
+      rollDeltas: this.lastSpendDeltas,
+      onClick: () => {
+        const res = this.callbacks.onPurchaseAndOpenChest?.(this.selectedShopChestTier);
+        if (res && res.opened && res.targetChar && res.rarity) {
+          this.pendingChestReveal = res;
+          const heroName = CHARACTER_DISPLAY_META[res.targetChar].name;
+          const slotLabel = res.slot === 'weapon' ? '무기' : '장신구';
+          const rarLabel = GEAR_RARITY_META[res.rarity].label;
+          this.feedbackText = res.upgraded
+            ? `${heroName} ${rarLabel} ${slotLabel} 자동 장착!`
+            : `중복 장비(${heroName}) → +${res.refundGold}G 환급`;
+        } else {
+          this.feedbackText = '재화가 부족합니다.';
+        }
+        if (this.lastState) this.renderCurrentState();
+      },
+    });
+    chestShopCard.append(shopTabs, chestShopAcb.el);
+
     const promoteAcb = createActionCostButton({
       testId: `btn-promote-${selId}`,
-      variant: 'promote',
+      variant: 'compact',
       label: selStarCost.maxed
         ? '5★ MAX'
         : `성급 승급 ${'★'.repeat(selStar)}→${'★'.repeat(selStar + 1)}`,
@@ -1655,7 +1731,7 @@ export class CampUpgradeModal {
       onHoverChange: (on) => setHeroGaugePreview('PROMOTE', on),
     });
 
-    actionsCol.append(levelAcb.el, promoteAcb.el);
+    actionsCol.append(levelAcb.el, chestShopCard, promoteAcb.el);
 
     deck.append(rail, centerStage, actionsCol);
     this.panelSquad.appendChild(deck);

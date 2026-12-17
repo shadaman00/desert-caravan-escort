@@ -6,12 +6,15 @@ import {
 import {
   CHARACTER_ORDER,
   CHEST_DROP_WEIGHTS,
+  CHEST_DUPLICATE_GOLD_REFUNDS,
   CHEST_PROMOTE_COSTS,
+  CHEST_PURCHASE_COSTS,
   GEAR_RARITY_META,
   GEAR_RARITY_ORDER,
   MAX_STAR_TIER,
   MAX_UPGRADE_LEVEL,
   type ChestPromoteCostSpec,
+  type ChestPurchaseCostSpec,
   type ChestTier,
   type GearRarity,
   type GearSlot,
@@ -84,6 +87,14 @@ export interface HeroUpgradePreview {
 
 export function computeChestPromoteCost(fromTier: 'common' | 'rare'): ChestPromoteCostSpec {
   return CHEST_PROMOTE_COSTS[fromTier];
+}
+
+export function computeChestPurchaseCost(tier: 'common' | 'rare'): ChestPurchaseCostSpec {
+  return CHEST_PURCHASE_COSTS[tier];
+}
+
+export function getChestDuplicateGoldRefund(tier: ChestTier): number {
+  return CHEST_DUPLICATE_GOLD_REFUNDS[tier];
 }
 
 export function computeHeroUpgradePreview(

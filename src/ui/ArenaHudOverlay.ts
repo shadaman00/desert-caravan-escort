@@ -938,11 +938,18 @@ export class ArenaHudOverlay {
     controlModeBtn.type = 'button';
     controlModeBtn.className = 'arena-control-mode-toggle';
     controlModeBtn.dataset.testid = 'btn-control-mode-toggle';
-    controlModeBtn.textContent = '🤖 자동';
-    controlModeBtn.title = '터치 시 표시되는 자동/수동 조향 전환 토글';
+    controlModeBtn.textContent = '🕹 수동 중';
+    controlModeBtn.title = '터치 시 자동 항행으로 복귀';
     const onControlModeClick = () => this.callbacks.onToggleControlMode();
+    const stopHudPointer = (e: PointerEvent) => e.stopPropagation();
     controlModeBtn.addEventListener('click', onControlModeClick);
-    this.cleanups.push(() => controlModeBtn.removeEventListener('click', onControlModeClick));
+    layer1.addEventListener('pointerdown', stopHudPointer);
+    layer3.addEventListener('pointerdown', stopHudPointer);
+    this.cleanups.push(() => {
+      controlModeBtn.removeEventListener('click', onControlModeClick);
+      layer1.removeEventListener('pointerdown', stopHudPointer);
+      layer3.removeEventListener('pointerdown', stopHudPointer);
+    });
     stanceBar.appendChild(controlModeBtn);
     this.controlModeToggleBtn = controlModeBtn;
 
@@ -1187,17 +1194,13 @@ export class ArenaHudOverlay {
       }
     }
 
-    // Touch-Triggered Auto/Manual Control Toggle & Manual Pinned Joystick
+    // 1-Step Instant Manual Steering & Return-to-Auto Control Pill
     const isManualMode = snap.controlMode === 'MANUAL';
-    const showControlToggle = isBattleScene && (isManualMode || snap.controlToggleRemainSec > 0);
+    const showControlToggle = isBattleScene && isManualMode;
     this.controlModeToggleBtn.classList.toggle('is-visible', showControlToggle);
     this.controlModeToggleBtn.classList.toggle('is-manual', isManualMode);
-    this.controlModeToggleBtn.classList.toggle('is-touch-cta', !isManualMode && snap.controlToggleRemainSec > 0);
-    this.controlModeToggleBtn.textContent = isManualMode
-      ? '🕹 수동 중'
-      : snap.controlToggleRemainSec > 0
-        ? '🕹 수동 전환'
-        : '🤖 자동';
+    this.controlModeToggleBtn.classList.remove('is-touch-cta');
+    this.controlModeToggleBtn.textContent = '🕹 수동 중';
     if (isBattleScene && isManualMode) {
       this.joystickBase.classList.add('is-manual-pinned', 'is-visible');
       this.joystickBase.style.left = '';

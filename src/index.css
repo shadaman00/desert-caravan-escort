@@ -1147,10 +1147,10 @@ body,
 }
 
 .arena-control-mode-toggle.is-manual {
-  border-color: #facc15;
-  background: rgba(180, 83, 9, 0.78);
-  color: #fef08a;
-  box-shadow: 0 0 10px rgba(250, 204, 21, 0.45);
+  border-color: #fb923c;
+  background: linear-gradient(135deg, rgba(194, 65, 12, 0.88), rgba(180, 83, 9, 0.86));
+  color: #fff7ed;
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.55);
 }
 
 .arena-joystick-knob {
@@ -5079,6 +5079,29 @@ body,
   justify-content: center;
 }
 
+.v5-gear-badges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.v5-gear-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--gear-color, #94a3b8);
+  background: color-mix(in srgb, var(--gear-color, #94a3b8) 18%, rgba(15, 23, 42, 0.92));
+  color: var(--gear-color, #e2e8f0);
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .v5-stage-portrait-wrap {
   flex: 1;
   min-height: 0;
@@ -5135,6 +5158,10 @@ body,
 }
 
 .v5-supply-chip-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid rgba(250, 204, 21, 0.72);
@@ -5144,6 +5171,69 @@ body,
   font-weight: 900;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.v5-supply-chip-btn.is-empty {
+  border-color: rgba(148, 163, 184, 0.42);
+  background: rgba(30, 41, 59, 0.78);
+  color: #cbd5e1;
+}
+
+.v5-supply-alert-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.9);
+  flex-shrink: 0;
+}
+
+.v5-drawer-empty {
+  font-size: 10.5px;
+  color: #94a3b8;
+  text-align: center;
+  padding: 6px 4px;
+}
+
+.v5-chest-shop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+
+.v5-chest-shop-card .acb-card {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.v5-chest-shop-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.v5-chest-tab-btn {
+  padding: 3px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.v5-chest-tab-btn.is-active {
+  border-color: #facc15;
+  background: rgba(217, 119, 6, 0.34);
+  color: #fef08a;
 }
 
 .v5-supply-chip-btn.is-open {
@@ -5794,19 +5884,45 @@ body,
     gap: 4px;
   }
 
+  .v5-squad-actions.v5-actions-3stack {
+    gap: 3px;
+  }
+
+  .v5-gear-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
+  .v5-chest-shop-card {
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .v5-chest-tab-btn {
+    padding: 2px 4px;
+    font-size: 9.5px;
+  }
+
   .acb-card {
-    padding: 5px 7px;
-    gap: 4px;
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .acb-card.is-compact {
+    padding: 4px 6px;
+    gap: 2px;
   }
 
   .acb-cost-chip {
     font-size: 9.5px;
-    padding: 2px 5px;
+    padding: 1px 5px;
   }
 
-  .acb-btn {
-    min-height: 33px;
-    font-size: 11px;
+  .acb-btn,
+  .acb-card.is-compact .acb-btn {
+    min-height: 27px;
+    font-size: 10.5px;
+    padding: 2px 6px;
   }
 
   /* Tab 3 Wagon 62:38 Cockpit compact */
