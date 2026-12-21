@@ -2,12 +2,39 @@ import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const SCREENSHOT_DIR =
-  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v51-verify';
+  'C:/Users/Lim Ki Yong/.gemini/antigravity/brain/2b656665-5ec7-47a5-af6b-5f73c977e580/scratch/v52-verify';
 
 const VIEWPORTS = [
   { name: '844x390', width: 844, height: 390 },
   { name: '915x412', width: 915, height: 412 },
 ] as const;
+
+async function checkMinVisibleFontSize(page: Page, rootSelector: string): Promise<number> {
+  return page.evaluate((sel) => {
+    const root = document.querySelector(sel) as HTMLElement | null;
+    if (!root) return 0;
+    let minFs = 999;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const text = node.textContent?.trim() ?? '';
+      if (!text) continue;
+      const el = node.parentElement;
+      if (!el) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        continue;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const fs = parseFloat(style.fontSize);
+      if (Number.isFinite(fs) && fs < minFs) {
+        minFs = fs;
+      }
+    }
+    return minFs === 999 ? 0 : minFs;
+  }, rootSelector);
+}
 
 async function readSnapshot(page: Page) {
   return page.evaluate(() => {
@@ -78,17 +105,42 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       expect(lobbyOverflow.h).toBeLessThanOrEqual(2);
       const bootSnap = await readSnapshot(page);
       expect(bootSnap.loadedAssetsCount).toBe(25);
+      expect(await checkMinVisibleFontSize(page, '.arena-lobby-card')).toBeGreaterThanOrEqual(10.5);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_01_lobby.png` });
 
-      // 2. Game Manual Modal zero-scroll
+      // 2. Game Manual Modal: Unified fixed-height 3-tab structure, zero scroll & senior-friendly font floor
       await page.getByTestId('btn-open-manual').click();
       await expect(page.getByTestId('game-manual-modal')).toBeVisible();
-      for (const tabId of ['manual-tab-hud', 'manual-tab-tactics', 'manual-tab-strategy']) {
-        await page.getByTestId(tabId).click();
-        const manualOverflow = await checkZeroScroll(page, '.manual-modal-shell');
-        expect(manualOverflow.v).toBeLessThanOrEqual(2);
+      const manualHeights: number[] = [];
+      const manualTabs = [
+        { id: 'manual-tab-hud', shot: '02a_manual_hud.png' },
+        { id: 'manual-tab-tactics', shot: '02b_manual_tactics.png' },
+        { id: 'manual-tab-strategy', shot: '02c_manual_strategy.png' },
+      ] as const;
+      for (const tab of manualTabs) {
+        await page.getByTestId(tab.id).click();
+        await expect(page.getByTestId('manual-lead-banner')).toBeVisible();
+        await expect(page.locator('[data-testid="manual-unified-grid"] > .manual-card')).toHaveCount(3);
+        const manualMetrics = await page.evaluate(() => {
+          const shell = document.querySelector('.manual-modal-shell') as HTMLElement | null;
+          const body = document.querySelector('[data-testid="manual-body"]') as HTMLElement | null;
+          return {
+            height: shell ? shell.getBoundingClientRect().height : 0,
+            shellV: shell ? shell.scrollHeight - shell.clientHeight : 999,
+            shellH: shell ? shell.scrollWidth - shell.clientWidth : 999,
+            bodyV: body ? body.scrollHeight - body.clientHeight : 999,
+            bodyH: body ? body.scrollWidth - body.clientWidth : 999,
+          };
+        });
+        manualHeights.push(manualMetrics.height);
+        expect(manualMetrics.shellV, `${tab.id} shell vertical overflow`).toBeLessThanOrEqual(2);
+        expect(manualMetrics.shellH, `${tab.id} shell horizontal overflow`).toBeLessThanOrEqual(2);
+        expect(manualMetrics.bodyV, `${tab.id} body vertical overflow`).toBeLessThanOrEqual(2);
+        expect(manualMetrics.bodyH, `${tab.id} body horizontal overflow`).toBeLessThanOrEqual(2);
+        expect(await checkMinVisibleFontSize(page, '.manual-modal-shell')).toBeGreaterThanOrEqual(10.5);
+        await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_${tab.shot}` });
       }
-      await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_02_manual.png` });
+      expect(Math.max(...manualHeights) - Math.min(...manualHeights)).toBeLessThanOrEqual(1);
       await page.getByTestId('btn-close-manual').click();
 
       // 3. Camp Topbar Unified 1-Row (no global camp-resources bar) + Tab 1 Formation (45:55 radar grey vs gold)
@@ -112,6 +164,7 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       const tab1Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab1Overflow.v).toBeLessThanOrEqual(2);
       expect(tab1Overflow.h).toBeLessThanOrEqual(2);
+      expect(await checkMinVisibleFontSize(page, '.camp-modal-shell')).toBeGreaterThanOrEqual(10.5);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_03_camp_formation.png` });
 
       // 4. Camp Tab 2 (Squad): 3-Zone (25% rail | 40% stage | 35% actions), textless left rail, ActionCostButton inline balance, conditional Supply Drawer
@@ -146,6 +199,7 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       const tab2Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab2Overflow.v).toBeLessThanOrEqual(2);
       expect(tab2Overflow.h).toBeLessThanOrEqual(2);
+      expect(await checkMinVisibleFontSize(page, '.camp-modal-shell')).toBeGreaterThanOrEqual(10.5);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_04_camp_squad.png` });
 
       // Test Chest Shop Purchase & Immediate Open Reveal (Common 150G) + Rare Shop Tab preview
@@ -192,6 +246,7 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       const tab3Overflow = await checkZeroScroll(page, '[data-testid="camp-body"]');
       expect(tab3Overflow.v).toBeLessThanOrEqual(2);
       expect(tab3Overflow.h).toBeLessThanOrEqual(2);
+      expect(await checkMinVisibleFontSize(page, '.camp-modal-shell')).toBeGreaterThanOrEqual(10.5);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_05b_camp_wagon_turret.png` });
 
       // 6. Battle: 4:4 Symmetric HUD, Q/E/R hidden, inactive joystick hidden, touch manual toggle & Ult 3-layer VFX
@@ -225,6 +280,8 @@ test.describe('v5.0 — 3-Zone Command Deck, ActionCostButton, Direct-Touch Wago
       const ultSnap = await readSnapshot(page);
       expect(ultSnap.ultActive).toBe(true);
       expect(ultSnap.ultFocusTargetId).toBeTruthy();
+      expect(await checkMinVisibleFontSize(page, '[data-testid="layer-1-hud"]')).toBeGreaterThanOrEqual(10.5);
+      expect(await checkMinVisibleFontSize(page, '[data-testid="layer-3-controls"]')).toBeGreaterThanOrEqual(10.5);
       await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_06_battle_ult.png` });
 
       const brokenImgs = await page.evaluate(() => {

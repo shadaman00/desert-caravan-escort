@@ -51,7 +51,7 @@ export function createWuXingPentagonWidget(options: {
 } = {}): WuXingPentagonWidget {
   const compact = Boolean(options.compact);
   const svg = createSvgEl('svg');
-  svg.setAttribute('viewBox', compact ? '-4 -4 108 108' : '-12 -12 124 124');
+  svg.setAttribute('viewBox', compact ? '-6 -6 112 112' : '-16 -16 132 132');
   svg.setAttribute('class', compact ? 'wuxing-svg is-compact' : 'wuxing-svg is-full');
   if (!compact) {
     svg.setAttribute('aria-label', '오행 상생·상극도');
@@ -151,7 +151,7 @@ export function createWuXingPentagonWidget(options: {
 
     const label = createSvgEl('text');
     label.setAttribute('x', String(coord.x));
-    label.setAttribute('y', String(coord.y + (compact ? 3 : 3.5)));
+    label.setAttribute('y', String(coord.y + (compact ? 3.5 : 4)));
     label.setAttribute('text-anchor', 'middle');
     label.setAttribute('class', 'wuxing-node-label');
     label.textContent = compact ? meta.hanja : meta.icon;
@@ -161,7 +161,7 @@ export function createWuXingPentagonWidget(options: {
     if (!compact) {
       const caption = createSvgEl('text');
       caption.setAttribute('x', String(coord.x));
-      caption.setAttribute('y', String(coord.y + (coord.y < 30 ? -16 : 22)));
+      caption.setAttribute('y', String(coord.y + (coord.y < 30 ? -17 : 24)));
       caption.setAttribute('text-anchor', 'middle');
       caption.setAttribute('class', 'wuxing-node-caption');
       caption.textContent = meta.name;

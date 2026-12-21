@@ -67,12 +67,12 @@ function computeAxisPoint(
 export function createSquadRadarChartWidget(opts?: {
   testId?: string;
 }): SquadRadarWidget {
-  const cx = 105;
-  const cy = 92;
-  const maxR = 54;
+  const cx = 121;
+  const cy = 97;
+  const maxR = 52;
 
   const svg = createSvgEl('svg', {
-    viewBox: '0 0 210 176',
+    viewBox: '0 0 242 188',
     class: 'camp-radar-svg',
     role: 'img',
     'aria-label': '부대 5축 전술 방사선 그래프',
@@ -123,10 +123,10 @@ export function createSquadRadarChartWidget(opts?: {
 
   const labelEls: SVGTextElement[] = [];
   for (let i = 0; i < RADAR_AXES.length; i++) {
-    const pos = computeAxisPoint(cx, cy, maxR + 20, i);
+    const pos = computeAxisPoint(cx, cy, maxR + 22, i);
     const label = createSvgEl('text', {
       x: pos.x.toFixed(1),
-      y: (pos.y + 3).toFixed(1),
+      y: (pos.y + 4).toFixed(1),
       'text-anchor': 'middle',
       class: 'radar-axis-label',
     });

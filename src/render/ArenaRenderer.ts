@@ -1757,19 +1757,19 @@ export class ArenaRenderer implements IBattleRenderer {
           : '';
       const badge = `${coreIcons} ${lvStr}${arrow}${statusIcon}${rotStr}`.trim();
 
-      ctx.font = 'bold 9.5px sans-serif';
+      ctx.font = 'bold 11.5px sans-serif';
       ctx.textAlign = 'center';
       ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 3;
       ctx.strokeText(badge, rx, by - 4);
       ctx.fillStyle = mult > 1.05 ? '#86efac' : mult < 0.95 ? '#fca5a5' : isBoss ? '#fde047' : '#f8fafc';
       ctx.fillText(badge, rx, by - 4);
 
       if (enemyMods && enemyMods.enemyCoreExposedRemainSec > 0) {
         ctx.fillStyle = '#fde047';
-        ctx.font = 'bold 10px sans-serif';
-        ctx.strokeText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 15);
-        ctx.fillText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 15);
+        ctx.font = 'bold 12.5px sans-serif';
+        ctx.strokeText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 18);
+        ctx.fillText(`💥${enemyMods.enemyCoreExposedRemainSec.toFixed(1)}s`, rx, by - 18);
       }
     } else {
       const pElMeta = ELEMENT_META[TURRET_ELEMENT_MAP[equippedTurret]];
@@ -1831,12 +1831,12 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.stroke();
     ctx.restore();
 
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     const tag = frame.isBossStage ? '보스' : '적 마차';
     const labelY = iy < 100 ? 22 : -15;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.lineWidth = 3.2;
     ctx.strokeText(tag, 0, labelY);
     ctx.fillStyle = '#fecaca';
     ctx.fillText(tag, 0, labelY);
@@ -2045,9 +2045,9 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.stroke();
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 11px sans-serif';
+    ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`${Math.ceil(u.respawnTimerSec)}s`, 0, 4);
+    ctx.fillText(`${Math.ceil(u.respawnTimerSec)}s`, 0, 4.5);
     ctx.restore();
   }
 
@@ -2193,10 +2193,10 @@ export class ArenaRenderer implements IBattleRenderer {
     if (u.team === 'ENEMY') {
       const mult = computeElementCounterMult(playerTurretEl, u.element);
       if (mult > 1.05 || mult < 0.95) {
-        ctx.font = 'bold 8.5px sans-serif';
+        ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'left';
         ctx.fillStyle = mult > 1.05 ? '#86efac' : '#fca5a5';
-        ctx.fillText(mult > 1.05 ? '▲' : '▼', bx + barW + 2, by + barH);
+        ctx.fillText(mult > 1.05 ? '▲' : '▼', bx + barW + 2, by + barH + 1);
       }
     }
   }
@@ -2343,12 +2343,12 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
     ctx.strokeStyle = '#fecaca';
     ctx.lineWidth = 1.2;
-    ctx.fillRect(-20, badgeY - 9, 40, 14);
-    ctx.strokeRect(-20, badgeY - 9, 40, 14);
+    ctx.fillRect(-24, badgeY - 10, 48, 16);
+    ctx.strokeRect(-24, badgeY - 10, 48, 16);
     ctx.fillStyle = '#fef2f2';
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('일점사!', 0, badgeY + 1);
+    ctx.fillText('일점사!', 0, badgeY + 2);
     ctx.restore();
   }
 
@@ -2376,9 +2376,12 @@ export class ArenaRenderer implements IBattleRenderer {
     ctx.strokeRect(-11, -11, 22, 22);
 
     ctx.rotate(-elapsedSec * 2.8);
-    ctx.fillStyle = '#fef08a';
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+    ctx.lineWidth = 2.8;
+    ctx.strokeText('⚙ 부품!', 0, -18);
+    ctx.fillStyle = '#fef08a';
     ctx.fillText('⚙ 부품!', 0, -18);
     ctx.restore();
   }
@@ -2585,10 +2588,10 @@ export class ArenaRenderer implements IBattleRenderer {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.fillStyle = ft.colorHex;
-      ctx.font = ft.isCrit ? 'bold 14px sans-serif' : 'bold 11.5px sans-serif';
+      ctx.font = ft.isCrit ? 'bold 16.5px sans-serif' : 'bold 13.5px sans-serif';
       ctx.textAlign = 'center';
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.84)';
+      ctx.lineWidth = 3;
       ctx.strokeText(ft.text, ft.x, ft.y);
       ctx.fillText(ft.text, ft.x, ft.y);
       ctx.restore();
