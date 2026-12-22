@@ -48,7 +48,7 @@ describe('PRD v3.0 Phase 1 — Arena Data, Physics & SaveStore', () => {
       expect(spec.obstacles.length % 2).toBe(0);
     }
 
-    expect(getArenaMapByStage(1).id).toBe('ARENA_TEMPLE');
+    expect(getArenaMapByStage(1).id).toBe('ARENA_OASIS');
     expect(getArenaMapByStage(2).id).toBe('ARENA_CANYON');
     expect(getArenaMapByStage(3).id).toBe('ARENA_OASIS');
     expect(getArenaMapByStage(5).id).toBe('ARENA_TEMPLE');
@@ -151,7 +151,9 @@ describe('PRD v3.0 Phase 1 — Arena Data, Physics & SaveStore', () => {
     });
 
     it('cycles wagon turrets and switches map selection cleanly', () => {
-      const store = createArenaSaveStore(createInitialArenaSaveStateV3());
+      const init = createInitialArenaSaveStateV3();
+      init.wagon.unlockedTurrets = ['HARPOON', 'LASER', 'MORTAR'];
+      const store = createArenaSaveStore(init);
       expect(store.getState().wagon.equippedTurret).toBe('HARPOON');
       expect(store.getState().cycleWagonTurret()).toBe('LASER');
       expect(store.getState().cycleWagonTurret()).toBe('MORTAR');

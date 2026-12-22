@@ -204,7 +204,7 @@ describe('v4.0 Phase 2 — 5 Core Tactical Differentiator Systems', () => {
     };
     const sanitized = sanitizeArenaSaveStateV3(legacy);
     expect(sanitized).not.toBeNull();
-    expect(sanitized?.mercenaries.bark.unlocked).toBe(true);
+    expect(sanitized?.mercenaries.bark.unlocked).toBe(false);
     expect((sanitized as unknown as Record<string, unknown>).selectedCargo).toBeUndefined();
     expect((sanitized as unknown as Record<string, unknown>).equippedTrophy).toBeUndefined();
   });

@@ -5,7 +5,10 @@ import type { MiniGameType } from './miniGameData';
 import {
   ALL_MERCENARY_ORDER,
   DECK_PRESETS,
+  SCENARIO_RECOVERY_MILESTONES,
   SUPPORT_ORDER,
+  getNewlyUnlockedMilestoneLabels,
+  isHeroPromotionUnlocked,
   type CharacterId,
   type DeckPresetSpec,
   type SupportCharacterId,
@@ -118,6 +121,7 @@ export interface ArenaSaveStateV3 {
     bestEndlessStage: number;
   };
   selectedMapId: ArenaMapId | 'AUTO';
+  prologueSeen: boolean;
   monetization: AdMonetizationState;
   audioSettings: AudioSettingsState;
 }
@@ -129,8 +133,8 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       gold: 300,
       gears: 5,
       emblems: 0,
-      steelPlates: 2,
-      trainingTomes: 2,
+      steelPlates: 0,
+      trainingTomes: 0,
       unopenedChests: {
         common: 1,
         rare: 0,
@@ -141,7 +145,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       armorLv: 1,
       engineLv: 1,
       equippedTurret: 'HARPOON',
-      unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+      unlockedTurrets: ['HARPOON'],
       turretLevels: {
         HARPOON: 1,
         LASER: 1,
@@ -153,10 +157,10 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       sera: { level: 1, unlocked: true },
       zara: { level: 1, unlocked: true },
       lili: { level: 1, unlocked: true },
-      harun: { level: 1, unlocked: true },
-      nadia: { level: 1, unlocked: true },
-      aziz: { level: 1, unlocked: true },
-      bark: { level: 1, unlocked: true },
+      harun: { level: 1, unlocked: false },
+      nadia: { level: 1, unlocked: false },
+      aziz: { level: 1, unlocked: false },
+      bark: { level: 1, unlocked: false },
     },
     activeSquadIds: [...SUPPORT_ORDER],
     starTiers: {
@@ -196,6 +200,7 @@ export function createInitialArenaSaveStateV3(): ArenaSaveStateV3 {
       bestEndlessStage: 0,
     },
     selectedMapId: 'AUTO',
+    prologueSeen: false,
     monetization: {
       adTier: 0,
       playTimeSecWithoutAd: 0,
@@ -279,18 +284,52 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     return Math.min(1, Math.max(0, n));
   };
 
+  const migratedStage = clampInt(stats.currentStage, 1, 1);
+  const migratedEndless = clampInt(stats.bestEndlessStage, 0, 0);
+  const migratedCleared = Boolean(stats.campaignCleared);
+  const migratedHighestUnlocked = Math.max(
+    1,
+    clampInt(stats.highestUnlockedStage, 1, 1),
+    migratedStage,
+    migratedEndless,
+    migratedCleared ? 11 : 1
+  );
+
+  for (const m of SCENARIO_RECOVERY_MILESTONES) {
+    if (migratedHighestUnlocked >= m.requiredHighestUnlocked) {
+      for (const t of m.unlockedTurrets) unlockedSet.add(t);
+    }
+  }
+
   const sanitizedMercs = {} as Record<MercenaryKey, { level: number; unlocked: boolean }>;
+  const starterSet = new Set<SupportCharacterId>(SUPPORT_ORDER);
   for (const m of ALL_MERCENARY_ORDER) {
+    const rawMerc = mercs[m];
+    let unlocked = starterSet.has(m);
+    if (rawMerc && typeof rawMerc.unlocked === 'boolean') {
+      unlocked = rawMerc.unlocked || unlocked;
+    } else if (migratedHighestUnlocked >= 5) {
+      unlocked = true;
+    }
+    for (const ms of SCENARIO_RECOVERY_MILESTONES) {
+      if (migratedHighestUnlocked >= ms.requiredHighestUnlocked && ms.rescuedHeroes.includes(m)) {
+        unlocked = true;
+      }
+    }
     sanitizedMercs[m] = {
-      level: clampInt(mercs[m]?.level, 1, 1),
-      unlocked: mercs[m]?.unlocked !== false,
+      level: clampInt(rawMerc?.level, 1, 1),
+      unlocked,
     };
   }
 
   const rawActive = Array.isArray(obj.activeSquadIds) ? obj.activeSquadIds : SUPPORT_ORDER;
   const activeSet = new Set<SupportCharacterId>();
   for (const item of rawActive) {
-    if (typeof item === 'string' && ALL_MERCENARY_ORDER.includes(item as SupportCharacterId)) {
+    if (
+      typeof item === 'string' &&
+      ALL_MERCENARY_ORDER.includes(item as SupportCharacterId) &&
+      sanitizedMercs[item as SupportCharacterId].unlocked
+    ) {
       activeSet.add(item as SupportCharacterId);
       if (activeSet.size === 4) break;
     }
@@ -314,25 +353,25 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     sanitizedStars[ch] = Math.min(MAX_STAR_TIER, clampInt(stars[ch], 1, 1));
   }
 
-  const migratedStage = clampInt(stats.currentStage, 1, 1);
-  const migratedEndless = clampInt(stats.bestEndlessStage, 0, 0);
-  const migratedCleared = Boolean(stats.campaignCleared);
-  const migratedHighestUnlocked = Math.max(
-    1,
-    clampInt(stats.highestUnlockedStage, 1, 1),
-    migratedStage,
-    migratedEndless,
-    migratedCleared ? 11 : 1
-  );
+  // v6.0 2-currency seamless migration: convert legacy steelPlates & trainingTomes 1:1 into ancient gears
+  const legacyPlates = clampInt(cur.steelPlates, 0, 0);
+  const legacyTomes = clampInt(cur.trainingTomes, 0, 0);
+  const convertedGears = clampInt(cur.gears, base.currencies.gears, 0) + legacyPlates + legacyTomes;
+  const winsVal = clampInt(stats.winsCount, 0, 0);
+  const totalMatchesVal = clampInt(stats.totalMatches, 0, 0);
+  const prologueSeen =
+    typeof obj.prologueSeen === 'boolean'
+      ? obj.prologueSeen
+      : totalMatchesVal > 0 || winsVal > 0;
 
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION_V3,
     currencies: {
       gold: clampInt(cur.gold, base.currencies.gold, 0),
-      gears: clampInt(cur.gears, base.currencies.gears, 0),
+      gears: convertedGears,
       emblems: clampInt(cur.emblems, base.currencies.emblems, 0),
-      steelPlates: clampInt(cur.steelPlates, base.currencies.steelPlates, 0),
-      trainingTomes: clampInt(cur.trainingTomes, base.currencies.trainingTomes, 0),
+      steelPlates: 0,
+      trainingTomes: 0,
       unopenedChests: {
         common: clampInt(chestsRaw.common, base.currencies.unopenedChests.common, 0),
         rare: clampInt(chestsRaw.rare, base.currencies.unopenedChests.rare, 0),
@@ -343,7 +382,7 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
       armorLv: Math.min(MAX_UPGRADE_LEVEL, clampInt(wag.armorLv, base.wagon.armorLv, 1)),
       engineLv: Math.min(MAX_UPGRADE_LEVEL, clampInt(wag.engineLv, base.wagon.engineLv, 1)),
       equippedTurret: equipped,
-      unlockedTurrets: Array.from(unlockedSet),
+      unlockedTurrets: WAGON_TURRET_ORDER.filter((t) => unlockedSet.has(t)),
       turretLevels: {
         HARPOON: Math.min(MAX_UPGRADE_LEVEL, clampInt(tLv.HARPOON, 1, 1)),
         LASER: Math.min(MAX_UPGRADE_LEVEL, clampInt(tLv.LASER, 1, 1)),
@@ -357,9 +396,9 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
     matchStats: {
       currentStage: migratedStage,
       highestUnlockedStage: migratedHighestUnlocked,
-      winsCount: clampInt(stats.winsCount, 0, 0),
+      winsCount: winsVal,
       lossesCount: clampInt(stats.lossesCount, 0, 0),
-      totalMatches: clampInt(stats.totalMatches, 0, 0),
+      totalMatches: totalMatchesVal,
       winStreak: clampInt(stats.winStreak, 0, 0),
       consecutiveWinsWithoutMiniGame: clampInt(stats.consecutiveWinsWithoutMiniGame, 0, 0),
       lastMiniGameType:
@@ -377,6 +416,7 @@ export function sanitizeArenaSaveStateV3(raw: unknown): ArenaSaveStateV3 | null 
       bestEndlessStage: migratedEndless,
     },
     selectedMapId: sanitizeMapSelection(obj.selectedMapId),
+    prologueSeen,
     monetization: {
       adTier,
       playTimeSecWithoutAd: Math.max(0, Number(mon.playTimeSecWithoutAd) || 0),
@@ -446,6 +486,7 @@ export interface ArenaStoreActions {
   swapActiveSquadMember: (slotIndex: number, nextMerc: SupportCharacterId) => boolean;
   applyDeckPreset: (presetId: DeckPresetSpec['id']) => void;
   setSelectedMapId: (mapId: ArenaMapId | 'AUTO') => void;
+  markPrologueSeen: () => void;
   setStageTier: (stage: number) => void;
   setCharacterStarTier: (id: CharacterId, star: number) => void;
   setAudioSettings: (next: Partial<AudioSettingsState>) => void;
@@ -512,7 +553,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       cycleWagonTurret: () => {
         const cur = get().wagon;
-        const unlocked = cur.unlockedTurrets;
+        const unlocked = WAGON_TURRET_ORDER.filter((t) => cur.unlockedTurrets.includes(t));
         if (unlocked.length === 0) return cur.equippedTurret;
         const idx = unlocked.indexOf(cur.equippedTurret);
         const next = unlocked[(idx + 1) % unlocked.length] ?? 'HARPOON';
@@ -578,6 +619,14 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
         }));
       },
 
+      markPrologueSeen: () => {
+        if (get().prologueSeen) return;
+        commit((s) => ({
+          ...s,
+          prologueSeen: true,
+        }));
+      },
+
       setStageTier: (stage) => {
         const clamped = Math.max(1, Math.floor(stage));
         commit((s) => ({
@@ -621,16 +670,37 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
       settleMatchReward: (won, bonusMult = 1.0, stagePlayedOverride) => {
         const cur = get();
         const playedStage = stagePlayedOverride ?? cur.matchStats.currentStage;
-        const reward = computeMatchReward(
+        const prevHighest = cur.matchStats.highestUnlockedStage;
+        const nextHighest = won ? Math.max(prevHighest, playedStage + 1) : prevHighest;
+        const milestoneUnlocks = won ? getNewlyUnlockedMilestoneLabels(prevHighest, nextHighest) : [];
+        const baseReward = computeMatchReward(
           playedStage,
           cur.matchStats.winStreak,
           won,
           bonusMult
         );
+        const reward: MatchRewardSettlement = {
+          ...baseReward,
+          milestoneUnlocks,
+        };
         commit((s) => {
           const nextChests = { ...s.currencies.unopenedChests };
           if (reward.chestTier) {
             nextChests[reward.chestTier] += 1;
+          }
+          const nextMercs = { ...s.mercenaries };
+          const nextTurrets = new Set<WagonTurretType>(s.wagon.unlockedTurrets);
+          if (reward.won) {
+            for (const ms of SCENARIO_RECOVERY_MILESTONES) {
+              if (nextHighest >= ms.requiredHighestUnlocked) {
+                for (const heroId of ms.rescuedHeroes) {
+                  nextMercs[heroId] = { ...nextMercs[heroId], unlocked: true };
+                }
+                for (const t of ms.unlockedTurrets) {
+                  nextTurrets.add(t);
+                }
+              }
+            }
           }
           return {
             ...s,
@@ -638,16 +708,19 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
               ...s.currencies,
               gold: s.currencies.gold + reward.gold,
               gears: s.currencies.gears + reward.gears,
-              steelPlates: s.currencies.steelPlates + reward.steelPlates,
-              trainingTomes: s.currencies.trainingTomes + reward.trainingTomes,
+              steelPlates: 0,
+              trainingTomes: 0,
               unopenedChests: nextChests,
             },
+            wagon: {
+              ...s.wagon,
+              unlockedTurrets: WAGON_TURRET_ORDER.filter((t) => nextTurrets.has(t)),
+            },
+            mercenaries: nextMercs,
             matchStats: {
               ...s.matchStats,
               currentStage: reward.won ? s.matchStats.currentStage + 1 : s.matchStats.currentStage,
-              highestUnlockedStage: reward.won
-                ? Math.max(s.matchStats.highestUnlockedStage, playedStage + 1)
-                : s.matchStats.highestUnlockedStage,
+              highestUnlockedStage: nextHighest,
               winsCount: s.matchStats.winsCount + (reward.won ? 1 : 0),
               lossesCount: s.matchStats.lossesCount + (reward.won ? 0 : 1),
               totalMatches: s.matchStats.totalMatches + 1,
@@ -673,7 +746,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           cost.maxed ||
           cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
-          s.currencies.steelPlates < cost.steelPlates
+          s.currencies.gears < cost.gears
         ) {
           return false;
         }
@@ -682,7 +755,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           currencies: {
             ...prev.currencies,
             gold: prev.currencies.gold - cost.gold,
-            steelPlates: prev.currencies.steelPlates - cost.steelPlates,
+            gears: prev.currencies.gears - cost.gears,
           },
           wagon: {
             ...prev.wagon,
@@ -711,7 +784,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           cost.maxed ||
           cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
-          s.currencies.steelPlates < cost.steelPlates
+          s.currencies.gears < cost.gears
         ) {
           return false;
         }
@@ -720,7 +793,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           currencies: {
             ...prev.currencies,
             gold: prev.currencies.gold - cost.gold,
-            steelPlates: prev.currencies.steelPlates - cost.steelPlates,
+            gears: prev.currencies.gears - cost.gears,
           },
           wagon: {
             ...prev.wagon,
@@ -736,6 +809,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       upgradeWagonTurret: (type) => {
         const s = get();
+        if (!s.wagon.unlockedTurrets.includes(type)) return false;
         const lv = s.wagon.turretLevels[type] ?? 1;
         const cap = computeGrowthLevelCap(
           s.matchStats.highestUnlockedStage,
@@ -746,7 +820,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           cost.maxed ||
           cost.cappedByStage ||
           s.currencies.gold < cost.gold ||
-          s.currencies.steelPlates < cost.steelPlates
+          s.currencies.gears < cost.gears
         ) {
           return false;
         }
@@ -755,7 +829,7 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           currencies: {
             ...prev.currencies,
             gold: prev.currencies.gold - cost.gold,
-            steelPlates: prev.currencies.steelPlates - cost.steelPlates,
+            gears: prev.currencies.gears - cost.gears,
           },
           wagon: {
             ...prev.wagon,
@@ -817,13 +891,13 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
 
       promoteCharacterStar: (id) => {
         const s = get();
+        if (id !== 'kasim' && !s.mercenaries[id]?.unlocked) return false;
         const curStar = s.starTiers[id] ?? 1;
+        const promoAllowed =
+          isHeroPromotionUnlocked(s.matchStats.highestUnlockedStage) || curStar > 1;
+        if (!promoAllowed) return false;
         const cost = computeHeroPromoteCost(curStar);
-        if (
-          cost.maxed ||
-          s.currencies.gears < cost.gears ||
-          s.currencies.trainingTomes < cost.tomes
-        ) {
+        if (cost.maxed || s.currencies.gears < cost.gears) {
           return false;
         }
         commit((prev) => ({
@@ -831,7 +905,6 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           currencies: {
             ...prev.currencies,
             gears: prev.currencies.gears - cost.gears,
-            trainingTomes: prev.currencies.trainingTomes - cost.tomes,
           },
           starTiers: {
             ...prev.starTiers,
@@ -1016,9 +1089,12 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
           Math.floor(baseReward.gold * Math.max(1.0, result.goldMult)) - baseReward.gold
         );
         const addedGold = extraGoldFromMult + Math.max(0, Math.floor(result.bonusGold));
-        const addedGears = Math.max(0, Math.floor(result.bonusGears));
-        const addedPlates = Math.max(0, Math.floor(result.bonusPlates));
-        const addedTomes = Math.max(0, Math.floor(result.bonusTomes));
+        const addedGears =
+          Math.max(0, Math.floor(result.bonusGears)) +
+          Math.max(0, Math.floor(result.bonusPlates)) +
+          Math.max(0, Math.floor(result.bonusTomes));
+        const addedPlates = 0;
+        const addedTomes = 0;
         const addedChest = result.bonusChestTier;
 
         commit((prev) => {
@@ -1032,8 +1108,8 @@ export function createArenaSaveStore(initialOverride?: ArenaSaveStateV3) {
               ...prev.currencies,
               gold: prev.currencies.gold + addedGold,
               gears: prev.currencies.gears + addedGears,
-              steelPlates: prev.currencies.steelPlates + addedPlates,
-              trainingTomes: prev.currencies.trainingTomes + addedTomes,
+              steelPlates: 0,
+              trainingTomes: 0,
               unopenedChests: nextChests,
             },
           };

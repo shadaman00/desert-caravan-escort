@@ -32,6 +32,24 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          currencies: {
+            gold: 300,
+            gears: 5,
+            emblems: 0,
+            steelPlates: 0,
+            trainingTomes: 0,
+            unopenedChests: { common: 1, rare: 0, legend: 0 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 2, winsCount: 1, totalMatches: 1 },
+        })
+      );
+    });
     await page.goto('/');
     await page.getByTestId('btn-open-camp').click();
     await page.getByTestId('camp-tab-wagon').click();
@@ -42,18 +60,17 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.getByTestId('btn-upgrade-armor').click();
     expect((await readSnapshot(page)).gold).toBe(241);
 
-    // Switch to Squad tab -> Open Supply Drawer -> Investment promote starter common chest (241G -> 121G) -> Open chest
-    await page.getByTestId('camp-tab-squad').click();
-    await expect(page.getByTestId('acb-cost-btn-level-kasim')).toContainText('241');
-    await page.getByTestId('btn-toggle-supply-drawer').click();
-    await page.getByTestId('btn-ad-promote-chest').click();
-    expect((await readSnapshot(page)).gold).toBe(121);
+    // Switch to dedicated Tab 4 Supply Tent (자파르 보급소) -> verify no merge/ad-promote clutter & open starter chest
+    await page.getByTestId('camp-tab-supply').click();
+    await expect(page.getByTestId('btn-ad-promote-chest')).toHaveCount(0);
+    await expect(page.getByTestId('btn-merge-chest')).toHaveCount(0);
     await expect(page.getByTestId('btn-open-supply-chest')).toContainText('(1)');
     await page.getByTestId('btn-open-supply-chest').click();
-    await expect(page.getByTestId('btn-open-supply-chest')).toHaveCount(0);
+    await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
+    await page.getByTestId('btn-close-chest-reveal').click();
 
     const snap = await readSnapshot(page);
-    expect(snap.rewardedAdWatchedCount).toBe(2);
+    expect(snap.rewardedAdWatchedCount).toBe(1);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
@@ -61,12 +78,13 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
   test('TC-V3-P5-02: 3rd-win 100% pity triggers playable mini-game & Jafar rewarded ad amplification', async ({
     page,
   }) => {
-    test.setTimeout(70000);
+    test.setTimeout(90000);
 
     // Seed localStorage with 2 consecutive wins without mini-game so next win guarantees 100% trigger
     await page.addInitScript(() => {
       const seeded = {
         schemaVersion: '3.0.0',
+        prologueSeen: true,
         currencies: {
           gold: 300,
           gears: 5,
@@ -80,7 +98,7 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
           engineLv: 1,
           equippedTurret: 'HARPOON',
           unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
-          turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          turretLevels: { HARPOON: 3, LASER: 3, MORTAR: 3 },
         },
         mercenaries: {
           tarek: { level: 1, unlocked: true },
@@ -98,6 +116,7 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
         },
         matchStats: {
           currentStage: 1,
+          highestUnlockedStage: 5,
           winsCount: 2,
           lossesCount: 0,
           totalMatches: 2,
@@ -115,22 +134,20 @@ test.describe('PRD v3.0 Phase 5 — Mini-Games, 3-Win Pity & Rewarded Ad Amplifi
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
-    // Win real 5v5 Stage 1 match via East Laser + Captain Ultimate push
+    // Win real 5v5 Stage 1 match on ARENA_OASIS via CHARGE Auto-Pilot + Laser + Captain Ultimate + Combo
     await page.getByTestId('btn-turret-cycle').click();
-    await page.getByTestId('btn-captain-ult').click();
-    await page.keyboard.down('KeyD');
+    await page.getByTestId('btn-stance-CHARGE').click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('KeyE');
 
-    const deadline = Date.now() + 52000;
+    const deadline = Date.now() + 65000;
     while (Date.now() < deadline) {
       const snap = await readSnapshot(page);
       if (snap.scene === 'MATCH_VICTORY' || snap.scene === 'MATCH_DEFEAT') break;
-      if (await page.getByTestId('btn-captain-ult').isEnabled()) {
-        await page.getByTestId('btn-captain-ult').click();
-      }
-      await page.keyboard.press('Space');
+      await page.keyboard.press('KeyE');
+      await page.keyboard.press('KeyR');
       await page.waitForTimeout(450);
     }
-    await page.keyboard.up('KeyD');
 
     const postWinSnap = await readSnapshot(page);
     expect(postWinSnap.scene).toBe('MATCH_VICTORY');

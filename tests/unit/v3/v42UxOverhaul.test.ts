@@ -65,12 +65,13 @@ describe('v4.2 UX/UI Overhaul, 9-Hero Roster (Bark), Radar Telemetry & Ult Focus
 
   it('migrates legacy v3 save data without bark and drops removed cargo/trophy fields', () => {
     const initial = createInitialArenaSaveStateV3();
-    expect(initial.mercenaries.bark.unlocked).toBe(true);
+    expect(initial.mercenaries.bark.unlocked).toBe(false);
     expect(initial.starTiers.bark).toBe(1);
     expect(initial.squadGear.bark.weaponRarity).toBe('COMMON');
 
     const legacyRaw = {
       ...initial,
+      matchStats: { ...initial.matchStats, highestUnlockedStage: 5 },
       mercenaries: {
         tarek: { level: 3, unlocked: true },
         sera: { level: 2, unlocked: true },

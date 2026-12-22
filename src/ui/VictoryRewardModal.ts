@@ -53,6 +53,7 @@ export class VictoryRewardModal {
   private readonly titleEl: HTMLElement;
   private readonly summaryEl: HTMLElement;
   private readonly rewardsEl: HTMLElement;
+  private readonly milestoneEl: HTMLElement;
   private readonly bonusNoteEl: HTMLElement;
   private readonly defeatDiagEl: HTMLElement;
   private readonly defeatDiagHeadlineEl: HTMLElement;
@@ -86,6 +87,11 @@ export class VictoryRewardModal {
     const rewards = document.createElement('p');
     rewards.className = 'arena-result-rewards';
     rewards.dataset.testid = 'match-result-rewards';
+
+    const milestone = document.createElement('div');
+    milestone.className = 'v6-result-milestone hidden';
+    milestone.dataset.testid = 'match-result-milestone';
+    this.milestoneEl = milestone;
 
     const bonusNote = document.createElement('p');
     bonusNote.className = 'arena-result-bonus-note hidden';
@@ -154,7 +160,7 @@ export class VictoryRewardModal {
     campBtn.type = 'button';
     campBtn.className = 'arena-primary-btn';
     campBtn.dataset.testid = 'btn-result-camp';
-    campBtn.textContent = '정비소 · 강화';
+    campBtn.textContent = '⛺ 야영지 정비';
 
     const rematchBtn = document.createElement('button');
     rematchBtn.type = 'button';
@@ -181,7 +187,7 @@ export class VictoryRewardModal {
     });
 
     navActions.append(campBtn, rematchBtn, titleBtn);
-    card.append(title, summary, rewards, bonusNote, mvpBriefing, defeatDiag, endingBanner, specialRow, navActions);
+    card.append(title, summary, rewards, milestone, bonusNote, mvpBriefing, defeatDiag, endingBanner, specialRow, navActions);
     overlay.appendChild(card);
     containerEl.appendChild(overlay);
 
@@ -229,16 +235,22 @@ export class VictoryRewardModal {
     if (state.baseReward) {
       const r = state.baseReward;
       const rewardParts: string[] = [];
-      if (state.totalGoldEarned > 0) rewardParts.push(`금화 +${state.totalGoldEarned}`);
-      if (state.totalGearsEarned > 0) rewardParts.push(`태엽 +${state.totalGearsEarned}`);
-      if (r.steelPlates > 0) rewardParts.push(`강철판 +${r.steelPlates}`);
-      if (r.trainingTomes > 0) rewardParts.push(`교본 +${r.trainingTomes}`);
+      if (state.totalGoldEarned > 0) rewardParts.push(`🪙 금화 +${state.totalGoldEarned.toLocaleString()}`);
+      if (state.totalGearsEarned > 0) rewardParts.push(`⚙ 고대 태엽 +${state.totalGearsEarned}`);
       if (r.chestTier) {
-        rewardParts.push(`${r.chestTier === 'rare' ? '희귀' : '일반'} 상자 +1`);
+        rewardParts.push(`🎁 ${r.chestTier === 'rare' ? '희귀' : '일반'} 상자 +1`);
       }
       this.rewardsEl.textContent = rewardParts.length > 0 ? `획득: ${rewardParts.join(' · ')}` : '';
+      const unlocks = r.milestoneUnlocks ?? [];
+      if (state.won && unlocks.length > 0) {
+        this.milestoneEl.classList.remove('hidden');
+        this.milestoneEl.textContent = `🎉 원정 복구 완료! ${unlocks.join(' · ')}`;
+      } else {
+        this.milestoneEl.classList.add('hidden');
+      }
     } else {
       this.rewardsEl.textContent = '';
+      this.milestoneEl.classList.add('hidden');
     }
 
     if (state.mvpBriefing?.headline) {

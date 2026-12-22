@@ -43,7 +43,7 @@ describe('10-Stage Enemy Wagon Scenario System (PRD Lv.1 - Lv.10)', () => {
 
     expect(totalEscorts).toBe(40);
     expect(getStageScenarioSpec(1).difficultyMult).toBeCloseTo(1.0, 2);
-    expect(getStageScenarioSpec(1).arenaMapId).toBe('ARENA_TEMPLE');
+    expect(getStageScenarioSpec(1).arenaMapId).toBe('ARENA_OASIS');
     expect(getStageScenarioSpec(2).arenaMapId).toBe('ARENA_CANYON');
     expect(getStageScenarioSpec(3).arenaMapId).toBe('ARENA_OASIS');
     expect(getStageScenarioSpec(10).difficultyMult).toBeCloseTo(11.6, 2);

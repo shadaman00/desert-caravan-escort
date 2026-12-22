@@ -119,7 +119,7 @@ export const ELEMENT_SYNERGY_PAIRS: readonly ElementSynergyPairSpec[] = [
     id: 'WIND_SUN',
     a: 'WIND',
     b: 'SUN',
-    name: '풍화 공명 (폭풍 ↔ 태양)',
+    name: '화염 돌풍 (폭풍 ↔ 태양)',
     effectA: '폭풍: 치명타 +15% · 공속 +12%',
     effectB: '태양: 포탑 연사속도 +18%',
     colorHex: '#fb923c',
@@ -128,7 +128,7 @@ export const ELEMENT_SYNERGY_PAIRS: readonly ElementSynergyPairSpec[] = [
     id: 'SUN_SAND',
     a: 'SUN',
     b: 'SAND',
-    name: '열토 결속 (태양 ↔ 모래)',
+    name: '태양 대지 (태양 ↔ 모래)',
     effectA: '태양: 궁극기 충전 +20% · ATK +10%',
     effectB: '모래: 피해감소 +15% · 마차 호위 강화',
     colorHex: '#f59e0b',
@@ -137,7 +137,7 @@ export const ELEMENT_SYNERGY_PAIRS: readonly ElementSynergyPairSpec[] = [
     id: 'SAND_STEEL',
     a: 'SAND',
     b: 'STEEL',
-    name: '사철 장갑 (모래 ↔ 강철)',
+    name: '모래 강철 (모래 ↔ 강철)',
     effectA: '모래: 최대 HP·보호막 +20%',
     effectB: '강철: 방어 관통 +25% · 사거리 +10%',
     colorHex: '#eab308',
@@ -146,7 +146,7 @@ export const ELEMENT_SYNERGY_PAIRS: readonly ElementSynergyPairSpec[] = [
     id: 'STEEL_OASIS',
     a: 'STEEL',
     b: 'OASIS',
-    name: '냉금 조율 (강철 ↔ 오아시스)',
+    name: '강철 오아시스 (강철 ↔ 오아시스)',
     effectA: '강철: ATK +15% · 치명타 피해 1.55x',
     effectB: '오아시스: 치유·결계 쿨타임 -15%',
     colorHex: '#38bdf8',
@@ -155,7 +155,7 @@ export const ELEMENT_SYNERGY_PAIRS: readonly ElementSynergyPairSpec[] = [
     id: 'OASIS_WIND',
     a: 'OASIS',
     b: 'WIND',
-    name: '수풍 조화 (오아시스 ↔ 폭풍)',
+    name: '물결 폭풍 (오아시스 ↔ 폭풍)',
     effectA: '오아시스: 보호막/둔화 지속 +25%',
     effectB: '폭풍: 스킬 반경 +20% · 스킬 피해 +20%',
     colorHex: '#2dd4bf',
@@ -880,7 +880,7 @@ export interface PairLinkSkillSpec {
 export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
   {
     id: 'WIND_SUN',
-    name: '[열풍 포격]',
+    name: '화염 돌풍',
     elementA: 'WIND',
     elementB: 'SUN',
     triggerRangePx: 240,
@@ -891,7 +891,7 @@ export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
   },
   {
     id: 'SUN_SAND',
-    name: '[용암 장벽]',
+    name: '태양 대지',
     elementA: 'SUN',
     elementB: 'SAND',
     triggerRangePx: 240,
@@ -902,7 +902,7 @@ export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
   },
   {
     id: 'SAND_STEEL',
-    name: '[철갑 강타]',
+    name: '모래 강철',
     elementA: 'SAND',
     elementB: 'STEEL',
     triggerRangePx: 240,
@@ -913,7 +913,7 @@ export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
   },
   {
     id: 'STEEL_OASIS',
-    name: '[철벽 수호]',
+    name: '강철 오아시스',
     elementA: 'STEEL',
     elementB: 'OASIS',
     triggerRangePx: 240,
@@ -924,7 +924,7 @@ export const PAIR_LINK_SKILL_SPECS: readonly PairLinkSkillSpec[] = [
   },
   {
     id: 'OASIS_WIND',
-    name: '[화력 증폭]',
+    name: '물결 폭풍',
     elementA: 'OASIS',
     elementB: 'WIND',
     triggerRangePx: 240,
@@ -947,12 +947,12 @@ export interface FormationComboSpec {
 
 export const FORMATION_COMBO_SPEC: FormationComboSpec = {
   id: 'SOLAR_WUXING_ARRAY',
-  name: '태양 오행진',
+  name: '원소 총공격',
   minElements: 3,
   durationSec: 5.0,
   allyAtkSpeedMult: 1.3,
   enemyDefReduction: 0.25,
-  desc: '5초간 전장 중앙에 오행 결계 전개 · 아군 전원 공격속도 +30% · 적군 방어력 -25%',
+  desc: '5초간 마차 주변 원소 결계 전개 · 아군 전원 공격속도 +30% · 적군 방어력 -25%',
 };
 
 export interface EnemyStageSynergySpec {
@@ -978,11 +978,11 @@ export interface EnemyStageSynergySpec {
 }
 
 export const ELEMENT_CORE_LABEL_MAP: Record<ElementType, string> = {
-  SUN: '화(火) 코어',
-  SAND: '토(土) 코어',
-  STEEL: '금(金) 코어',
-  OASIS: '수(水) 코어',
-  WIND: '풍(風) 코어',
+  SUN: '태양 코어',
+  SAND: '모래 코어',
+  STEEL: '강철 코어',
+  OASIS: '오아시스 코어',
+  WIND: '폭풍 코어',
 };
 
 export function getEnemyStageSynergySpec(
@@ -1172,3 +1172,134 @@ export function computeSquadRadarMetrics(
 
   return { atk, def, spd, sup, syn };
 }
+
+// =========================================================================
+// v6.0 Scenario Recovery, Comrade Rescue Milestones & Kasim Briefing SSOT
+// =========================================================================
+
+export interface ScenarioRecoveryMilestone {
+  readonly clearStage: number;
+  readonly requiredHighestUnlocked: number;
+  readonly shortBadge: string;
+  readonly title: string;
+  readonly rescuedHeroes: readonly SupportCharacterId[];
+  readonly unlockedTurrets: readonly WagonTurretType[];
+  readonly unlockSupplyTent?: boolean;
+  readonly unlockPromotion?: boolean;
+  readonly rewardLabels: readonly string[];
+}
+
+export const SCENARIO_RECOVERY_MILESTONES: readonly ScenarioRecoveryMilestone[] = [
+  {
+    clearStage: 1,
+    requiredHighestUnlocked: 2,
+    shortBadge: '+하룬·보급소',
+    title: '제1관문 돌파 보상',
+    rescuedHeroes: ['harun'],
+    unlockedTurrets: [],
+    unlockSupplyTent: true,
+    rewardLabels: ['⛰ 하룬 구출 합류', '⛺ 자파르 보급소 개방'],
+  },
+  {
+    clearStage: 2,
+    requiredHighestUnlocked: 3,
+    shortBadge: '+박격포·바르크',
+    title: '제2관문 돌파 보상',
+    rescuedHeroes: ['bark'],
+    unlockedTurrets: ['MORTAR'],
+    rewardLabels: ['⛰ 화염 박격포 복구', '⚔ 바르크 구출 합류'],
+  },
+  {
+    clearStage: 3,
+    requiredHighestUnlocked: 4,
+    shortBadge: '+아지즈·승급',
+    title: '제3관문 돌파 보상',
+    rescuedHeroes: ['aziz'],
+    unlockedTurrets: [],
+    unlockPromotion: true,
+    rewardLabels: ['💧 아지즈 구출 합류', '★ 대원 승급 개방'],
+  },
+  {
+    clearStage: 4,
+    requiredHighestUnlocked: 5,
+    shortBadge: '+레이저·나디아',
+    title: '제4관문 돌파 보상',
+    rescuedHeroes: ['nadia'],
+    unlockedTurrets: ['LASER'],
+    rewardLabels: ['☀ 열선 레이저 복구', '🌪 나디아 구출 합류'],
+  },
+];
+
+export function getGateMilestonePreview(stage: number): ScenarioRecoveryMilestone | null {
+  const s = Math.max(1, Math.floor(stage));
+  return SCENARIO_RECOVERY_MILESTONES.find((m) => m.clearStage === s) ?? null;
+}
+
+export function getMercenaryUnlockGate(charId: SupportCharacterId): number {
+  for (const m of SCENARIO_RECOVERY_MILESTONES) {
+    if (m.rescuedHeroes.includes(charId)) return m.clearStage;
+  }
+  return 0;
+}
+
+export function getTurretUnlockGate(turret: WagonTurretType): number {
+  for (const m of SCENARIO_RECOVERY_MILESTONES) {
+    if (m.unlockedTurrets.includes(turret)) return m.clearStage;
+  }
+  return 0;
+}
+
+export function isSupplyTentUnlocked(highestUnlockedStage: number): boolean {
+  return Math.max(1, Math.floor(highestUnlockedStage)) >= 2;
+}
+
+export function isHeroPromotionUnlocked(highestUnlockedStage: number): boolean {
+  return Math.max(1, Math.floor(highestUnlockedStage)) >= 4;
+}
+
+export function getNewlyUnlockedMilestoneLabels(
+  prevHighestUnlocked: number,
+  nextHighestUnlocked: number
+): string[] {
+  const labels: string[] = [];
+  for (const m of SCENARIO_RECOVERY_MILESTONES) {
+    if (prevHighestUnlocked < m.requiredHighestUnlocked && nextHighestUnlocked >= m.requiredHighestUnlocked) {
+      labels.push(...m.rewardLabels);
+    }
+  }
+  return labels;
+}
+
+export function getKasimCampBriefing(
+  stage: number,
+  activeSquadIds: readonly SupportCharacterId[],
+  equippedTurret: WagonTurretType
+): string {
+  const s = Math.max(1, Math.min(FINAL_CAMPAIGN_STAGE, Math.floor(stage)));
+  const scout = getStageEnemyScout(s);
+  const weakEl = scout.weakElements[0] ?? 'WIND';
+  const weakMeta = ELEMENT_META[weakEl];
+  const coreNames = scout.coreElements
+    .map((el) => `${ELEMENT_META[el].icon}${ELEMENT_META[el].name}`)
+    .join('+');
+
+  const hasCounterHero = activeSquadIds.some((id) =>
+    scout.weakElements.includes(CHARACTER_ELEMENT_MAP[id])
+  );
+  const turretEl = TURRET_ELEMENT_MAP[equippedTurret];
+  const hasCounterTurret = scout.weakElements.includes(turretEl);
+
+  if (hasCounterHero && hasCounterTurret) {
+    return `제${s}관문 [${coreNames}] 마차 대비 완료! 약점(${weakMeta.icon}${weakMeta.name} +38%) 준비 끝, 출격하세요.`;
+  }
+  if (hasCounterHero) {
+    return `제${s}관문 [${coreNames}] 적 출현! ${weakMeta.icon}${weakMeta.name} 대원 배치됨 · 포탑을 점검해보세요.`;
+  }
+  return `제${s}관문 [${coreNames}] 마차 출현! 약점인 ${weakMeta.icon}${weakMeta.name}(+38%) 대원을 호위 진형에 넣어보세요.`;
+}
+
+export const ACT_TITLE_MAP: Record<EnemyScenarioAct, string> = {
+  ACT1: '1부 각성의 사막',
+  ACT2: '2부 열사의 격돌',
+  ACT3: '3부 오행의 심판',
+};

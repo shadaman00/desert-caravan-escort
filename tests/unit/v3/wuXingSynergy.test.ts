@@ -146,7 +146,12 @@ describe('Desert Wu Xing 5-Element Roster & Synergy System (v3.1 Sprint S1)', ()
     expect(safeMigrated.squadGear.nadia.weaponRarity).toBe('COMMON');
     expect(safeMigrated.starTiers.aziz).toBe(1);
 
-    const store = createArenaSaveStore();
+    const initStoreState = createInitialArenaSaveStateV3();
+    initStoreState.matchStats.highestUnlockedStage = 5;
+    for (const m of ALL_MERCENARY_ORDER) {
+      initStoreState.mercenaries[m].unlocked = true;
+    }
+    const store = createArenaSaveStore(initStoreState);
     expect(ALL_MERCENARY_ORDER).toHaveLength(8);
     expect(CHARACTER_ELEMENT_MAP.harun).toBe('SAND');
     expect(CHARACTER_ELEMENT_MAP.nadia).toBe('WIND');

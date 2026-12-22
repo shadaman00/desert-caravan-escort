@@ -308,8 +308,13 @@ export class GameEngine {
         },
         onSelectStage: (stage) => {
           this.saveStore.getState().setStageTier(stage);
+          this.saveStore.getState().setSelectedMapId('AUTO');
           this.syncActiveMapFromSelection();
           this.audioManager.playSfx('sfx_manual_lockon');
+        },
+        onMarkPrologueSeen: () => {
+          this.saveStore.getState().markPrologueSeen();
+          this.syncHudSnapshot();
         },
         onCycleTurret: () => this.input.bufferAction('TURRET_CYCLE'),
         onEquipTurret: (turret) => this.equipTurretType(turret),
@@ -1563,11 +1568,11 @@ export class GameEngine {
           .map((el) => ELEMENT_META[el].name)
           .join('·');
         const detailText = !hasCounterStrategy
-          ? `적 마차 [${coreLabels}] 코어 방어력이 높았습니다 · 오행도 '상극 보기'에서 유리한 상극 속성을 탐색해 보세요.`
-          : '5원소 완전 상생(5/5)이 비어 있어 효율이 저하되었습니다 · 편성에서 5속성 균형을 맞춰 보세요.';
+          ? `적 마차 [${coreLabels}] 코어 방어력이 높았습니다 · 야영지 호위 진형에서 약점(+38%) 원소를 맞춰 보세요.`
+          : '5원소 협동(5/5)이 비어 있어 효율이 낮아졌습니다 · 호위 진형에서 5가지 원소를 채워 보세요.';
         defeatDiagnosis = {
           tier: 'STRATEGY_MISSING',
-          headline: '1차 단서: 오행 상생·상극 조합 탐색',
+          headline: '1차 단서: 원소 협동 · 약점 공략 확인',
           detail: detailText,
         };
       } else {
@@ -1577,8 +1582,8 @@ export class GameEngine {
         );
         defeatDiagnosis = {
           tier: 'POWER_GAP',
-          headline: '2차 진단: 전략 충족 · 기본 스펙 부족',
-          detail: `상생 조합 완벽! 적 마차 잔여 HP ${enemyRemainPct}% — 장갑/포탑 강화 시 클리어 유력`,
+          headline: '2차 진단: 전략 충족 · 마차/대원 강화 필요',
+          detail: `협동 조합 완료! 적 마차 잔여 HP ${enemyRemainPct}% — 마차 수리·대원 훈련 후 재도전하세요.`,
         };
       }
     }

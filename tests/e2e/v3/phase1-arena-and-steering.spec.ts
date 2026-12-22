@@ -45,6 +45,23 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
       }
     });
 
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5, winsCount: 0, totalMatches: 0 },
+        })
+      );
+    });
     await page.goto('/');
 
     // Main Lobby visible initially; battle-only floating HUD & pause hidden
@@ -69,7 +86,7 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     await page.waitForTimeout(300);
     const snap = await readDebugSnapshot(page);
     expect(snap.scene).toBe('MATCH');
-    expect(snap.mapId).toBe('ARENA_TEMPLE');
+    expect(snap.mapId).toBe('ARENA_OASIS');
     expect(snap.loadedAssetsCount).toBe(25);
 
     // Verify canvas renders non-blank pixels
@@ -94,6 +111,23 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
   test('TC-V3-P1-02: 360 WASD steering, wagon dash, turret cycle, captain ultimate & pause controls', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5, winsCount: 0, totalMatches: 0 },
+        })
+      );
+    });
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
@@ -149,10 +183,20 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
   test('TC-V3-P1-03: Virtual joystick drag steering & map theme switching across all 3 arenas', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          matchStats: { currentStage: 1, highestUnlockedStage: 10 },
+        })
+      );
+    });
     await page.goto('/');
 
-    // Select 붉은 협곡 from Title and start match
-    await page.getByTestId('btn-map-ARENA_CANYON').click();
+    // Select Gate 2 (붉은 협곡) on 10-gate expedition trail and start match
+    await page.getByTestId('btn-stage-2').click();
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('hud-map-badge')).toContainText('붉은 협곡');
 
@@ -177,11 +221,11 @@ test.describe('PRD v3.0 Phase 1 — Fixed Arena Layout & 360 Steering', () => {
     expect(joyMovedSnap.playerX).toBeGreaterThan(initialSnap.playerX + 20);
     expect(joyMovedSnap.playerY).toBeGreaterThan(initialSnap.playerY + 10);
 
-    // Return to Title and switch to 모래폭풍 신전
+    // Return to Title and select Gate 5 (모래폭풍 신전)
     await page.getByTestId('btn-pause').click();
     await page.getByTestId('btn-quit-to-title').click();
     await expect(page.getByTestId('title-overlay')).toBeVisible();
-    await page.getByTestId('btn-map-ARENA_TEMPLE').click();
+    await page.getByTestId('btn-stage-5').click();
     await page.getByTestId('btn-start-match').click();
     await expect(page.getByTestId('hud-map-badge')).toContainText('모래폭풍 신전');
     expect((await readDebugSnapshot(page)).mapId).toBe('ARENA_TEMPLE');

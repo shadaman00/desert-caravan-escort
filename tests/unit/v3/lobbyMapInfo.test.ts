@@ -22,9 +22,9 @@ describe('Lobby 3-Map Summary Metadata & Stage Map SSOT Resolution', () => {
       expect(spec.recommendedTurretHint.length).toBeGreaterThan(4);
     }
 
-    expect(ARENA_MAP_SPECS.ARENA_OASIS.stageRangeLabel).toBe('Lv.3 · 6 · 7');
+    expect(ARENA_MAP_SPECS.ARENA_OASIS.stageRangeLabel).toBe('Lv.1 · 3 · 6 · 7');
     expect(ARENA_MAP_SPECS.ARENA_CANYON.stageRangeLabel).toBe('Lv.2 · 4 · 8');
-    expect(ARENA_MAP_SPECS.ARENA_TEMPLE.stageRangeLabel).toBe('Lv.1 · 5 · 9 · 10');
+    expect(ARENA_MAP_SPECS.ARENA_TEMPLE.stageRangeLabel).toBe('Lv.5 · 9 · 10');
   });
 
   it('resolves AUTO mode identically to STAGE_ARENA_MAP_ORDER for Stages 1-10 and honors explicit overrides', () => {

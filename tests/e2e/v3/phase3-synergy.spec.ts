@@ -34,7 +34,7 @@ test.describe('PRD v3.0 Phase 3 — 5-Way Cyclic Synergy & VFX', () => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
 
     await expect(page.getByTestId('hud-wuxing-mini-badge')).toContainText('☀5/5');
@@ -58,7 +58,7 @@ test.describe('PRD v3.0 Phase 3 — 5-Way Cyclic Synergy & VFX', () => {
   test('TC-V3-P3-02: Live 5v5 clash triggers multiple cyclic synergy beams & HUD updates without errors', async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
 
     // Advance East into clash so Tarek, Lili, Zara, Sera interact & trigger cyclic synergy links

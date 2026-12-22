@@ -31,6 +31,23 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5, winsCount: 0, totalMatches: 0 },
+        })
+      );
+    });
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
@@ -108,34 +125,25 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
 
-    // Consolidated Lobby: single camp entry (no btn-open-formation / btn-lobby-edit-formation / btn-scout-to-formation duplicates) + 3-map guide trigger
-    await expect(page.getByTestId('btn-open-formation')).toHaveCount(0);
-    await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
-    await expect(page.getByTestId('btn-scout-to-formation')).toHaveCount(0);
+    // Consolidated Lobby: 10-gate trail, single camp entry, no manual map guide clutter
+    await expect(page.getByTestId('lobby-stage-selector')).toBeVisible();
+    await expect(page.getByTestId('btn-open-map-guide')).toHaveCount(0);
     await expect(page.getByTestId('btn-start-match')).toBeVisible();
     await expect(page.getByTestId('btn-open-camp')).toBeVisible();
     await expect(page.getByTestId('camp-supply-badge')).toBeVisible();
-    await expect(page.getByTestId('btn-open-map-guide')).toBeVisible();
 
-    // Direct entry via hero strip or camp button opens Tab 1 (FORMATION) without Tab 4 (SYNERGY)
+    // Open 4-tab Camp -> Tab 1 Formation Diagram (no CAD pentagon / radar clutter)
     await page.getByTestId('btn-open-camp').click();
-    await expect(page.getByTestId('camp-tab-synergy')).toHaveCount(0);
     await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
-
-    // Step 1: 1-line wheel resonance summary + 5-Axis Radar Chart + Compact Active Pair Strip
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('오행 5/5');
-    await expect(page.getByTestId('camp-squad-radar')).toBeVisible();
+    await expect(page.getByTestId('camp-formation-diagram')).toBeVisible();
+    await expect(page.getByTestId('camp-wuxing-wheel')).toHaveCount(0);
+    await expect(page.getByTestId('camp-squad-radar')).toHaveCount(0);
+    await expect(page.getByTestId('camp-wheel-summary')).toContainText('협동 5/5');
     await expect(page.getByTestId('camp-active-pair-strip')).toBeVisible();
 
-    // Clicking STEEL Pentagon node updates summary cleanly
-    const campWheel = page.getByTestId('camp-wuxing-wheel');
-    await campWheel.getByTestId('wuxing-node-STEEL').click();
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('강철');
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('+38%');
-
-    // Close camp & check Migrated Wu Xing Codex in Lobby Game Manual (Tab 3)
+    // Close camp & check Migrated Codex in Lobby Game Manual (Tab 3)
     await page.getByTestId('btn-camp-close').click();
     await page.getByTestId('btn-open-manual').click();
     await page.getByTestId('manual-tab-strategy').click();
@@ -206,20 +214,10 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
       return body ? body.scrollHeight - body.clientHeight : 999;
     });
     expect(formationScrollOverflow).toBeLessThanOrEqual(2);
+    await expect(page.getByTestId('camp-formation-diagram')).toBeVisible();
+    await expect(page.getByTestId('camp-waiting-roster')).toBeVisible();
 
-    // Discovery UI: spoiler counter badges remain removed; players deduce counters via Wu Xing wheel
-    const campWheel = page.getByTestId('camp-wuxing-wheel');
-    await campWheel.getByTestId('wuxing-node-OASIS').click();
-    await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
-    await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('오아시스');
-
-    await campWheel.getByTestId('wuxing-node-STEEL').click();
-    await expect(page.getByTestId('camp-wheel-summary')).toContainText('강철');
-    await expect(page.getByTestId('camp-hero-counter-badge')).toHaveCount(0);
-    await expect(page.getByTestId('camp-drawer-counter-badge')).toHaveCount(0);
-
-    // Tab 2 (SQUAD): 3-Zone Command Deck, deployed heroes pinned first with data-deployed="true", zero vertical/horizontal overflow
+    // Tab 3 (SQUAD): Pure hero training, deployed heroes pinned first with data-deployed="true"
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
     await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
@@ -237,7 +235,7 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
     });
     expect(squadScrollOverflow).toBeLessThanOrEqual(2);
 
-    // Tab 3 (WAGON): Discovery UI (no recommended-turret spoiler ribbon), 3-pin interactive cockpit, zero vertical scroll
+    // Tab 2 (WAGON): 3-pin interactive cockpit, zero vertical scroll
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('btn-ad-discount')).toBeVisible();
     await expect(page.getByTestId('wagon-recommended-turret')).toHaveCount(0);
@@ -249,6 +247,10 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
       return body ? body.scrollHeight - body.clientHeight : 999;
     });
     expect(wagonScrollOverflow).toBeLessThanOrEqual(2);
+
+    // Tab 4 (SUPPLY): Jafar's oasis supply tent
+    await page.getByTestId('camp-tab-supply').click();
+    await expect(page.getByTestId('camp-supply-tent')).toBeVisible();
 
     expect(pageErrors).toEqual([]);
     await context.close();
@@ -273,7 +275,7 @@ test.describe('PRD v3.5 — Tactical Auto-Pilot HUD, 3-Tier Codex & Fullscreen M
         if (msg.type() === 'error') consoleErrors.push(msg.text());
       });
 
-      await page.goto('/');
+      await page.goto('/?skipPrologue=1');
       await page.getByTestId('btn-start-match').click();
       await page.waitForTimeout(250);
 

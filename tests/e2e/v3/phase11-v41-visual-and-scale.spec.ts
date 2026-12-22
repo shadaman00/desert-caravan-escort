@@ -60,41 +60,26 @@ test.describe('v4.1 — 40x40 Unified Scale, 2.5D Props, Additive VFX & Mobile R
     });
 
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
 
-    // Start Stage 1 (ARENA_TEMPLE by auto) -> verify core visual & scale metrics
+    // Start Gate 1 (ARENA_OASIS bright desert!) -> verify core visual & scale metrics
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(2200);
-
-    const templeSnap = await readV41Snapshot(page);
-    expect(templeSnap.scene).toBe('MATCH');
-    expect(templeSnap.loadedAssetsCount).toBe(25);
-    expect(templeSnap.entityScale).toBe(1.0);
-    expect(templeSnap.activeTracks).toBeGreaterThan(0);
-    expect(await sampleCenterCanvasPixels(page)).toBeGreaterThan(200);
-
-    await page.screenshot({ path: `${SCRATCH_DIR}/v41_temple_1280x720.png` });
-
-    // Return to lobby -> switch to ARENA_OASIS -> start battle (verifies 2.5D Palm Cluster + rounded Water Stream)
-    await page.getByTestId('btn-pause').click();
-    await page.getByTestId('btn-quit-to-title').click();
-    await page.getByTestId('btn-map-ARENA_OASIS').click();
-    await page.getByTestId('btn-start-match').click();
-    await page.waitForTimeout(2400);
 
     const oasisSnap = await readV41Snapshot(page);
     expect(oasisSnap.scene).toBe('MATCH');
     expect(oasisSnap.mapId).toBe('ARENA_OASIS');
+    expect(oasisSnap.loadedAssetsCount).toBe(25);
     expect(oasisSnap.entityScale).toBe(1.0);
     expect(oasisSnap.activeTracks).toBeGreaterThan(0);
     expect(await sampleCenterCanvasPixels(page)).toBeGreaterThan(200);
 
-    await page.screenshot({ path: `${SCRATCH_DIR}/v41_oasis_1280x720.png` });
+    await page.screenshot({ path: `${SCRATCH_DIR}/v60_oasis_1280x720.png` });
 
-    // Return to lobby -> switch to ARENA_CANYON -> start battle (verifies 2.5D Canyon Rock + Quicksand Vortex)
+    // Return to lobby -> select Gate 2 (ARENA_CANYON) -> start battle
     await page.getByTestId('btn-pause').click();
     await page.getByTestId('btn-quit-to-title').click();
-    await page.getByTestId('btn-map-ARENA_CANYON').click();
+    await page.getByTestId('btn-stage-2').click();
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(2400);
 
@@ -105,7 +90,23 @@ test.describe('v4.1 — 40x40 Unified Scale, 2.5D Props, Additive VFX & Mobile R
     expect(canyonSnap.activeTracks).toBeGreaterThan(0);
     expect(await sampleCenterCanvasPixels(page)).toBeGreaterThan(200);
 
-    await page.screenshot({ path: `${SCRATCH_DIR}/v41_canyon_1280x720.png` });
+    await page.screenshot({ path: `${SCRATCH_DIR}/v60_canyon_1280x720.png` });
+
+    // Return to lobby -> select Gate 5 (ARENA_TEMPLE warm golden sandstone) -> start battle
+    await page.getByTestId('btn-pause').click();
+    await page.getByTestId('btn-quit-to-title').click();
+    await page.getByTestId('btn-stage-5').click();
+    await page.getByTestId('btn-start-match').click();
+    await page.waitForTimeout(2400);
+
+    const templeSnap = await readV41Snapshot(page);
+    expect(templeSnap.scene).toBe('MATCH');
+    expect(templeSnap.mapId).toBe('ARENA_TEMPLE');
+    expect(templeSnap.entityScale).toBe(1.0);
+    expect(templeSnap.activeTracks).toBeGreaterThan(0);
+    expect(await sampleCenterCanvasPixels(page)).toBeGreaterThan(200);
+
+    await page.screenshot({ path: `${SCRATCH_DIR}/v60_temple_1280x720.png` });
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
@@ -123,7 +124,7 @@ test.describe('v4.1 — 40x40 Unified Scale, 2.5D Props, Additive VFX & Mobile R
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(2200);
 

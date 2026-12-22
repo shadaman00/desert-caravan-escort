@@ -32,11 +32,38 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
+    await page.addInitScript(() => {
+      if (!window.localStorage.getItem('sandwalker_arena_save_v3')) {
+        window.localStorage.setItem(
+          'sandwalker_arena_save_v3',
+          JSON.stringify({
+            schemaVersion: '3.0.0',
+            prologueSeen: true,
+            currencies: {
+              gold: 300,
+              gears: 5,
+              emblems: 0,
+              steelPlates: 0,
+              trainingTomes: 0,
+              unopenedChests: { common: 1, rare: 0, legend: 0 },
+            },
+            wagon: {
+              armorLv: 1,
+              engineLv: 1,
+              equippedTurret: 'HARPOON',
+              unlockedTurrets: ['HARPOON', 'MORTAR', 'LASER'],
+              turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+            },
+            matchStats: { currentStage: 1, highestUnlockedStage: 5, winsCount: 3, totalMatches: 3 },
+          })
+        );
+      }
+    });
     await page.goto('/');
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
 
-    // 1. Switch to Wagon Tab -> Direct-touch 3-pin cockpit: switch turret via turret pin, upgrade Armor via armor pin
+    // 1. Switch to Wagon Tab (2. 마차 수리) -> switch turret & upgrade Armor
     await page.getByTestId('camp-tab-wagon').click();
     await expect(page.getByTestId('camp-wagon-preview')).toBeVisible();
     await expect(page.getByTestId('camp-wagon-preview')).toHaveAttribute('data-equipped-turret', 'HARPOON');
@@ -48,7 +75,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-upgrade-armor').click();
     expect((await readSnapshot(page)).gold).toBe(215);
 
-    // 2. Switch to Squad Tab -> Select Tarek in left textless portrait rail -> Level up & Promote via ActionCostButton + open chest in conditional Supply Drawer
+    // 2. Switch to Squad Tab (3. 대원 훈련) -> Select Tarek -> Level up & Promote (single currency gears)
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('camp-hero-detail-panel')).toBeVisible();
     await page.getByTestId('camp-hero-tarek').click();
@@ -59,19 +86,18 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await page.getByTestId('btn-promote-tarek').click();
     await expect(page.getByTestId('hero-star-tarek')).toContainText('★★');
 
-    await page.getByTestId('btn-toggle-supply-drawer').click();
-    await expect(page.getByTestId('camp-supply-drawer')).toBeVisible();
+    // 3. Switch to Supply Tab (4. 자파르 보급소) -> Open starter chest & verify reveal
+    await page.getByTestId('camp-tab-supply').click();
+    await expect(page.getByTestId('camp-supply-tent')).toBeVisible();
     await page.getByTestId('btn-open-supply-chest').click();
     await expect(page.getByTestId('camp-chest-reveal')).toBeVisible();
-    await expect(page.getByTestId('btn-open-supply-chest')).toHaveCount(0);
+    await page.getByTestId('btn-close-chest-reveal').click();
 
-    // 3. Switch immediately to Formation Tab (scoped reveal must NOT block header tabs) -> verify radar chart & clean layout
+    // 4. Switch to Formation Tab (1. 호위 진형) -> verify Sandwalker escort diagram
     await page.getByTestId('camp-tab-formation').click();
-    await expect(page.locator('[data-testid^="btn-preset-"]')).toHaveCount(0);
-    await expect(page.getByTestId('camp-active-synergy-strip')).toHaveCount(0);
-    await expect(page.getByTestId('camp-squad-radar')).toBeVisible();
+    await expect(page.getByTestId('camp-formation-diagram')).toBeVisible();
 
-    // Verify migrated Wu Xing Codex in Lobby Game Manual (Tab 3)
+    // Verify migrated Codex in Lobby Game Manual (Tab 3)
     await page.getByTestId('btn-camp-close').click();
     await page.getByTestId('btn-open-manual').click();
     await page.getByTestId('manual-tab-strategy').click();
@@ -79,7 +105,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
     await expect(page.getByTestId('codex-tier-IRON_ESCORT')).toContainText('Tier 1');
     await page.getByTestId('btn-close-manual').click();
 
-    // 4. Reload browser page and verify persistence
+    // 5. Reload browser page and verify persistence
     await page.reload();
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
@@ -98,7 +124,7 @@ test.describe('PRD v3.0 Phase 4 — Camp Upgrade Economy, Synergy Codex & Persis
   test('TC-V3-P4-02: Departing from Camp applies upgraded Wagon Armor HP (1600) directly in battle', async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-open-camp').click();
     await page.getByTestId('camp-tab-wagon').click();
     await page.getByTestId('btn-upgrade-armor').click();

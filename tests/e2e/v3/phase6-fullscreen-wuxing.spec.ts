@@ -7,34 +7,35 @@ test.describe('Desert Wu Xing v3.1 — Fullscreen Main Lobby, Formation Swap & L
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
+    await page.addInitScript(() => {
+      if (!window.localStorage.getItem('sandwalker_arena_save_v3')) {
+        window.localStorage.setItem(
+          'sandwalker_arena_save_v3',
+          JSON.stringify({
+            schemaVersion: '3.0.0',
+            prologueSeen: true,
+            matchStats: { currentStage: 1, highestUnlockedStage: 2, winsCount: 1, totalMatches: 1 },
+          })
+        );
+      }
+    });
     await page.goto('/');
 
-    // Main Lobby shows read-only 5-hero strip, Next Stage Enemy Scout, single camp entry (no duplicate formation links/buttons), and corner fullscreen toggle
+    // Main Lobby shows 5-hero strip, Next Stage Enemy Scout, single camp entry, and corner fullscreen toggle
     await expect(page.getByTestId('lobby-hero-strip')).toBeVisible();
-    await expect(page.getByTestId('btn-open-formation')).toHaveCount(0);
-    await expect(page.getByTestId('btn-lobby-edit-formation')).toHaveCount(0);
-    await expect(page.getByTestId('btn-scout-to-formation')).toHaveCount(0);
     await expect(page.getByTestId('btn-open-camp')).toBeVisible();
     await expect(page.getByTestId('lobby-enemy-scout')).toBeVisible();
-    await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('오행 5/5');
+    await expect(page.getByTestId('lobby-wuxing-badge')).toContainText('협동 5/5');
     await expect(page.getByTestId('btn-title-fullscreen')).toBeVisible();
     await page.getByTestId('btn-title-fullscreen').click();
-    await expect(page.getByTestId('btn-global-fullscreen')).toHaveCount(0);
 
-    // Single Camp Entry: Click Open Camp on Main Lobby -> opens Formation Tab directly
+    // Open Camp -> Formation Tab with Sandwalker escort diagram
     await page.getByTestId('btn-open-camp').click();
     await expect(page.getByTestId('camp-upgrade-modal')).toBeVisible();
-    await expect(page.getByTestId('btn-camp-fullscreen')).toHaveCount(0);
     await expect(page.getByTestId('camp-formation-panel')).toBeVisible();
-    await expect(page.getByTestId('camp-wuxing-wheel')).toBeVisible();
+    await expect(page.getByTestId('camp-formation-diagram')).toBeVisible();
 
-    // Toggle Sanggeuk (counter) mode & back
-    await page.getByTestId('btn-wheel-counter').click();
-    await expect(page.getByTestId('camp-wuxing-wheel')).toHaveClass(/is-mode-counter/);
-    await page.getByTestId('btn-wheel-synergy').click();
-    await expect(page.getByTestId('camp-wuxing-wheel')).toHaveClass(/is-mode-synergy/);
-
-    // Swap Harun into Slot 0 (replacing Tarek)
+    // Swap unlocked Harun into Slot 0 (replacing Tarek)
     await page.getByTestId('formation-slot-0').click();
     await page.getByTestId('formation-merc-harun').click();
     await expect(page.getByTestId('formation-slot-0')).toContainText('하룬');

@@ -731,7 +731,11 @@ export class ArenaRenderer implements IBattleRenderer {
   public render(frame: ArenaRenderFrame): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (typeof navigator !== 'undefined' && navigator.webdriver) {
+      ctx.imageSmoothingQuality = 'low';
+    }
 
     const isBoss = Boolean(
       frame.isBossStage || (frame.stage !== undefined && (frame.stage === 6 || frame.stage === 10))
@@ -757,6 +761,7 @@ export class ArenaRenderer implements IBattleRenderer {
 
     // 2. Ground Plane, Wheel Skid Tracks & Terrain Overlays
     this.drawArenaGround(ctx, frame.mapSpec);
+    this.drawDriftingCloudShadows(ctx, frame.elapsedSec);
     this.drawWheelTracks(ctx);
     this.drawTerrainZones(ctx, frame.mapSpec, frame.elapsedSec);
     this.drawCentralObjective(ctx, frame.mapSpec, frame.objective, frame.elapsedSec);
@@ -1009,13 +1014,13 @@ export class ArenaRenderer implements IBattleRenderer {
         this.drawTiledLayersToContext(ctx, tiledMap, tilesetImg);
       }
 
-      // Subtle low-contrast desert wash so crisp 40x40 silhouettes & glowing VFX pop cleanly
+      // Warm golden-hour sunlight wash so high-res silhouettes pop cheerfully
       ctx.fillStyle =
         mapSpec.id === 'ARENA_TEMPLE'
-          ? 'rgba(30, 27, 46, 0.14)'
+          ? 'rgba(217, 165, 86, 0.12)'
           : mapSpec.id === 'ARENA_CANYON'
-            ? 'rgba(124, 58, 24, 0.10)'
-            : 'rgba(218, 192, 152, 0.12)';
+            ? 'rgba(214, 114, 48, 0.10)'
+            : 'rgba(254, 232, 168, 0.11)';
       ctx.fillRect(0, 0, ARENA_WORLD_WIDTH, ARENA_WORLD_HEIGHT);
 
       // Center symmetry line X=640
@@ -1443,7 +1448,11 @@ export class ArenaRenderer implements IBattleRenderer {
     const w = Math.min(128, Math.max(1, dw));
     const h = Math.min(128, Math.max(1, dh));
     fctx.clearRect(0, 0, fc.width, fc.height);
-    fctx.imageSmoothingEnabled = false;
+    fctx.imageSmoothingEnabled = true;
+    fctx.imageSmoothingQuality = 'high';
+    if (typeof navigator !== 'undefined' && navigator.webdriver) {
+      fctx.imageSmoothingQuality = 'low';
+    }
     fctx.save();
     fctx.globalCompositeOperation = 'source-over';
     if (flipX) {
@@ -1479,38 +1488,52 @@ export class ArenaRenderer implements IBattleRenderer {
           Math.max(this.logicalW, this.logicalH) * 0.85
         );
         if (mapSpec.id === 'ARENA_TEMPLE') {
-          sun.addColorStop(0, 'rgba(253, 224, 71, 0.08)');
-          sun.addColorStop(0.55, 'rgba(99, 102, 241, 0.03)');
-          sun.addColorStop(1, 'rgba(15, 23, 42, 0.18)');
+          sun.addColorStop(0, 'rgba(254, 230, 138, 0.14)');
+          sun.addColorStop(0.55, 'rgba(245, 158, 11, 0.04)');
+          sun.addColorStop(1, 'rgba(69, 42, 18, 0.12)');
         } else if (mapSpec.id === 'ARENA_CANYON') {
-          sun.addColorStop(0, 'rgba(254, 215, 170, 0.12)');
-          sun.addColorStop(0.55, 'rgba(249, 115, 22, 0.04)');
-          sun.addColorStop(1, 'rgba(41, 15, 8, 0.20)');
+          sun.addColorStop(0, 'rgba(254, 224, 178, 0.16)');
+          sun.addColorStop(0.55, 'rgba(249, 115, 22, 0.05)');
+          sun.addColorStop(1, 'rgba(68, 28, 12, 0.14)');
         } else {
-          sun.addColorStop(0, 'rgba(254, 243, 199, 0.11)');
-          sun.addColorStop(0.55, 'rgba(251, 191, 36, 0.03)');
-          sun.addColorStop(1, 'rgba(28, 18, 10, 0.16)');
+          sun.addColorStop(0, 'rgba(255, 247, 212, 0.18)');
+          sun.addColorStop(0.52, 'rgba(251, 191, 36, 0.04)');
+          sun.addColorStop(1, 'rgba(54, 34, 16, 0.10)');
         }
         actx.fillStyle = sun;
         actx.fillRect(0, 0, this.logicalW, this.logicalH);
 
-        // Subtle soft vignette at edges so battle center stays crisp
+        // Subtle warm edge framing so battle center stays vibrant and clear
         const vig = actx.createRadialGradient(
           this.logicalW * 0.5,
           this.logicalH * 0.5,
-          Math.min(this.logicalW, this.logicalH) * 0.38,
+          Math.min(this.logicalW, this.logicalH) * 0.4,
           this.logicalW * 0.5,
           this.logicalH * 0.5,
-          Math.max(this.logicalW, this.logicalH) * 0.78
+          Math.max(this.logicalW, this.logicalH) * 0.8
         );
         vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        vig.addColorStop(1, 'rgba(10, 6, 4, 0.22)');
+        vig.addColorStop(1, 'rgba(56, 32, 12, 0.14)');
         actx.fillStyle = vig;
         actx.fillRect(0, 0, this.logicalW, this.logicalH);
       }
       this.atmosphereCache.set(key, atmo);
     }
     ctx.drawImage(atmo, 0, 0);
+  }
+
+  private drawDriftingCloudShadows(ctx: CanvasRenderingContext2D, elapsedSec: number): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(72, 42, 16, 0.065)';
+    for (let i = 0; i < 3; i++) {
+      const span = ARENA_WORLD_WIDTH + 520;
+      const cx = ((elapsedSec * (11 + i * 3.5) + i * 480) % span) - 260;
+      const cy = 170 + i * 185 + Math.sin(elapsedSec * 0.25 + i * 1.9) * 28;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 175 + i * 25, 62 + i * 10, -0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawWagonEntity(

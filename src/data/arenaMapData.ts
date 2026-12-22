@@ -108,8 +108,8 @@ export const ARENA_MAP_SPECS: Record<ArenaMapId, ArenaMapSpec> = {
     id: 'ARENA_OASIS',
     icon: '🏝',
     name: '사막 오아시스',
-    subtitle: '개방형 거울 전장 · 중앙 샘물 회복',
-    stageRangeLabel: 'Lv.3 · 6 · 7',
+    subtitle: '황금 사막 개방 전장 · 중앙 샘물 회복',
+    stageRangeLabel: 'Lv.1 · 3 · 6 · 7',
     objectiveBadge: '💧 신기루 샘물 · 5초마다 HP 회복',
     terrainTags: ['물길 +15%', '유사 -35%', '개방형 거울'],
     tacticalTip: '중앙 물길 가속 카이팅 및 거점 유지전에 유리',
@@ -288,7 +288,7 @@ export const ARENA_MAP_SPECS: Record<ArenaMapId, ArenaMapSpec> = {
     icon: '🏛',
     name: '모래폭풍 신전',
     subtitle: '신전 기둥 교전 · 15초 주기 소용돌이',
-    stageRangeLabel: 'Lv.1 · 5 · 9 · 10',
+    stageRangeLabel: 'Lv.5 · 9 · 10',
     objectiveBadge: '🌪 고대 제단 · 15초마다 소용돌이 흡인',
     terrainTags: ['8기둥 밀집 엄폐', '진입 물길 +15%', '유사 -35%'],
     tacticalTip: '기둥 시야 차단 교전 및 소용돌이 타이밍 대시 이탈',
@@ -377,13 +377,13 @@ export const ARENA_MAP_ORDER: readonly ArenaMapId[] = [
 ];
 
 export const STAGE_ARENA_MAP_ORDER: readonly ArenaMapId[] = [
-  'ARENA_TEMPLE', // Lv.1 아포피스 잔재 마차
+  'ARENA_OASIS',  // Lv.1 아포피스 잔재 마차 (밝은 황금 오아시스 입문 전장)
   'ARENA_CANYON', // Lv.2 붉은 협곡 약탈 기함
-  'ARENA_OASIS', // Lv.3 신기루 오아시스 수송함
+  'ARENA_OASIS',  // Lv.3 신기루 오아시스 수송함
   'ARENA_CANYON', // Lv.4 태양열 공성 화염차
   'ARENA_TEMPLE', // Lv.5 철갑 전갈 중장갑차
-  'ARENA_OASIS', // Lv.6 쌍두 모래폭풍 요새
-  'ARENA_OASIS', // Lv.7 황금 신기루 왕실 마차
+  'ARENA_OASIS',  // Lv.6 쌍두 모래폭풍 요새
+  'ARENA_OASIS',  // Lv.7 황금 신기루 왕실 마차
   'ARENA_CANYON', // Lv.8 심연의 열토 파쇄차
   'ARENA_TEMPLE', // Lv.9 고대 태양신전 근위 기함
   'ARENA_TEMPLE', // Lv.10 태초의 아포피스 오행 패왕차

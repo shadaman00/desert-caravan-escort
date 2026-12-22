@@ -30,6 +30,7 @@ export interface MatchRewardSettlement {
   readonly steelPlates: number;
   readonly trainingTomes: number;
   readonly chestTier: ChestTier | null;
+  readonly milestoneUnlocks?: readonly string[];
 }
 
 export const STAGE_RECOMMENDED_LEVELS = [1, 2, 3, 5, 7, 9, 11, 13, 15, 18] as const;
@@ -55,6 +56,7 @@ export function computeGrowthLevelCap(
 
 export interface UpgradeCostBreakdown {
   readonly gold: number;
+  readonly gears: number;
   readonly steelPlates: number;
   readonly maxed: boolean;
   readonly cappedByStage?: boolean;
@@ -182,8 +184,8 @@ export function computeMatchReward(
     1,
     Math.floor(baseGears * (safeMult > 1 ? Math.max(1, safeMult * 0.75) : 1))
   );
-  const steelPlates = k >= 4 ? 2 : 1;
-  const trainingTomes = k >= 3 ? 2 : 1;
+  const steelPlates = 0;
+  const trainingTomes = 0;
   const chestTier: ChestTier = k % 3 === 0 ? 'rare' : 'common';
 
   return {
@@ -200,7 +202,7 @@ export function computeMatchReward(
 }
 
 /**
- * Wagon 3-part upgrade cost: floor(85 * 1.16^(L-1)) Gold + steelPlates every 5 levels.
+ * Wagon 3-part upgrade cost (v6.0 2-currency): floor(85 * 1.16^(L-1)) Gold + ancient gears on every 5-level breakthrough.
  */
 export function computeWagonUpgradeCost(
   currentLevel: number,
@@ -209,13 +211,14 @@ export function computeWagonUpgradeCost(
 ): UpgradeCostBreakdown {
   const lv = Math.max(1, Math.floor(currentLevel));
   if (lv >= MAX_UPGRADE_LEVEL) {
-    return { gold: 0, steelPlates: 0, maxed: true, cappedByStage: false };
+    return { gold: 0, gears: 0, steelPlates: 0, maxed: true, cappedByStage: false };
   }
   const baseGold = Math.floor(85 * Math.pow(1.16, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
-  const steelPlates = lv % 5 === 0 ? Math.max(1, Math.floor(lv / 5)) : 0;
+  const nextLv = lv + 1;
+  const gears = nextLv % 5 === 0 ? Math.max(1, Math.floor(nextLv / 5)) : 0;
   const cappedByStage = maxCapLv !== undefined && lv >= maxCapLv;
-  return { gold, steelPlates, maxed: false, cappedByStage };
+  return { gold, gears, steelPlates: 0, maxed: false, cappedByStage };
 }
 
 /**
@@ -228,16 +231,17 @@ export function computeHeroLevelCost(
 ): UpgradeCostBreakdown {
   const lv = Math.max(1, Math.floor(currentLevel));
   if (lv >= MAX_UPGRADE_LEVEL) {
-    return { gold: 0, steelPlates: 0, maxed: true, cappedByStage: false };
+    return { gold: 0, gears: 0, steelPlates: 0, maxed: true, cappedByStage: false };
   }
   const baseGold = Math.floor(70 * Math.pow(1.15, lv - 1));
   const gold = discountActive ? Math.floor((baseGold * 7) / 10) : baseGold;
   const cappedByStage = maxCapLv !== undefined && lv >= maxCapLv;
-  return { gold, steelPlates: 0, maxed: false, cappedByStage };
+  return { gold, gears: 0, steelPlates: 0, maxed: false, cappedByStage };
 }
 
 /**
- * Hero star promotion cost (1★ -> 5★) consuming ancient gears + training tomes.
+ * Hero star promotion cost (1★ -> 5★) consuming ancient gears only (v6.0 2-currency).
+ * 1★→2★: 3, 2★→3★: 5, 3★→4★: 9, 4★→5★: 16
  */
 export function computeHeroPromoteCost(currentStar: number): PromoteCostBreakdown {
   const star = Math.max(1, Math.floor(currentStar));
@@ -245,8 +249,8 @@ export function computeHeroPromoteCost(currentStar: number): PromoteCostBreakdow
     return { gears: 0, tomes: 0, maxed: true };
   }
   return {
-    gears: 3 * star,
-    tomes: star,
+    gears: Math.round(3 * Math.pow(1.75, star - 1)),
+    tomes: 0,
     maxed: false,
   };
 }

@@ -281,7 +281,7 @@ describe('v3.8 2-Stage Progression Mechanics & KPI Verification', () => {
       currencies: {
         ...createInitialArenaSaveStateV3().currencies,
         gold: 99999,
-        steelPlates: 50,
+        gears: 50,
       },
     });
 

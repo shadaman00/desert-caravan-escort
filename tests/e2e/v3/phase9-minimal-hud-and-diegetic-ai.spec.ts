@@ -47,7 +47,7 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
       const pageErrors: string[] = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
 
-      await page.goto('/');
+      await page.goto('/?skipPrologue=1');
       await page.getByTestId('btn-start-match').click();
       await page.waitForTimeout(250);
 
@@ -101,7 +101,7 @@ test.describe('Phase 9 — Minimal Battle HUD (80%+ Visibility) & Diegetic AI Fe
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(300);
 

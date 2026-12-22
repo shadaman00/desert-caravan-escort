@@ -32,18 +32,27 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          matchStats: { currentStage: 1, highestUnlockedStage: 4, winsCount: 3, totalMatches: 3 },
+        })
+      );
+    });
     await page.goto('/');
 
-    // Lobby stepper increments/decrements & quick-jump popover works cleanly
+    // Lobby stepper increments/decrements across 10-gate trail
     await page.getByTestId('btn-stage-next').click();
-    await expect(page.getByTestId('btn-stage-picker')).toContainText('Lv.2');
+    await expect(page.getByTestId('title-progress-badge')).toContainText('제2/10관문');
     await page.getByTestId('btn-stage-prev').click();
-    await expect(page.getByTestId('btn-stage-picker')).toContainText('Lv.1');
+    await expect(page.getByTestId('title-progress-badge')).toContainText('제1/10관문');
 
-    // Open Camp -> zero spoilers on Tab 1/3; Tab 2 Master-Detail has 0 horizontal overflow & 0 vertical scroll
+    // Open Camp -> Formation diagram -> Squad training -> Wagon repair
     await page.getByTestId('btn-open-camp').click();
-    await expect(page.getByTestId('formation-scout-guide')).toHaveCount(0);
-    await expect(page.getByTestId('camp-active-synergy-strip')).toHaveCount(0);
+    await expect(page.getByTestId('camp-formation-diagram')).toBeVisible();
 
     await page.getByTestId('camp-tab-squad').click();
     await expect(page.getByTestId('camp-squad-master-detail')).toBeVisible();
@@ -79,7 +88,7 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
     await page.waitForTimeout(250);
 
@@ -128,6 +137,23 @@ test.describe('v4.0 — Discovery UI, Symmetric HUD, Touch Manual Toggle & Tacti
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5 },
+        })
+      );
+    });
     await page.goto('/');
     await expect(page.getByTestId('lobby-cargo-selector')).toHaveCount(0);
 

@@ -121,14 +121,14 @@ export function buildManualTabScreenSpec(
               </g>
               <g transform="translate(214,48)">
                 <circle cx="0" cy="0" r="28" fill="rgba(30,41,59,0.92)" stroke="#facc15" stroke-width="2.4"/>
-                <text x="0" y="-2" text-anchor="middle" fill="#fef08a" font-size="12" font-weight="900">오행진</text>
+                <text x="0" y="-2" text-anchor="middle" fill="#fef08a" font-size="12" font-weight="900">총공격</text>
                 <text x="0" y="13" text-anchor="middle" fill="#fde68a" font-size="11" font-weight="700">100%</text>
-                <text x="0" y="45" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="800">진형 폭주</text>
+                <text x="0" y="45" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="800">원소 폭주</text>
               </g>
             </svg>
           `,
           pointsHtml:
-            '<b>포탑</b> 교체로 상생 연쇄 사격 · <b>일점사</b>로 표적 집중 공격 · 100% 충전 시 <b>오행진</b>을 발동합니다.',
+            '<b>포탑</b> 교체로 연쇄 사격 · <b>일점사</b>로 적 링크 집중 공격 · 100% 충전 시 <b>원소 총공격</b>을 발동합니다.',
         },
       ],
     };
@@ -252,26 +252,26 @@ export function buildManualTabScreenSpec(
     tab: 'STRATEGY',
     testId: 'camp-synergy-codex',
     leadBannerHtml:
-      '☀ <b>오행 5원소 편성</b> 시 공격 <b>+18%</b> · 이속 <b>+12%</b>! 적 코어 상극 속성으로 <b>+38%</b> 추가 피해!',
+      '☀ <b>5원소 협동 편성</b> 시 공격 <b>+18%</b> · 이속 <b>+12%</b>! 적 약점 원소로 <b>+38%</b> 추가 피해! (재화: <b>🪙 금화 · ⚙ 고대 태엽</b>)',
     cards: [
       {
-        title: '① 오행 상극 · 정비 지표',
+        title: '① 원소 약점 공략',
         tag: '약점 +38%',
-        accentColor: '#facc15',
+        accentColor: '#f59e0b',
         visualHtml: `<div class="manual-row-list manual-counter-list">${counterRowsHtml}</div>`,
         pointsHtml:
-          '📊 <b>방사선 그래프</b>: 회색=현재 · 금색=교체 예상(<b style="color:#4ade80">▲</b>/<b style="color:#f87171">▼</b>)<br/>📈 <b>강화 게이지</b>: 연두색=강화 시 증가량',
+          '⛺ <b>야영지 4탭</b>: 호위 진형 · 마차 수리 · 대원 훈련 · 자파르 보급소<br/>⚙ <b>고대 태엽</b>: 마차 정밀 돌파 · 대원 승급 · 희귀 보급상자',
       },
       {
-        title: '② 5대 원소 상생',
+        title: '② 5대 원소 협동 연쇄',
         tag: '조합 활성',
-        accentColor: '#38bdf8',
+        accentColor: '#0d9488',
         visualHtml: `<div class="manual-row-list">${pairRowsHtml}</div>`,
       },
       {
-        title: '③ 5대 영웅 협동 링크',
+        title: '③ 5대 대원 협동 링크',
         tag: '성급 ★ 비례',
-        accentColor: '#c084fc',
+        accentColor: '#7c3aed',
         visualHtml: `<div class="manual-row-list">${linkRowsHtml}</div>`,
       },
     ],
@@ -359,7 +359,7 @@ export class GameManualModal {
 
     addTab('HUD', 'manual-tab-hud', '1. 전장 HUD · 조작');
     addTab('TACTICS', 'manual-tab-tactics', '2. 전술 명령');
-    addTab('STRATEGY', 'manual-tab-strategy', '3. 정비 · 오행 도감');
+    addTab('STRATEGY', 'manual-tab-strategy', '3. 원소 · 야영지');
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';

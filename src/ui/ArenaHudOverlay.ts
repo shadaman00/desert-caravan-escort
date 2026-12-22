@@ -1,16 +1,12 @@
 import {
-  ARENA_MAP_ORDER,
   ARENA_MAP_SPECS,
-  ARENA_WORLD_HEIGHT,
-  ARENA_WORLD_WIDTH,
   getAutoArenaMapIdForStage,
-  resolveArenaMapSpec,
   type ArenaMapId,
-  type ArenaMapSpec,
 } from '@/data/arenaMapData';
 import type { AudioSettingsState } from '@/data/audioManifest';
 import { TURRET_TABLE } from '@/data/masterData';
 import {
+  ACT_TITLE_MAP,
   CHARACTER_ELEMENT_MAP,
   ELEMENT_META,
   ELEMENT_SYNERGY_PAIRS,
@@ -18,7 +14,9 @@ import {
   SUPPORT_ORDER,
   SUPPORT_UNIT_SPECS,
   TURRET_ELEMENT_MAP,
+  getGateMilestonePreview,
   getStageEnemyScout,
+  getStageScenarioSpec,
   type CharacterId,
   type ElementPairId,
   type ElementType,
@@ -138,6 +136,7 @@ export interface ArenaHudCallbacks {
   onAmplifyViaAd: () => void;
   onSelectMap: (mapId: ArenaMapId | 'AUTO') => void;
   onSelectStage: (stage: number) => void;
+  onMarkPrologueSeen?: () => void;
   onCycleTurret: () => void;
   onEquipTurret: (turret: WagonTurretType) => void;
   onSetStance: (stance: WagonTacticalStance) => void;
@@ -164,75 +163,40 @@ export function getTerrainDisplayLabel(kind: keyof typeof TERRAIN_LABEL_MAP): st
   return TERRAIN_LABEL_MAP[kind];
 }
 
-function buildMiniMapSvg(spec: ArenaMapSpec): string {
-  const w = 160;
-  const h = 90;
-  const sx = w / ARENA_WORLD_WIDTH;
-  const sy = h / ARENA_WORLD_HEIGHT;
-
-  const zonesSvg = spec.terrainZones
-    .map((z) => {
-      const fill = z.kind === 'WATER_STREAM' ? 'rgba(56, 189, 248, 0.62)' : 'rgba(217, 119, 6, 0.62)';
-      const stroke = z.kind === 'WATER_STREAM' ? '#38bdf8' : '#f59e0b';
-      return `<rect x="${(z.x * sx).toFixed(1)}" y="${(z.y * sy).toFixed(1)}" width="${Math.max(2, z.width * sx).toFixed(1)}" height="${Math.max(2, z.height * sy).toFixed(1)}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="0.6"/>`;
-    })
-    .join('');
-
-  const obstaclesSvg = spec.obstacles
-    .map((obs) => {
-      const ox = (obs.x * sx).toFixed(1);
-      const oy = (obs.y * sy).toFixed(1);
-      const ow = Math.max(2.5, obs.width * sx).toFixed(1);
-      const oh = Math.max(2.5, obs.height * sy).toFixed(1);
-      const cx = ((obs.x + obs.width * 0.5) * sx).toFixed(1);
-      const cy = ((obs.y + obs.height * 0.5) * sy).toFixed(1);
-      const accent =
-        obs.kind === 'PALM_CLUSTER'
-          ? `<circle cx="${cx}" cy="${cy}" r="2.6" fill="#22c55e"/>`
-          : obs.kind === 'TEMPLE_PILLAR'
-            ? `<rect x="${(Number(cx) - 1.4).toFixed(1)}" y="${(Number(cy) - 1.4).toFixed(1)}" width="2.8" height="2.8" fill="#facc15"/>`
-            : '';
-      return `<rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" rx="1.2" fill="${spec.palette.obstacleFill}" stroke="#1c1412" stroke-width="0.8"/>${accent}`;
-    })
-    .join('');
-
-  const obj = spec.centralObjective;
-  const objCx = (obj.x * sx).toFixed(1);
-  const objCy = (obj.y * sy).toFixed(1);
-  const objR = Math.max(5, obj.radius * sx).toFixed(1);
-  const objFill =
-    obj.kind === 'MIRAGE_SPRING'
-      ? 'rgba(34, 211, 238, 0.35)'
-      : obj.kind === 'SOLAR_CORE'
-        ? 'rgba(249, 115, 22, 0.38)'
-        : 'rgba(168, 85, 247, 0.38)';
-  const objStroke =
-    obj.kind === 'MIRAGE_SPRING' ? '#38bdf8' : obj.kind === 'SOLAR_CORE' ? '#fb923c' : '#c084fc';
-
-  const px = (spec.playerSpawn.x * sx).toFixed(1);
-  const py = (spec.playerSpawn.y * sy).toFixed(1);
-  const ex = (spec.enemySpawn.x * sx).toFixed(1);
-  const ey = (spec.enemySpawn.y * sy).toFixed(1);
-
-  return `
-    <svg class="lobby-map-minimap-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
-      <rect x="0" y="0" width="${w}" height="${h}" rx="4" fill="${spec.palette.groundBase}" stroke="${spec.palette.borderTint}" stroke-width="2"/>
-      <line x1="${w * 0.5}" y1="3" x2="${w * 0.5}" y2="${h - 3}" stroke="rgba(255,255,255,0.2)" stroke-dasharray="3 2" stroke-width="0.8"/>
-      ${zonesSvg}
-      ${obstaclesSvg}
-      <circle cx="${objCx}" cy="${objCy}" r="${objR}" fill="${objFill}" stroke="${objStroke}" stroke-width="1.2"/>
-      <circle cx="${px}" cy="${py}" r="3.4" fill="#3b82f6" stroke="#fde047" stroke-width="1"/>
-      <circle cx="${ex}" cy="${ey}" r="3.4" fill="#ef4444" stroke="#fecaca" stroke-width="1"/>
-    </svg>
-  `;
-}
-
 function formatTimer(sec: number): string {
   const clamped = Math.max(0, Math.ceil(sec));
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+interface PrologueCutSpec {
+  readonly image: string;
+  readonly actBadge: string;
+  readonly title: string;
+  readonly desc: string;
+}
+
+const PROLOGUE_CUTS: readonly PrologueCutSpec[] = [
+  {
+    image: './assets/storyboard/cut1_legend.png',
+    actBadge: '1막 · 황금 신전의 지도',
+    title: '전설의 사막 원정대 출항',
+    desc: '태양의 유산이 잠든 신전을 향해, 대장 카심과 호위대가 거대 마차 샌드워커를 깨웁니다.',
+  },
+  {
+    image: './assets/storyboard/cut2_ambush.png',
+    actBadge: '2막 · 아포피스의 기습',
+    title: '흩어진 동료와 부서진 포탑',
+    desc: '모래폭풍 속 기습으로 마차 포탑과 야영지가 반파되고, 고대 태엽과 동료들이 사막에 흩어졌습니다.',
+  },
+  {
+    image: './assets/storyboard/cut3_departure.png',
+    actBadge: '3막 · 10관문 돌파와 구출',
+    title: '동료를 구하고 마차를 복구하라!',
+    desc: '생존 대원 4명과 작살포로 출발하세요. 관문을 돌파할 때마다 동료가 합류하고 보급소·포탑이 복구됩니다.',
+  },
+];
 
 /**
  * 3-Zone Landscape 960x540 Shell & HUD Overlay for Arena Wagon Battle v3.0.
@@ -262,28 +226,33 @@ export class ArenaHudOverlay {
 
   private readonly titleOverlay: HTMLElement;
   private readonly titleProgressEl: HTMLElement;
+  private readonly lobbyGoldEl: HTMLElement;
+  private readonly lobbyGearsEl: HTMLElement;
   private readonly lobbyCpBadgeEl: HTMLElement;
   private readonly lobbyWuXingBadgeEl: HTMLElement;
   private readonly lobbyAvatarsRow: HTMLElement;
   private readonly lobbyScoutEl: HTMLElement;
+  private readonly startMatchBtn: HTMLButtonElement;
   private readonly openCampBtn: HTMLButtonElement;
   private readonly campSupplyBadgeEl: HTMLElement;
   private readonly titleFullscreenBtn: HTMLButtonElement;
   private lastLobbyRenderKey = '';
   private readonly stageButtons = new Map<number, HTMLButtonElement>();
   private readonly stagePrevBtn: HTMLButtonElement;
-  private readonly stagePickerBtn: HTMLButtonElement;
   private readonly stageNextBtn: HTMLButtonElement;
-  private readonly stagePopoverEl: HTMLElement;
-  private stagePopoverOpen = false;
   private currentLobbyStage = 1;
-  private readonly mapButtons = new Map<ArenaMapId | 'AUTO', HTMLButtonElement>();
-  private readonly mapGuideBtn: HTMLButtonElement;
-  private readonly mapGuidePopoverEl: HTMLElement;
-  private mapGuideOpen = false;
-  private lastMapGuideStage = 1;
-  private lastMapGuideSelected: ArenaMapId | 'AUTO' = 'AUTO';
-  private lastMapGuideKey = '';
+  private readonly prologueOverlay: HTMLElement;
+  private readonly prologueImgEl: HTMLImageElement;
+  private readonly prologueActEl: HTMLElement;
+  private readonly prologueTitleEl: HTMLElement;
+  private readonly prologueDescEl: HTMLElement;
+  private readonly prologueDots: HTMLButtonElement[] = [];
+  private readonly prologueNextBtn: HTMLButtonElement;
+  private readonly prologueFinishBtn: HTMLButtonElement;
+  private prologueOpen = false;
+  private prologueStep = 0;
+  private prologueAutoChecked = false;
+  private readonly actionCoachEl: HTMLElement;
   private readonly hookBannerEl: HTMLElement;
   private readonly tacticalBriefingEl: HTMLElement;
   private readonly pauseOverlay: HTMLElement;
@@ -326,7 +295,6 @@ export class ArenaHudOverlay {
   private readonly ultSubEl: HTMLElement;
   private readonly ultRingProgressEl: SVGCircleElement;
 
-  private lastSelectedMap: ArenaMapId | 'AUTO' | null = null;
   private lastScene: EngineScene | null = null;
 
   constructor(root: HTMLElement, callbacks: ArenaHudCallbacks, initialAudio: AudioSettingsState) {
@@ -378,7 +346,7 @@ export class ArenaHudOverlay {
     wuXingMiniBadge.type = 'button';
     wuXingMiniBadge.className = 'hud-wuxing-mini-badge';
     wuXingMiniBadge.dataset.testid = 'hud-wuxing-mini-badge';
-    wuXingMiniBadge.title = '오행 상생 요약 (클릭 시 일시정지에서 상세 확인)';
+    wuXingMiniBadge.title = '원소 협동 요약 (클릭 시 일시정지에서 상세 확인)';
     wuXingMiniBadge.textContent = '☀5/5';
     const onMiniBadgeClick = () => this.callbacks.onPauseToggle();
     wuXingMiniBadge.addEventListener('click', onMiniBadgeClick);
@@ -532,218 +500,68 @@ export class ArenaHudOverlay {
     this.tacticalBriefingEl = briefingEl;
     layer2.appendChild(briefingEl);
 
-    // Full-Viewport Main Lobby Overlay
+    // Gate 1 First-Battle 3-Point Non-Blocking Action Coach Banner
+    const actionCoachEl = document.createElement('div');
+    actionCoachEl.className = 'hud-action-coach hidden';
+    actionCoachEl.dataset.testid = 'hud-action-coach';
+    this.actionCoachEl = actionCoachEl;
+    layer2.appendChild(actionCoachEl);
+
+    // Full-Viewport v6.0 10-Gate Desert Expedition Trail Main Lobby
     const titleOverlay = document.createElement('div');
-    titleOverlay.className = 'arena-overlay arena-title-overlay';
+    titleOverlay.className = 'arena-overlay arena-title-overlay v6-lobby-overlay';
     titleOverlay.dataset.testid = 'title-overlay';
 
     const titleCard = document.createElement('div');
-    titleCard.className = 'arena-lobby-card';
+    titleCard.className = 'arena-lobby-card v6-lobby-card';
 
-    const lobbyLeft = document.createElement('div');
-    lobbyLeft.className = 'arena-lobby-left';
-    lobbyLeft.innerHTML = `
-      <div class="arena-title-eyebrow">DESERT WU XING WAGON RPG</div>
-      <h1 class="arena-title-heading">사막 캐러밴 호위대: 오행 마차 대전</h1>
-      <p class="arena-title-sub">오행 상생·상극 조합과 포탑 연쇄로 적 마차를 격파하라!</p>
-    `;
+    // Top Header Bar: Title + Gate/Chapter Badge + 2 Currencies + Story/Help/Fullscreen
+    const lobbyHeader = document.createElement('div');
+    lobbyHeader.className = 'v6-lobby-header';
 
-    const heroStrip = document.createElement('div');
-    heroStrip.className = 'arena-title-hero-strip';
-    heroStrip.dataset.testid = 'lobby-hero-strip';
-
-    const stripHeader = document.createElement('div');
-    stripHeader.className = 'arena-lobby-strip-header';
-    stripHeader.innerHTML = `<span class="arena-lobby-strip-title">현재 출전 5인 편성</span>`;
-
-    const avatarsRow = document.createElement('div');
-    avatarsRow.className = 'arena-title-avatars';
-    this.lobbyAvatarsRow = avatarsRow;
-
-    const lobbyStatsRow = document.createElement('div');
-    lobbyStatsRow.className = 'arena-lobby-stats';
+    const lobbyTitleWrap = document.createElement('div');
+    lobbyTitleWrap.className = 'v6-lobby-title-wrap';
+    const lobbyHeading = document.createElement('h1');
+    lobbyHeading.className = 'arena-title-heading v6-lobby-heading';
+    lobbyHeading.textContent = '사막 캐러밴 호위대';
     const progressEl = document.createElement('span');
-    progressEl.className = 'arena-title-progress';
+    progressEl.className = 'arena-title-progress v6-progress-badge';
     progressEl.dataset.testid = 'title-progress-badge';
-    progressEl.textContent = 'Stage 1 도전 · 0승';
+    progressEl.textContent = '제1관문 / 10관문 · 1부 각성의 사막';
     this.titleProgressEl = progressEl;
+    lobbyTitleWrap.append(lobbyHeading, progressEl);
 
-    const cpBadgeEl = document.createElement('span');
-    cpBadgeEl.className = 'arena-lobby-pill';
-    cpBadgeEl.dataset.testid = 'lobby-cp-badge';
-    this.lobbyCpBadgeEl = cpBadgeEl;
+    const lobbyHeaderRight = document.createElement('div');
+    lobbyHeaderRight.className = 'v6-lobby-header-right';
 
-    const wxBadgeEl = document.createElement('span');
-    wxBadgeEl.className = 'arena-lobby-pill is-wuxing';
-    wxBadgeEl.dataset.testid = 'lobby-wuxing-badge';
-    this.lobbyWuXingBadgeEl = wxBadgeEl;
-
-    lobbyStatsRow.append(progressEl, cpBadgeEl, wxBadgeEl);
-
-    heroStrip.append(stripHeader, avatarsRow, lobbyStatsRow);
-    lobbyLeft.appendChild(heroStrip);
-
-    const lobbyRight = document.createElement('div');
-    lobbyRight.className = 'arena-lobby-right';
-
-    const scoutCard = document.createElement('div');
-    scoutCard.className = 'arena-lobby-scout';
-    scoutCard.dataset.testid = 'lobby-enemy-scout';
-    this.lobbyScoutEl = scoutCard;
-
-    // Compact Stage Stepper (< Lv.N >) + Quick-Jump 1~10 Popover
-    const stageRow = document.createElement('div');
-    stageRow.className = 'arena-stage-stepper';
-    stageRow.dataset.testid = 'lobby-stage-selector';
-
-    const stagePrevBtn = document.createElement('button');
-    stagePrevBtn.type = 'button';
-    stagePrevBtn.className = 'arena-stepper-btn';
-    stagePrevBtn.dataset.testid = 'btn-stage-prev';
-    stagePrevBtn.textContent = '◀';
-    stagePrevBtn.title = '이전 스테이지';
-
-    const stagePickerBtn = document.createElement('button');
-    stagePickerBtn.type = 'button';
-    stagePickerBtn.className = 'arena-stepper-picker';
-    stagePickerBtn.dataset.testid = 'btn-stage-picker';
-    stagePickerBtn.textContent = 'Stage Lv.1 / 10 ▾';
-
-    const stageNextBtn = document.createElement('button');
-    stageNextBtn.type = 'button';
-    stageNextBtn.className = 'arena-stepper-btn';
-    stageNextBtn.dataset.testid = 'btn-stage-next';
-    stageNextBtn.textContent = '▶';
-    stageNextBtn.title = '다음 스테이지';
-
-    const stagePopoverEl = document.createElement('div');
-    stagePopoverEl.className = 'arena-stage-popover hidden';
-    stagePopoverEl.dataset.testid = 'lobby-stage-popover';
-    for (let lv = 1; lv <= FINAL_CAMPAIGN_STAGE; lv++) {
-      const sBtn = document.createElement('button');
-      sBtn.type = 'button';
-      sBtn.className = lv === FINAL_CAMPAIGN_STAGE ? 'arena-stage-btn is-boss-stage' : 'arena-stage-btn';
-      sBtn.dataset.testid = `btn-stage-${lv}`;
-      sBtn.textContent = lv === FINAL_CAMPAIGN_STAGE ? `Lv.${lv} ☠` : `Lv.${lv}`;
-      const onStageClick = () => {
-        this.stagePopoverOpen = false;
-        stagePopoverEl.classList.add('hidden');
-        this.callbacks.onSelectStage(lv);
-      };
-      sBtn.addEventListener('click', onStageClick);
-      this.cleanups.push(() => sBtn.removeEventListener('click', onStageClick));
-      this.stageButtons.set(lv, sBtn);
-      stagePopoverEl.appendChild(sBtn);
-    }
-
-    const onPrevStage = () => {
-      const next = Math.max(1, this.currentLobbyStage - 1);
-      this.callbacks.onSelectStage(next);
-    };
-    const onNextStage = () => {
-      const next = Math.min(FINAL_CAMPAIGN_STAGE, this.currentLobbyStage + 1);
-      this.callbacks.onSelectStage(next);
-    };
-    const onTogglePicker = (e: MouseEvent) => {
-      e.stopPropagation();
-      this.stagePopoverOpen = !this.stagePopoverOpen;
-      stagePopoverEl.classList.toggle('hidden', !this.stagePopoverOpen);
-    };
-    stagePrevBtn.addEventListener('click', onPrevStage);
-    stageNextBtn.addEventListener('click', onNextStage);
-    stagePickerBtn.addEventListener('click', onTogglePicker);
-    this.cleanups.push(() => {
-      stagePrevBtn.removeEventListener('click', onPrevStage);
-      stageNextBtn.removeEventListener('click', onNextStage);
-      stagePickerBtn.removeEventListener('click', onTogglePicker);
-    });
-
-    stageRow.append(stagePrevBtn, stagePickerBtn, stageNextBtn, stagePopoverEl);
-    this.stagePrevBtn = stagePrevBtn;
-    this.stagePickerBtn = stagePickerBtn;
-    this.stageNextBtn = stageNextBtn;
-    this.stagePopoverEl = stagePopoverEl;
-
-    const mapRow = document.createElement('div');
-    mapRow.className = 'arena-map-selector';
-    mapRow.dataset.testid = 'title-map-selector';
-
-    const MAP_SEGMENT_LABELS: Record<ArenaMapId, { short: string; title: string }> = {
-      ARENA_OASIS: { short: '오아시스', title: '사막 오아시스 (Lv.3/6/7)' },
-      ARENA_CANYON: { short: '붉은 협곡', title: '붉은 협곡 (Lv.2/4/8)' },
-      ARENA_TEMPLE: { short: '모래폭풍 신전', title: '모래폭풍 신전 (Lv.1/5/9/10)' },
-    };
-
-    const addMapBtn = (id: ArenaMapId | 'AUTO', label: string, tip: string) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'arena-map-btn';
-      b.dataset.testid = `btn-map-${id}`;
-      b.textContent = label;
-      b.title = tip;
-      const onClick = () => this.callbacks.onSelectMap(id);
-      b.addEventListener('click', onClick);
-      this.cleanups.push(() => b.removeEventListener('click', onClick));
-      this.mapButtons.set(id, b);
-      mapRow.appendChild(b);
-    };
-
-    addMapBtn('AUTO', '자동', '현재 스테이지에 맞는 아레나 자동 선택');
-    for (const mapId of ARENA_MAP_ORDER) {
-      const seg = MAP_SEGMENT_LABELS[mapId];
-      addMapBtn(mapId, seg?.short ?? ARENA_MAP_SPECS[mapId].name, seg?.title ?? ARENA_MAP_SPECS[mapId].name);
-    }
-
-    const mapBarRow = document.createElement('div');
-    mapBarRow.className = 'arena-map-bar-row';
-
-    const mapGuideBtn = document.createElement('button');
-    mapGuideBtn.type = 'button';
-    mapGuideBtn.className = 'arena-map-compare-btn';
-    mapGuideBtn.dataset.testid = 'btn-open-map-guide';
-    mapGuideBtn.textContent = '🗺 3맵';
-    mapGuideBtn.title = '3개 아레나 전장 지형 · 중앙 거점 비교';
-    this.mapGuideBtn = mapGuideBtn;
-    const onOpenMapGuideClick = () => {
-      this.mapGuideOpen = !this.mapGuideOpen;
-      this.renderMapGuidePopover();
-    };
-    mapGuideBtn.addEventListener('click', onOpenMapGuideClick);
-    this.cleanups.push(() => mapGuideBtn.removeEventListener('click', onOpenMapGuideClick));
-
-    mapBarRow.append(mapRow, mapGuideBtn);
-
-    const titleActions = document.createElement('div');
-    titleActions.className = 'arena-title-actions';
-
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'arena-primary-btn arena-start-match-btn';
-    startBtn.dataset.testid = 'btn-start-match';
-    startBtn.textContent = '전장 출전 시작';
-    const onStartClick = () => this.callbacks.onStartMatch();
-    startBtn.addEventListener('click', onStartClick);
-    this.cleanups.push(() => startBtn.removeEventListener('click', onStartClick));
-
-    const openCampBtn = document.createElement('button');
-    openCampBtn.type = 'button';
-    openCampBtn.className = 'arena-secondary-btn arena-open-camp-btn';
-    openCampBtn.dataset.testid = 'btn-open-camp';
-    const openCampLabel = document.createElement('span');
-    openCampLabel.className = 'arena-open-camp-label';
-    openCampLabel.textContent = '원정대 정비소';
-    const campSupplyBadge = document.createElement('span');
-    campSupplyBadge.className = 'arena-supply-badge hidden';
-    campSupplyBadge.dataset.testid = 'camp-supply-badge';
-    this.campSupplyBadgeEl = campSupplyBadge;
-    openCampBtn.append(openCampLabel, campSupplyBadge);
-    this.openCampBtn = openCampBtn;
-    const onOpenCampClick = () => this.callbacks.onOpenCamp();
-    openCampBtn.addEventListener('click', onOpenCampClick);
-    this.cleanups.push(() => openCampBtn.removeEventListener('click', onOpenCampClick));
+    const curBar = document.createElement('div');
+    curBar.className = 'v6-currency-strip';
+    const goldPill = document.createElement('span');
+    goldPill.className = 'v6-currency-pill is-gold';
+    goldPill.dataset.testid = 'lobby-currency-gold';
+    goldPill.textContent = '🪙 300';
+    this.lobbyGoldEl = goldPill;
+    const gearsPill = document.createElement('span');
+    gearsPill.className = 'v6-currency-pill is-gears';
+    gearsPill.dataset.testid = 'lobby-currency-gears';
+    gearsPill.textContent = '⚙ 5';
+    this.lobbyGearsEl = gearsPill;
+    curBar.append(goldPill, gearsPill);
 
     const titleCornerActions = document.createElement('div');
     titleCornerActions.className = 'arena-lobby-corner-actions';
+
+    const openPrologueBtn = document.createElement('button');
+    openPrologueBtn.type = 'button';
+    openPrologueBtn.className = 'arena-help-corner-btn v6-story-btn';
+    openPrologueBtn.dataset.testid = 'btn-open-prologue';
+    openPrologueBtn.textContent = '🎬 이야기';
+    const onOpenPrologue = () => {
+      this.prologueStep = 0;
+      this.setPrologueVisible(true);
+    };
+    openPrologueBtn.addEventListener('click', onOpenPrologue);
+    this.cleanups.push(() => openPrologueBtn.removeEventListener('click', onOpenPrologue));
 
     const openManualLobbyBtn = document.createElement('button');
     openManualLobbyBtn.type = 'button';
@@ -765,66 +583,256 @@ export class ArenaHudOverlay {
     const onTitleFsClick = () => this.callbacks.onFullscreenToggle();
     titleFsBtn.addEventListener('click', onTitleFsClick);
     this.cleanups.push(() => titleFsBtn.removeEventListener('click', onTitleFsClick));
-    titleCornerActions.append(openManualLobbyBtn, titleFsBtn);
+    titleCornerActions.append(openPrologueBtn, openManualLobbyBtn, titleFsBtn);
+    lobbyHeaderRight.append(curBar, titleCornerActions);
+    lobbyHeader.append(lobbyTitleWrap, lobbyHeaderRight);
 
-    const mapGuidePopoverEl = document.createElement('div');
-    mapGuidePopoverEl.className = 'lobby-map-guide-backdrop hidden';
-    mapGuidePopoverEl.dataset.testid = 'lobby-map-guide-popover';
-    this.mapGuidePopoverEl = mapGuidePopoverEl;
+    // Middle Row: Visual 10-Gate Desert Expedition Trail Map
+    const trailWrap = document.createElement('section');
+    trailWrap.className = 'v6-trail-wrap';
+    trailWrap.dataset.testid = 'lobby-stage-selector';
 
-    const onMapGuideClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target === mapGuidePopoverEl || target?.closest('[data-testid="btn-close-map-guide"]')) {
-        this.mapGuideOpen = false;
-        this.renderMapGuidePopover();
-        return;
-      }
-      const pickBtn = target?.closest('[data-map-pick]') as HTMLElement | null;
-      if (pickBtn) {
-        const picked = pickBtn.dataset.mapPick as ArenaMapId | 'AUTO' | undefined;
-        if (picked) {
-          this.callbacks.onSelectMap(picked);
-          this.lastMapGuideSelected = picked;
-          this.mapGuideOpen = false;
-          this.renderMapGuidePopover();
-        }
-      }
-    };
-    mapGuidePopoverEl.addEventListener('click', onMapGuideClick);
-    const onMapGuideKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && this.mapGuideOpen) {
-        this.mapGuideOpen = false;
-        this.renderMapGuidePopover();
-      }
-    };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', onMapGuideKeyDown);
+    const stagePrevBtn = document.createElement('button');
+    stagePrevBtn.type = 'button';
+    stagePrevBtn.className = 'v6-trail-arrow';
+    stagePrevBtn.dataset.testid = 'btn-stage-prev';
+    stagePrevBtn.textContent = '◀';
+    stagePrevBtn.title = '이전 관문';
+    this.stagePrevBtn = stagePrevBtn;
+
+    const trailTrack = document.createElement('div');
+    trailTrack.className = 'v6-trail-track';
+    trailTrack.dataset.testid = 'lobby-expedition-trail';
+
+    for (let lv = 1; lv <= FINAL_CAMPAIGN_STAGE; lv++) {
+      const ms = getGateMilestonePreview(lv);
+      const spec = getStageScenarioSpec(lv);
+      const sBtn = document.createElement('button');
+      sBtn.type = 'button';
+      sBtn.className = lv === FINAL_CAMPAIGN_STAGE ? 'v6-gate-node is-boss-stage' : 'v6-gate-node';
+      sBtn.dataset.testid = `btn-stage-${lv}`;
+      sBtn.title = `제${lv}관문 · ${spec.wagonName}${ms ? ` (${ms.shortBadge})` : ''}`;
+      const badgeHtml = ms
+        ? `<span class="v6-gate-reward-tag">${ms.shortBadge}</span>`
+        : lv === FINAL_CAMPAIGN_STAGE
+          ? `<span class="v6-gate-reward-tag is-boss">최종 보스</span>`
+          : '';
+      sBtn.innerHTML = `<span class="v6-gate-num">${lv === FINAL_CAMPAIGN_STAGE ? '☠10' : lv}</span>${badgeHtml}`;
+      const onStageClick = () => {
+        this.callbacks.onSelectStage(lv);
+      };
+      sBtn.addEventListener('click', onStageClick);
+      this.cleanups.push(() => sBtn.removeEventListener('click', onStageClick));
+      this.stageButtons.set(lv, sBtn);
+      trailTrack.appendChild(sBtn);
     }
+
+    const stageNextBtn = document.createElement('button');
+    stageNextBtn.type = 'button';
+    stageNextBtn.className = 'v6-trail-arrow';
+    stageNextBtn.dataset.testid = 'btn-stage-next';
+    stageNextBtn.textContent = '▶';
+    stageNextBtn.title = '다음 관문';
+    this.stageNextBtn = stageNextBtn;
+
+    const onPrevStage = () => {
+      const next = Math.max(1, this.currentLobbyStage - 1);
+      this.callbacks.onSelectStage(next);
+    };
+    const onNextStage = () => {
+      const next = Math.min(FINAL_CAMPAIGN_STAGE, this.currentLobbyStage + 1);
+      this.callbacks.onSelectStage(next);
+    };
+    stagePrevBtn.addEventListener('click', onPrevStage);
+    stageNextBtn.addEventListener('click', onNextStage);
     this.cleanups.push(() => {
-      mapGuidePopoverEl.removeEventListener('click', onMapGuideClick);
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('keydown', onMapGuideKeyDown);
+      stagePrevBtn.removeEventListener('click', onPrevStage);
+      stageNextBtn.removeEventListener('click', onNextStage);
+    });
+    trailWrap.append(stagePrevBtn, trailTrack, stageNextBtn);
+
+    // Bottom 2-Column Adventure Cards
+    const lobbyBody = document.createElement('div');
+    lobbyBody.className = 'v6-lobby-body';
+
+    // Left Card: My Sandwalker Caravan & Camp Entry
+    const lobbyLeft = document.createElement('div');
+    lobbyLeft.className = 'v6-lobby-card-left';
+
+    const heroStrip = document.createElement('div');
+    heroStrip.className = 'arena-title-hero-strip v6-hero-strip';
+    heroStrip.dataset.testid = 'lobby-hero-strip';
+
+    const stripHeader = document.createElement('div');
+    stripHeader.className = 'arena-lobby-strip-header';
+    stripHeader.innerHTML = `<span class="arena-lobby-strip-title">내 샌드워커 호위대</span>`;
+
+    const cpBadgeEl = document.createElement('span');
+    cpBadgeEl.className = 'arena-lobby-pill';
+    cpBadgeEl.dataset.testid = 'lobby-cp-badge';
+    this.lobbyCpBadgeEl = cpBadgeEl;
+
+    const wxBadgeEl = document.createElement('span');
+    wxBadgeEl.className = 'arena-lobby-pill is-wuxing';
+    wxBadgeEl.dataset.testid = 'lobby-wuxing-badge';
+    this.lobbyWuXingBadgeEl = wxBadgeEl;
+
+    const stripMeta = document.createElement('div');
+    stripMeta.className = 'v6-strip-meta';
+    stripMeta.append(cpBadgeEl, wxBadgeEl);
+    stripHeader.appendChild(stripMeta);
+
+    const avatarsRow = document.createElement('div');
+    avatarsRow.className = 'arena-title-avatars v6-avatars-row';
+    this.lobbyAvatarsRow = avatarsRow;
+
+    const openCampBtn = document.createElement('button');
+    openCampBtn.type = 'button';
+    openCampBtn.className = 'arena-secondary-btn arena-open-camp-btn v6-camp-btn';
+    openCampBtn.dataset.testid = 'btn-open-camp';
+    const openCampLabel = document.createElement('span');
+    openCampLabel.className = 'arena-open-camp-label';
+    openCampLabel.textContent = '⛺ 야영지 정비';
+    const campSupplyBadge = document.createElement('span');
+    campSupplyBadge.className = 'arena-supply-badge hidden';
+    campSupplyBadge.dataset.testid = 'camp-supply-badge';
+    this.campSupplyBadgeEl = campSupplyBadge;
+    openCampBtn.append(openCampLabel, campSupplyBadge);
+    this.openCampBtn = openCampBtn;
+    const onOpenCampClick = () => this.callbacks.onOpenCamp();
+    openCampBtn.addEventListener('click', onOpenCampClick);
+    this.cleanups.push(() => openCampBtn.removeEventListener('click', onOpenCampClick));
+
+    heroStrip.append(stripHeader, avatarsRow, openCampBtn);
+    lobbyLeft.appendChild(heroStrip);
+
+    // Right Card: Selected Gate Enemy Wagon, Auto Terrain & Milestone + Depart Button
+    const lobbyRight = document.createElement('div');
+    lobbyRight.className = 'v6-lobby-card-right';
+
+    const scoutCard = document.createElement('div');
+    scoutCard.className = 'arena-lobby-scout v6-scout-card';
+    scoutCard.dataset.testid = 'lobby-enemy-scout';
+    this.lobbyScoutEl = scoutCard;
+
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'arena-primary-btn arena-start-match-btn v6-depart-btn';
+    startBtn.dataset.testid = 'btn-start-match';
+    startBtn.textContent = '⚔ 제1관문 출격';
+    this.startMatchBtn = startBtn;
+    const onStartClick = () => this.callbacks.onStartMatch();
+    startBtn.addEventListener('click', onStartClick);
+    this.cleanups.push(() => startBtn.removeEventListener('click', onStartClick));
+
+    lobbyRight.append(scoutCard, startBtn);
+    lobbyBody.append(lobbyLeft, lobbyRight);
+    titleCard.append(lobbyHeader, trailWrap, lobbyBody);
+    titleOverlay.append(titleCard);
+    layer2.appendChild(titleOverlay);
+
+    // 3-Cut Expedition Story Prologue Modal (reuses existing core storyboard PNGs)
+    const prologueOverlay = document.createElement('div');
+    prologueOverlay.className = 'v6-prologue-overlay hidden';
+    prologueOverlay.dataset.testid = 'prologue-overlay';
+    prologueOverlay.setAttribute('role', 'dialog');
+    prologueOverlay.setAttribute('aria-modal', 'true');
+    prologueOverlay.setAttribute('aria-label', '원정 프롤로그');
+
+    const prologueCard = document.createElement('div');
+    prologueCard.className = 'v6-prologue-card';
+
+    const prologueMedia = document.createElement('div');
+    prologueMedia.className = 'v6-prologue-media';
+    const prologueImg = document.createElement('img');
+    prologueImg.className = 'v6-prologue-img';
+    prologueImg.alt = '원정 이야기';
+    const prologueAct = document.createElement('span');
+    prologueAct.className = 'v6-prologue-act-badge';
+    prologueMedia.append(prologueImg, prologueAct);
+
+    const prologueContent = document.createElement('div');
+    prologueContent.className = 'v6-prologue-content';
+    const prologueTitle = document.createElement('h2');
+    prologueTitle.className = 'v6-prologue-title';
+    const prologueDesc = document.createElement('p');
+    prologueDesc.className = 'v6-prologue-desc';
+
+    const prologueFooter = document.createElement('div');
+    prologueFooter.className = 'v6-prologue-footer';
+
+    const prologueDotsWrap = document.createElement('div');
+    prologueDotsWrap.className = 'v6-prologue-dots';
+    for (let i = 0; i < PROLOGUE_CUTS.length; i++) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'v6-prologue-dot';
+      dot.dataset.testid = `prologue-dot-${i}`;
+      dot.setAttribute('aria-label', `${i + 1}막 보기`);
+      const onDot = () => {
+        this.prologueStep = i;
+        this.renderPrologueCut();
+      };
+      dot.addEventListener('click', onDot);
+      this.cleanups.push(() => dot.removeEventListener('click', onDot));
+      this.prologueDots.push(dot);
+      prologueDotsWrap.appendChild(dot);
+    }
+
+    const prologueBtns = document.createElement('div');
+    prologueBtns.className = 'v6-prologue-btns';
+    const skipBtn = document.createElement('button');
+    skipBtn.type = 'button';
+    skipBtn.className = 'v6-btn-ghost';
+    skipBtn.dataset.testid = 'btn-prologue-skip';
+    skipBtn.textContent = '건너뛰기 ✕';
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'v6-btn-primary';
+    nextBtn.dataset.testid = 'btn-prologue-next';
+    nextBtn.textContent = '다음 →';
+    const finishBtn = document.createElement('button');
+    finishBtn.type = 'button';
+    finishBtn.className = 'v6-btn-primary is-start hidden';
+    finishBtn.dataset.testid = 'btn-prologue-finish';
+    finishBtn.textContent = '원정 출발! ⚔';
+
+    const closePrologue = () => {
+      this.setPrologueVisible(false);
+      this.callbacks.onMarkPrologueSeen?.();
+    };
+    const onPrologueNext = () => {
+      if (this.prologueStep < PROLOGUE_CUTS.length - 1) {
+        this.prologueStep += 1;
+        this.renderPrologueCut();
+      } else {
+        closePrologue();
       }
+    };
+    skipBtn.addEventListener('click', closePrologue);
+    nextBtn.addEventListener('click', onPrologueNext);
+    finishBtn.addEventListener('click', closePrologue);
+    this.cleanups.push(() => {
+      skipBtn.removeEventListener('click', closePrologue);
+      nextBtn.removeEventListener('click', onPrologueNext);
+      finishBtn.removeEventListener('click', closePrologue);
     });
 
-    const onCloseStageOutside = (e: MouseEvent) => {
-      if (this.stagePopoverOpen && !(e.target as HTMLElement | null)?.closest('.arena-stage-stepper')) {
-        this.stagePopoverOpen = false;
-        stagePopoverEl.classList.add('hidden');
-      }
-    };
-    titleOverlay.addEventListener('click', onCloseStageOutside);
-    this.cleanups.push(() => titleOverlay.removeEventListener('click', onCloseStageOutside));
+    prologueBtns.append(skipBtn, nextBtn, finishBtn);
+    prologueFooter.append(prologueDotsWrap, prologueBtns);
+    prologueContent.append(prologueTitle, prologueDesc, prologueFooter);
+    prologueCard.append(prologueMedia, prologueContent);
+    prologueOverlay.appendChild(prologueCard);
+    layer2.appendChild(prologueOverlay);
 
-    const lobbyTopBar = document.createElement('div');
-    lobbyTopBar.className = 'lobby-top-bar';
-    lobbyTopBar.append(stageRow, titleCornerActions);
-
-    titleActions.append(startBtn, openCampBtn);
-    lobbyRight.append(lobbyTopBar, scoutCard, mapBarRow, titleActions);
-    titleCard.append(lobbyLeft, lobbyRight);
-    titleOverlay.append(titleCard, mapGuidePopoverEl);
-    layer2.appendChild(titleOverlay);
+    this.prologueOverlay = prologueOverlay;
+    this.prologueImgEl = prologueImg;
+    this.prologueActEl = prologueAct;
+    this.prologueTitleEl = prologueTitle;
+    this.prologueDescEl = prologueDesc;
+    this.prologueNextBtn = nextBtn;
+    this.prologueFinishBtn = finishBtn;
+    this.renderPrologueCut();
 
     // Pause Modal Overlay
     const pauseOverlay = document.createElement('div');
@@ -984,7 +992,7 @@ export class ArenaHudOverlay {
 
     const turretCtl = makeActionBtn('btn-turret-cycle', '포탑', 'Q', 'arena-btn-turret');
     const ultCtl = makeActionBtn('btn-captain-ult', '일점사', 'E', 'arena-btn-ult');
-    const comboCtl = makeActionBtn('btn-synergy-combo', '오행진', 'R', 'arena-btn-combo');
+    const comboCtl = makeActionBtn('btn-synergy-combo', '총공격', 'R', 'arena-btn-combo');
 
     const buildSvgRing = (progressClass: string): { svg: SVGSVGElement; progress: SVGCircleElement } => {
       const svgNs = 'http://www.w3.org/2000/svg';
@@ -1102,12 +1110,27 @@ export class ArenaHudOverlay {
       this.allyStatusBar.classList.toggle('hidden', !isBattleScene);
       this.enemyStatusBar.classList.toggle('hidden', !isBattleScene);
       this.btnPause.disabled = !isBattleScene;
-      if (snap.scene !== 'TITLE' && this.stagePopoverOpen) {
-        this.stagePopoverOpen = false;
-        this.stagePopoverEl.classList.add('hidden');
+      if (snap.scene !== 'TITLE' && this.prologueOpen) {
+        this.setPrologueVisible(false);
       }
     } else if (snap.scene === 'CAMP') {
       this.campModal.sync(snap.saveState);
+    }
+
+    // Auto-show 3-Cut Story Prologue on very first launch unless skipped via query param
+    if (snap.scene === 'TITLE' && !this.prologueAutoChecked) {
+      this.prologueAutoChecked = true;
+      const skipViaUrl =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('skipPrologue') === '1';
+      if (
+        !skipViaUrl &&
+        !snap.saveState.prologueSeen &&
+        snap.saveState.matchStats.totalMatches === 0
+      ) {
+        this.prologueStep = 0;
+        this.setPrologueVisible(true);
+      }
     }
 
     this.victoryModal.sync(snap.victoryReward);
@@ -1213,32 +1236,52 @@ export class ArenaHudOverlay {
       }
     }
 
-    if (snap.selectedMapId !== this.lastSelectedMap) {
-      this.lastSelectedMap = snap.selectedMapId;
-      this.mapButtons.forEach((btn, id) => {
-        btn.classList.toggle('is-active', id === snap.selectedMapId);
-      });
-    }
-
-    // Live Main Lobby Progress, Active 5-Hero Strip, Enemy Scout & Camp Chest Alert
+    // Live Main Lobby Progress, 10-Gate Trail, 2 Currencies, Active 5-Hero Strip & Scout
     const st = snap.saveState.matchStats;
     const squadKey = snap.saveState.activeSquadIds.join(',');
     this.currentLobbyStage = st.currentStage;
     this.stagePrevBtn.disabled = st.currentStage <= 1;
     this.stageNextBtn.disabled = st.currentStage >= FINAL_CAMPAIGN_STAGE;
-    this.stagePickerBtn.textContent =
-      st.currentStage >= FINAL_CAMPAIGN_STAGE
-        ? `Stage Lv.${st.currentStage} ☠ ▾`
-        : `Stage Lv.${st.currentStage} / ${FINAL_CAMPAIGN_STAGE} ▾`;
+    this.lobbyGoldEl.textContent = `🪙 ${snap.saveState.currencies.gold.toLocaleString()}`;
+    this.lobbyGearsEl.textContent = `⚙ ${snap.saveState.currencies.gears.toLocaleString()}`;
+    this.startMatchBtn.textContent = `⚔ 제${st.currentStage}관문 출격`;
+
     this.stageButtons.forEach((btn, lv) => {
-      btn.classList.toggle('is-active', lv === st.currentStage);
+      const isCurrent = lv === st.currentStage;
+      const isCleared = lv < st.highestUnlockedStage;
+      const isLocked = lv > st.highestUnlockedStage;
+      btn.classList.toggle('is-active', isCurrent);
+      btn.classList.toggle('is-cleared', isCleared);
+      btn.classList.toggle('is-locked-gate', isLocked);
+      const numEl = btn.querySelector('.v6-gate-num');
+      if (numEl) {
+        numEl.textContent =
+          lv === FINAL_CAMPAIGN_STAGE
+            ? isCleared
+              ? '✓10'
+              : '☠10'
+            : isCleared
+              ? `✓${lv}`
+              : isCurrent
+                ? `⚔${lv}`
+                : `${lv}`;
+      }
     });
 
-    const lobbyKey = `${st.currentStage}|${st.winsCount}|${squadKey}|${snap.saveState.wagon.equippedTurret}|${computeSquadCombatPower(snap.saveState)}`;
+    const curSpec = getStageScenarioSpec(st.currentStage);
+    const actLabel = ACT_TITLE_MAP[curSpec.act];
+    this.titleProgressEl.textContent =
+      st.currentStage > FINAL_CAMPAIGN_STAGE
+        ? `무한 관문 ${st.currentStage} · ${st.winsCount}승`
+        : `제${st.currentStage}/${FINAL_CAMPAIGN_STAGE}관문 · ${actLabel}`;
+
+    const lobbyKey = `${st.currentStage}|${st.highestUnlockedStage}|${st.winsCount}|${squadKey}|${snap.saveState.wagon.equippedTurret}|${computeSquadCombatPower(snap.saveState)}`;
     if (snap.scene === 'TITLE' && lobbyKey !== this.lastLobbyRenderKey) {
       this.lastLobbyRenderKey = lobbyKey;
       const preview = computeWuXingDeckPreview(snap.saveState.activeSquadIds);
       const scout = getStageEnemyScout(st.currentStage);
+      const autoMap = ARENA_MAP_SPECS[getAutoArenaMapIdForStage(st.currentStage)];
+      const milestone = getGateMilestonePreview(st.currentStage);
 
       this.lobbyAvatarsRow.innerHTML = '';
       const appendLobbyHero = (id: 'kasim' | SupportCharacterId, name: string, el: ElementType) => {
@@ -1258,17 +1301,18 @@ export class ArenaHudOverlay {
         appendLobbyHero(mercId, spec.name, spec.element);
       }
 
-      this.lobbyCpBadgeEl.textContent = `전투력 ${computeSquadCombatPower(snap.saveState)}`;
+      this.lobbyCpBadgeEl.textContent = `전투력 ${computeSquadCombatPower(snap.saveState).toLocaleString()}`;
       const atkPct = Math.round((preview.atkBonusMult - 1) * 100);
-      this.lobbyWuXingBadgeEl.textContent = `오행 ${preview.uniqueElementCount}/5 (ATK +${atkPct}%)`;
+      this.lobbyWuXingBadgeEl.textContent = `협동 ${preview.uniqueElementCount}/5 (+${atkPct}%)`;
 
-      const leaderMeta = ELEMENT_META[scout.leaderElement];
       const coreBadgesHtml = scout.coreElements
         .map((el) => {
           const m = ELEMENT_META[el];
           return `<span class="arena-scout-core-chip" style="color:${m.colorHex}">${m.icon}${m.name}</span>`;
         })
         .join('');
+      const weakEl = scout.weakElements[0] ?? 'WIND';
+      const weakMeta = ELEMENT_META[weakEl];
       const escortChipsHtml = scout.squadElements
         .map((el, i) => {
           const m = ELEMENT_META[el];
@@ -1280,31 +1324,24 @@ export class ArenaHudOverlay {
         scout.stage >= 10
           ? `<span class="arena-scout-trait-pill is-boss">☠ 5원소 보스</span>`
           : '';
+      const milestoneHtml = milestone && st.highestUnlockedStage <= milestone.clearStage
+        ? `<div class="v6-gate-milestone" data-testid="lobby-gate-milestone">🎁 첫 돌파 보상: ${milestone.rewardLabels.join(' · ')}</div>`
+        : `<div class="v6-gate-milestone is-cleared" data-testid="lobby-gate-milestone">${autoMap.objectiveBadge}</div>`;
+
       this.lobbyScoutEl.innerHTML = `
         <div class="arena-scout-header">
-          <span class="arena-scout-title">🔭 Lv.${scout.stage} ${scout.leaderName} (${scout.difficultyMult.toFixed(2)}×)</span>
-          <span class="arena-scout-leader" style="border-color:${leaderMeta.colorHex};color:${leaderMeta.colorHex}">${coreBadgesHtml}</span>
+          <span class="arena-scout-title">Lv.${scout.stage} ${scout.leaderName}</span>
+          <span class="v6-auto-map-chip">${autoMap.icon} ${autoMap.name}</span>
         </div>
-        <div class="arena-scout-clue-strip">
+        <div class="arena-scout-clue-strip v6-scout-clues">
           ${bossTraitHtml}
+          <span class="v6-core-wrap">코어 ${coreBadgesHtml}</span>
+          <span class="v6-weak-chip">약점 ${weakMeta.icon}${weakMeta.name} +38%</span>
           <span class="arena-scout-escort-icons">호위 ${escortChipsHtml}</span>
         </div>
+        ${milestoneHtml}
       `;
     }
-
-    this.lastMapGuideStage = st.currentStage;
-    this.lastMapGuideSelected = snap.selectedMapId;
-    if (snap.scene !== 'TITLE' && this.mapGuideOpen) {
-      this.mapGuideOpen = false;
-    }
-    this.renderMapGuidePopover();
-
-    this.titleProgressEl.textContent =
-      st.currentStage > FINAL_CAMPAIGN_STAGE
-        ? `무한 아레나 Stage ${st.currentStage} · ${st.winsCount}승`
-        : `Stage ${st.currentStage}/${FINAL_CAMPAIGN_STAGE} 도전 · ${st.winsCount}승`;
-    this.mapButtons.get('ARENA_CANYON')?.classList.toggle('is-preview-tier', false);
-    this.mapButtons.get('ARENA_TEMPLE')?.classList.toggle('is-preview-tier', false);
 
     const chests = snap.saveState.currencies.unopenedChests;
     const totalChests = chests.common + chests.rare + chests.legend + st.dailyFreeChestsRemaining;
@@ -1327,6 +1364,29 @@ export class ArenaHudOverlay {
       this.hookBannerEl.textContent = snap.hookBannerText;
       this.hookBannerEl.classList.toggle('is-overcharge', snap.hookBannerVariant === 'OVERCHARGE');
       this.hookBannerEl.classList.toggle('is-boss', snap.hookBannerVariant === 'BOSS');
+    }
+
+    // Gate 1 First-Battle 3-Point Non-Blocking Action Coach
+    const showCoach =
+      snap.scene === 'MATCH' &&
+      snap.currentStage === 1 &&
+      st.winsCount === 0 &&
+      snap.elapsedMatchSec < 15.5;
+    this.actionCoachEl.classList.toggle('hidden', !showCoach);
+    if (showCoach) {
+      if (snap.elapsedMatchSec < 5.0) {
+        this.actionCoachEl.textContent =
+          '🎯 [일점사] 버튼을 눌러 적 호위 링크를 집중 타격하세요!';
+      } else if (snap.elapsedMatchSec < 10.0) {
+        this.actionCoachEl.textContent =
+          '🛞 위험할 땐 빈 사막을 드래그해 마차를 직접 회피 조향하세요!';
+      } else {
+        this.actionCoachEl.textContent =
+          '⚙ 적 마차를 격파해 [고대 태엽]을 노획하고 동료 하룬을 구출하세요!';
+      }
+      this.btnCaptainUlt.classList.toggle('is-coach-highlight', snap.elapsedMatchSec < 5.0);
+    } else {
+      this.btnCaptainUlt.classList.remove('is-coach-highlight');
     }
 
     const comboActive = snap.comboActiveRemainSec > 0;
@@ -1414,81 +1474,26 @@ export class ArenaHudOverlay {
     }
   }
 
-  private renderMapGuidePopover(): void {
-    this.mapGuideBtn.classList.toggle('is-open', this.mapGuideOpen);
-    this.mapGuidePopoverEl.classList.toggle('hidden', !this.mapGuideOpen);
-    if (!this.mapGuideOpen) {
-      return;
+  private setPrologueVisible(open: boolean): void {
+    this.prologueOpen = open;
+    this.prologueOverlay.classList.toggle('hidden', !open);
+    if (open) {
+      this.renderPrologueCut();
     }
+  }
 
-    const key = `${this.lastMapGuideStage}|${this.lastMapGuideSelected}`;
-    if (key === this.lastMapGuideKey) {
-      return;
-    }
-    this.lastMapGuideKey = key;
-
-    const autoMapId = getAutoArenaMapIdForStage(this.lastMapGuideStage);
-    const activeSpec = resolveArenaMapSpec(this.lastMapGuideSelected, this.lastMapGuideStage);
-    const modeLabel =
-      this.lastMapGuideSelected === 'AUTO'
-        ? `자동 배정 · Stage ${this.lastMapGuideStage} → ${activeSpec.icon} ${activeSpec.name}`
-        : `수동 고정 · ${activeSpec.icon} ${activeSpec.name}`;
-
-    const cardsHtml = ARENA_MAP_ORDER.map((mapId) => {
-      const spec = ARENA_MAP_SPECS[mapId];
-      const isCurrentActive = activeSpec.id === mapId;
-      const isManuallySelected = this.lastMapGuideSelected === mapId;
-      const isAutoRecommended = autoMapId === mapId;
-      const statusTag = isManuallySelected
-        ? '선택됨'
-        : isAutoRecommended
-          ? `Lv.${this.lastMapGuideStage} 추천`
-          : '';
-      const chipsHtml = spec.terrainTags
-        .map((tag) => `<span class="lobby-map-chip">${tag}</span>`)
-        .join('');
-
-      return `
-        <article class="lobby-map-summary-card ${isCurrentActive ? 'is-active-map' : ''}" data-testid="lobby-map-card-${mapId}">
-          <div class="lobby-map-summary-top">
-            <span class="lobby-map-summary-name">${spec.icon} ${spec.name}</span>
-            <span class="lobby-map-stage-pill">${spec.stageRangeLabel}${statusTag ? ` · ${statusTag}` : ''}</span>
-          </div>
-          ${buildMiniMapSvg(spec)}
-          <div class="lobby-map-legend">🟦 물길 +15% · 🟧 유사 -35% · ⬛ 엄폐물 · 🔵/🔴 스폰</div>
-          <div class="lobby-map-objective-box">${spec.objectiveBadge}</div>
-          <div class="lobby-map-chips">${chipsHtml}</div>
-          <div class="lobby-map-tip">🎯 ${spec.tacticalTip}</div>
-          <button
-            type="button"
-            class="lobby-map-pick-btn ${isManuallySelected ? 'is-selected' : ''}"
-            data-testid="btn-pick-map-${mapId}"
-            data-map-pick="${mapId}"
-          >${isManuallySelected ? '현재 선택된 전장' : '이 전장 선택'}</button>
-        </article>
-      `;
-    }).join('');
-
-    this.mapGuidePopoverEl.innerHTML = `
-      <div class="lobby-map-guide-card" role="dialog" aria-modal="true" aria-label="사막 아레나 3개 전장 비교">
-        <div class="lobby-map-guide-head">
-          <div class="lobby-map-guide-title-wrap">
-            <h3 class="lobby-map-guide-title">🗺 사막 아레나 3개 전장 비교</h3>
-            <span class="lobby-map-guide-mode" data-testid="lobby-map-guide-mode">${modeLabel}</span>
-          </div>
-          <div class="lobby-map-guide-head-actions">
-            <button
-              type="button"
-              class="lobby-map-auto-btn ${this.lastMapGuideSelected === 'AUTO' ? 'is-active' : ''}"
-              data-testid="btn-pick-map-AUTO"
-              data-map-pick="AUTO"
-            >자동 배정 사용</button>
-            <button type="button" class="camp-mini-btn" data-testid="btn-close-map-guide">닫기</button>
-          </div>
-        </div>
-        <div class="lobby-map-compare-grid">${cardsHtml}</div>
-      </div>
-    `;
+  private renderPrologueCut(): void {
+    const cut = PROLOGUE_CUTS[this.prologueStep] ?? PROLOGUE_CUTS[0];
+    this.prologueImgEl.src = cut.image;
+    this.prologueActEl.textContent = cut.actBadge;
+    this.prologueTitleEl.textContent = cut.title;
+    this.prologueDescEl.textContent = cut.desc;
+    const isLast = this.prologueStep >= PROLOGUE_CUTS.length - 1;
+    this.prologueNextBtn.classList.toggle('hidden', isLast);
+    this.prologueFinishBtn.classList.toggle('hidden', !isLast);
+    this.prologueDots.forEach((dot, idx) => {
+      dot.classList.toggle('is-active', idx === this.prologueStep);
+    });
   }
 
   public destroy(): void {

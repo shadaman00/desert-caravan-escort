@@ -1,10 +1,10 @@
 import type { ResourceKey } from '@/data/upgradeItemData';
 
 export const RESOURCE_ICON_SVG: Record<ResourceKey, string> = {
-  gold: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="#facc15" stroke="#854d0e" stroke-width="1.4"/><circle cx="8" cy="8" r="3.4" fill="none" stroke="#fef9c3" stroke-width="1.1"/></svg>`,
-  gears: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.3" fill="none" stroke="#38bdf8" stroke-width="2.2"/><circle cx="8" cy="8" r="1.7" fill="#bae6fd"/><path d="M8 1.2v2M8 12.8v2M1.2 8h2M12.8 8h2M3.2 3.2l1.4 1.4M11.4 11.4l1.4 1.4M12.8 3.2l-1.4 1.4M4.6 11.4l-1.4 1.4" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  steelPlates: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2" fill="#94a3b8" stroke="#e2e8f0" stroke-width="1.3"/><circle cx="4.6" cy="5.4" r="0.9" fill="#1e293b"/><circle cx="11.4" cy="5.4" r="0.9" fill="#1e293b"/><circle cx="4.6" cy="10.6" r="0.9" fill="#1e293b"/><circle cx="11.4" cy="10.6" r="0.9" fill="#1e293b"/></svg>`,
-  trainingTomes: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.8A1.8 1.8 0 0 1 4.8 1H13v13H4.8A1.8 1.8 0 0 1 3 12.2z" fill="#7e22ce" stroke="#e9d5ff" stroke-width="1.2"/><path d="M5.5 4.5h5.2M5.5 7.5h4.2" stroke="#f3e8ff" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  gold: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="#fbbf24" stroke="#92400e" stroke-width="1.4"/><circle cx="8" cy="8" r="3.4" fill="none" stroke="#fef3c7" stroke-width="1.1"/></svg>`,
+  gears: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.3" fill="none" stroke="#0d9488" stroke-width="2.2"/><circle cx="8" cy="8" r="1.7" fill="#99f6e4"/><path d="M8 1.2v2M8 12.8v2M1.2 8h2M12.8 8h2M3.2 3.2l1.4 1.4M11.4 11.4l1.4 1.4M12.8 3.2l-1.4 1.4M4.6 11.4l-1.4 1.4" stroke="#0d9488" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  steelPlates: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="2" fill="#0d9488" stroke="#99f6e4" stroke-width="1.3"/></svg>`,
+  trainingTomes: `<svg class="acb-res-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.8A1.8 1.8 0 0 1 4.8 1H13v13H4.8A1.8 1.8 0 0 1 3 12.2z" fill="#0d9488" stroke="#99f6e4" stroke-width="1.2"/></svg>`,
 };
 
 export interface ResourceCostBreakdown {

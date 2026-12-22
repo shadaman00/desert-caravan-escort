@@ -28,8 +28,8 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     const winS1 = computeMatchReward(1, 0, true, 1.0);
     expect(winS1.gold).toBe(180);
     expect(winS1.gears).toBe(3);
-    expect(winS1.steelPlates).toBe(1);
-    expect(winS1.trainingTomes).toBe(1);
+    expect(winS1.steelPlates).toBe(0);
+    expect(winS1.trainingTomes).toBe(0);
     expect(winS1.chestTier).toBe('common');
 
     // Streak capped at 5 (+50% max)
@@ -49,8 +49,8 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
 
   it('calculates rebalanced wagon, hero level, promote costs & 30% discount', () => {
     expect(computeWagonUpgradeCost(1).gold).toBe(85);
-    expect(computeWagonUpgradeCost(1).steelPlates).toBe(0);
-    expect(computeWagonUpgradeCost(5).steelPlates).toBe(1);
+    expect(computeWagonUpgradeCost(1).gears).toBe(0);
+    expect(computeWagonUpgradeCost(4).gears).toBe(1);
     expect(computeWagonUpgradeCost(1, true).gold).toBe(59);
 
     expect(computeHeroLevelCost(1).gold).toBe(70);
@@ -58,14 +58,16 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
 
     const p1 = computeHeroPromoteCost(1);
     expect(p1.gears).toBe(3);
-    expect(p1.tomes).toBe(1);
+    expect(p1.tomes).toBe(0);
     expect(computeHeroPromoteCost(5).maxed).toBe(true);
 
     expect(getGearStatMultiplier('LEGEND')).toBeCloseTo(1.38, 2);
   });
 
   it('upgrades wagon & heroes, opens chests (or refunds duplicates), and persists to localStorage', () => {
-    const store = createArenaSaveStore(createInitialArenaSaveStateV3());
+    const initForPromo = createInitialArenaSaveStateV3();
+    initForPromo.matchStats.highestUnlockedStage = 4;
+    const store = createArenaSaveStore(initForPromo);
     expect(store.getState().currencies.gold).toBe(300);
 
     // Upgrade Armor Lv.1 -> Lv.2 (-85G)
@@ -79,7 +81,7 @@ describe('PRD v3.0 Phase 4 — Upgrade Economy, Camp Actions & Persistent Save',
     expect(store.getState().mercenaries.tarek.level).toBe(2);
     expect(store.getState().currencies.gold).toBe(145);
 
-    // Promote Tarek 1★ -> 2★ (-3 gears, -1 tome)
+    // Promote Tarek 1★ -> 2★ (-3 gears, single currency)
     expect(store.getState().promoteCharacterStar('tarek')).toBe(true);
     expect(store.getState().starTiers.tarek).toBe(2);
     expect(store.getState().currencies.gears).toBe(2);

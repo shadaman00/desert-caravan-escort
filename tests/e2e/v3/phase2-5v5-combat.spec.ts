@@ -39,7 +39,7 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
 
-    await page.goto('/');
+    await page.goto('/?skipPrologue=1');
     await page.getByTestId('btn-start-match').click();
 
     await expect(page.getByTestId('ally-status-bar')).toBeVisible();
@@ -74,6 +74,23 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
   test('TC-V3-P2-02: Captain Ultimate gauge consumption, recharge & Turret Laser combat', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5 },
+        })
+      );
+    });
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
@@ -106,6 +123,23 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
     page,
   }) => {
     test.setTimeout(75000);
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'sandwalker_arena_save_v3',
+        JSON.stringify({
+          schemaVersion: '3.0.0',
+          prologueSeen: true,
+          wagon: {
+            armorLv: 1,
+            engineLv: 1,
+            equippedTurret: 'HARPOON',
+            unlockedTurrets: ['HARPOON', 'LASER', 'MORTAR'],
+            turretLevels: { HARPOON: 1, LASER: 1, MORTAR: 1 },
+          },
+          matchStats: { currentStage: 1, highestUnlockedStage: 5 },
+        })
+      );
+    });
     await page.goto('/');
     await page.getByTestId('btn-start-match').click();
 
@@ -123,11 +157,8 @@ test.describe('PRD v3.0 Phase 2 — 5v5 AI Combat, Lock-On & Match Resolution', 
       if (snap.scene === 'MATCH_VICTORY' || snap.scene === 'MATCH_DEFEAT') {
         break;
       }
-      // Keep tapping ultimate & CHARGE dash during push
-      const ultReady = await page.getByTestId('btn-captain-ult').isEnabled();
-      if (ultReady) {
-        await page.getByTestId('btn-captain-ult').click();
-      }
+      // Keep tapping ultimate (KeyE avoids victory-overlay click race) & CHARGE dash during push
+      await page.keyboard.press('KeyE');
       await page.keyboard.press('Space');
       await page.waitForTimeout(450);
     }
