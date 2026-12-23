@@ -320,4 +320,176 @@ test.describe('v6.0 — 3-Cut Prologue, 10-Gate Trail Lobby, 4-Tab Oasis Camp & 
     await page.screenshot({ path: `${SCREENSHOT_DIR}/844x390_08_defeat_modal.png` });
     await context.close();
   });
+
+  test('TC-V60-formation-no-clip: Formation diagram has 0px clipping, 0px overlap, and 1-row synergy chips across 844x390, 915x412, 960x440 (Stage 6 dual-weakness), and 1280x720', async ({
+    browser,
+  }) => {
+    mkdirSync(SCREENSHOT_DIR, { recursive: true });
+    const testViewports = [
+      { name: '844x390', width: 844, height: 390 },
+      { name: '915x412', width: 915, height: 412 },
+      { name: '960x440', width: 960, height: 440 },
+      { name: '1280x720', width: 1280, height: 720 },
+    ] as const;
+
+    for (const vp of testViewports) {
+      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+      const page = await context.newPage();
+
+      await page.addInitScript(() => {
+        window.localStorage.setItem(
+          'sandwalker_arena_save_v3',
+          JSON.stringify({
+            schemaVersion: '3.0.0',
+            prologueSeen: true,
+            currencies: { gold: 11322, gears: 135, unopenedChests: { common: 0, rare: 0, legend: 0 } },
+            activeSquadIds: ['aziz', 'harun', 'sera', 'nadia'],
+            matchStats: {
+              currentStage: 6,
+              highestUnlockedStage: 7,
+              winsCount: 5,
+              lossesCount: 0,
+              totalMatches: 5,
+              winStreak: 5,
+              consecutiveWinsWithoutMiniGame: 0,
+              lastMiniGameType: null,
+              discountActive: false,
+              dailyFreeChestsRemaining: 3,
+              campaignCleared: false,
+              bestEndlessStage: 0,
+            },
+            selectedMapId: 'AUTO',
+          })
+        );
+      });
+
+      await page.goto('/');
+      await page.getByTestId('btn-open-camp').click();
+      await expect(page.getByTestId('camp-formation-field')).toBeVisible();
+      await page.waitForTimeout(180);
+
+      const campScroll = await checkZeroScroll(page, '[data-testid="camp-body"]');
+      expect(campScroll.v, `${vp.name} camp vertical scroll`).toBeLessThanOrEqual(2);
+      expect(campScroll.h, `${vp.name} camp horizontal scroll`).toBeLessThanOrEqual(2);
+
+      const minFs = await checkMinVisibleFontSize(page, '[data-testid="camp-formation-diagram"]');
+      expect(minFs, `${vp.name} min font size`).toBeGreaterThanOrEqual(10.5);
+
+      const geometry = await page.evaluate(() => {
+        const field = document.querySelector('[data-testid="camp-formation-field"]') as HTMLElement;
+        const fr = field.getBoundingClientRect();
+        const nodeIds = [
+          'formation-center-wagon',
+          'formation-slot-0',
+          'formation-slot-1',
+          'formation-slot-2',
+          'formation-slot-3',
+        ];
+        const nodes = nodeIds.map((id) => {
+          const el = document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+          const r = el.getBoundingClientRect();
+          return { id, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        });
+
+        const overlaps: string[] = [];
+        for (let i = 0; i < nodes.length; i++) {
+          for (let j = i + 1; j < nodes.length; j++) {
+            const a = nodes[i];
+            const b = nodes[j];
+            const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (ox > 0.5 && oy > 0.5) {
+              overlaps.push(`${a.id}<->${b.id}(${ox.toFixed(1)}x${oy.toFixed(1)})`);
+            }
+          }
+        }
+
+        const clippedNodes = nodes
+          .filter(
+            (n) =>
+              n.left < fr.left - 0.5 ||
+              n.right > fr.right + 0.5 ||
+              n.top < fr.top - 0.5 ||
+              n.bottom > fr.bottom + 0.5
+          )
+          .map((n) => n.id);
+
+        const strip = document.querySelector('[data-testid="camp-active-pair-strip"]') as HTMLElement;
+        const sr = strip.getBoundingClientRect();
+        const chips = Array.from(strip.querySelectorAll('.camp-pair-chip')).map((c) => {
+          const r = c.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+        });
+        const minChipTop = Math.min(...chips.map((c) => c.top));
+        const maxChipTop = Math.max(...chips.map((c) => c.top));
+        const chipClipped = chips.some((c) => c.right > sr.right + 1 || c.left < sr.left - 1);
+
+        const waitingOverlaps: string[] = [];
+        const waitingClipped: string[] = [];
+        const waitingCards = Array.from(
+          document.querySelectorAll('[data-testid="camp-waiting-roster"] .v6-waiting-card:not(:disabled)')
+        ) as HTMLElement[];
+        for (const card of waitingCards) {
+          const cr = card.getBoundingClientRect();
+          const tid = card.dataset.testid ?? 'waiting-card';
+          const meta = card.querySelector('.v6-waiting-meta') as HTMLElement | null;
+          const actions = card.querySelector('.v6-waiting-actions') as HTMLElement | null;
+          const weak = card.querySelector('.v6-weak-inline') as HTMLElement | null;
+          const swap = card.querySelector('.v6-swap-pill') as HTMLElement | null;
+
+          const checkPair = (a: HTMLElement | null, b: HTMLElement | null, label: string) => {
+            if (!a || !b) return;
+            const ar = a.getBoundingClientRect();
+            const br = b.getBoundingClientRect();
+            const ox = Math.min(ar.right, br.right) - Math.max(ar.left, br.left);
+            const oy = Math.min(ar.bottom, br.bottom) - Math.max(ar.top, br.top);
+            if (ox > 0.5 && oy > 0.5) {
+              waitingOverlaps.push(`${tid}:${label}(${ox.toFixed(1)}x${oy.toFixed(1)})`);
+            }
+          };
+
+          checkPair(meta, actions, 'meta<->actions');
+          checkPair(weak, swap, 'weak<->swap');
+
+          for (const child of [meta, actions, weak, swap]) {
+            if (!child) continue;
+            const r = child.getBoundingClientRect();
+            if (
+              r.left < cr.left - 0.5 ||
+              r.right > cr.right + 0.5 ||
+              r.top < cr.top - 0.5 ||
+              r.bottom > cr.bottom + 0.5
+            ) {
+              waitingClipped.push(`${tid}:${child.className}`);
+            }
+          }
+        }
+
+        return {
+          overlaps,
+          clippedNodes,
+          chipCount: chips.length,
+          chipRowDelta: maxChipTop - minChipTop,
+          chipClipped,
+          stripOverflowH: strip.scrollWidth - strip.clientWidth,
+          waitingOverlaps,
+          waitingClipped,
+        };
+      });
+
+      expect(geometry.overlaps, `${vp.name} node overlaps`).toEqual([]);
+      expect(geometry.clippedNodes, `${vp.name} clipped nodes`).toEqual([]);
+      expect(geometry.chipCount, `${vp.name} synergy chip count`).toBe(5);
+      expect(geometry.chipRowDelta, `${vp.name} chips must stay on 1 row`).toBeLessThanOrEqual(2);
+      expect(geometry.chipClipped, `${vp.name} chips clipped horizontally`).toBe(false);
+      expect(geometry.stripOverflowH, `${vp.name} strip horizontal overflow`).toBeLessThanOrEqual(2);
+      expect(geometry.waitingOverlaps, `${vp.name} waiting card overlaps`).toEqual([]);
+      expect(geometry.waitingClipped, `${vp.name} waiting card clipped children`).toEqual([]);
+
+      if (vp.name === '960x440' || vp.name === '844x390') {
+        await page.screenshot({ path: `${SCREENSHOT_DIR}/${vp.name}_stage6_formation_fixed.png` });
+      }
+      await context.close();
+    }
+  });
 });

@@ -499,16 +499,17 @@ export class CampUpgradeModal {
 
     const field = document.createElement('div');
     field.className = 'v6-formation-field';
+    field.dataset.testid = 'camp-formation-field';
 
-    // Plain-Korean glowing connection SVG behind slots
+    // Plain-Korean glowing connection SVG behind slots (aligned dynamically to 3x3 grid centers)
     const activePairLines = ELEMENT_SYNERGY_PAIRS.map((pair) => {
       const on = preview.activePairs[pair.id];
       const slotCoords: Record<number, [number, number]> = {
         [-1]: [50, 50], // Kasim center
-        0: [82, 50],    // Front (Right)
+        0: [83, 50],    // Front (Right)
         1: [50, 18],    // Left flank (Top)
         2: [50, 82],    // Right flank (Bottom)
-        3: [18, 50],    // Rear (Left)
+        3: [17, 50],    // Rear (Left)
       };
       const findSlot = (el: ElementType): number => {
         if (el === 'SUN') return -1;
@@ -519,7 +520,7 @@ export class CampUpgradeModal {
       if (idxA === -2 || idxB === -2 || !on) return '';
       const [x1, y1] = slotCoords[idxA] ?? [50, 50];
       const [x2, y2] = slotCoords[idxB] ?? [50, 50];
-      return `<line x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%" stroke="${pair.colorHex}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="6 4" opacity="0.88" />`;
+      return `<line data-slot-a="${idxA}" data-slot-b="${idxB}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%" stroke="${pair.colorHex}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="6 4" opacity="0.88" />`;
     }).join('');
 
     field.innerHTML = `<svg class="v6-formation-lines-svg" aria-hidden="true">${activePairLines}</svg>`;
@@ -527,13 +528,14 @@ export class CampUpgradeModal {
     // Center: Sandwalker + Captain Kasim
     const centerNode = document.createElement('div');
     centerNode.className = 'v6-formation-center';
+    centerNode.dataset.testid = 'formation-center-wagon';
     centerNode.innerHTML = `
       <img class="v6-formation-wagon-img" src="./assets/units/sandwalker_se.png" alt="샌드워커" />
       <span class="v6-formation-center-label">☀ 카심 (마차)</span>
     `;
     field.appendChild(centerNode);
 
-    // 4 Escort Slots around the wagon
+    // 4 Escort Slots around the wagon (horizontal compact badge cards in 3x3 CSS grid)
     for (let idx = 0; idx < s.activeSquadIds.length; idx++) {
       const mercId = s.activeSquadIds[idx];
       const spec = SUPPORT_UNIT_SPECS[mercId];
@@ -552,10 +554,18 @@ export class CampUpgradeModal {
       slotBtn.dataset.testid = `formation-slot-${idx}`;
       slotBtn.style.setProperty('--el-color', elMeta.colorHex);
       slotBtn.innerHTML = `
-        ${isCounter ? '<span class="v6-slot-weak-tag">약점 +38%</span>' : ''}
-        <img src="./assets/characters/${mercId}.png" alt="${spec.name}" />
-        <span class="v6-slot-name">${elMeta.icon} ${spec.name}</span>
-        <span class="v6-slot-pos">${SLOT_POSITION_LABELS[idx] ?? `슬롯${idx + 1}`}</span>
+        <img class="v6-slot-avatar" src="./assets/characters/${mercId}.png" alt="${spec.name}" />
+        <span class="v6-slot-body">
+          <span class="v6-slot-top">
+            <span class="v6-slot-name">${elMeta.icon} ${spec.name}</span>
+            <span class="v6-slot-pos">${SLOT_POSITION_LABELS[idx] ?? `슬롯${idx + 1}`}</span>
+          </span>
+          ${
+            isCounter
+              ? '<span class="v6-slot-weak-tag">약점 +38%</span>'
+              : `<span class="v6-slot-role">${spec.role.split('·')[0]}</span>`
+          }
+        </span>
       `;
       slotBtn.addEventListener('click', () => {
         this.selectedSlotIdx = idx;
@@ -629,10 +639,13 @@ export class CampUpgradeModal {
             <img class="v6-waiting-portrait" src="./assets/characters/${mercId}.png" alt="${spec.name}" />
           </div>
           <div class="v6-waiting-meta">
-            <strong>${elMeta.icon} ${spec.name} ${isCounter ? '<em class="v6-weak-inline">약점!</em>' : ''}</strong>
+            <strong>${elMeta.icon} ${spec.name}</strong>
             <span>${spec.role}</span>
           </div>
-          <span class="v6-swap-pill">교체</span>
+          <div class="v6-waiting-actions">
+            ${isCounter ? '<em class="v6-weak-inline">약점!</em>' : ''}
+            <span class="v6-swap-pill">교체</span>
+          </div>
         `;
         card.addEventListener('click', () => {
           const ok = this.callbacks.onSwapSquadMember(this.selectedSlotIdx, mercId);
@@ -655,6 +668,47 @@ export class CampUpgradeModal {
     waitingCol.append(waitingHead, waitingList, tipBox);
     layout.append(diagramCol, waitingCol);
     this.panelFormation.appendChild(layout);
+
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => this.syncFormationLines(field));
+    }
+  }
+
+  private syncFormationLines(fieldEl: HTMLElement): void {
+    if (!fieldEl.isConnected) return;
+    const fieldRect = fieldEl.getBoundingClientRect();
+    if (fieldRect.width <= 0 || fieldRect.height <= 0) return;
+
+    const getCenterPct = (selector: string): [number, number] | null => {
+      const el = fieldEl.querySelector(selector) as HTMLElement | null;
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      const cx = ((r.left + r.width / 2 - fieldRect.left) / fieldRect.width) * 100;
+      const cy = ((r.top + r.height / 2 - fieldRect.top) / fieldRect.height) * 100;
+      return [cx, cy];
+    };
+
+    const coords: Record<string, [number, number] | null> = {
+      '-1': getCenterPct('[data-testid="formation-center-wagon"]'),
+      '0': getCenterPct('[data-testid="formation-slot-0"]'),
+      '1': getCenterPct('[data-testid="formation-slot-1"]'),
+      '2': getCenterPct('[data-testid="formation-slot-2"]'),
+      '3': getCenterPct('[data-testid="formation-slot-3"]'),
+    };
+
+    const lines = fieldEl.querySelectorAll('svg.v6-formation-lines-svg line');
+    lines.forEach((line) => {
+      const aKey = line.getAttribute('data-slot-a') ?? '-1';
+      const bKey = line.getAttribute('data-slot-b') ?? '-1';
+      const a = coords[aKey];
+      const b = coords[bKey];
+      if (!a || !b) return;
+      line.setAttribute('x1', `${a[0].toFixed(2)}%`);
+      line.setAttribute('y1', `${a[1].toFixed(2)}%`);
+      line.setAttribute('x2', `${b[0].toFixed(2)}%`);
+      line.setAttribute('y2', `${b[1].toFixed(2)}%`);
+    });
   }
 
   /**
